@@ -33,6 +33,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartEvent {
     OpenFolder,
+    Settings,
     Open(PathBuf),
     SetPinned(PathBuf, bool),
     Remove(PathBuf),
@@ -146,6 +147,23 @@ impl StartView {
                             .child(Icon::new(AppIcon::FolderOpen).size(ui(16.)))
                             .child(div().flex_1().child("Abrir pasta"))
                             .child(keys(&["Ctrl", "O"], colors(cx).on_fill)),
+                    ),
+            )
+            .child(
+                Button::new("settings")
+                    .ghost()
+                    .w_full()
+                    .h(ui(44.))
+                    .mt(ui(8.))
+                    .px(ui(16.))
+                    .accessibility_label("Configurações")
+                    .on_click(emit(cx, StartEvent::Settings))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap(ui(8.))
+                            .child(Icon::new(AppIcon::Settings).size(ui(16.)))
+                            .child("Configurações"),
                     ),
             )
     }

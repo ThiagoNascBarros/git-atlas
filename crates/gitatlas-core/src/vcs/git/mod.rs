@@ -17,9 +17,10 @@ pub use repository::Repository;
 pub use version::{GitVersion, MIN_SUPPORTED};
 
 use std::{
+    env,
     ffi::{OsStr, OsString},
     io,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
@@ -42,6 +43,16 @@ impl Git {
 
     pub fn program(&self) -> &OsStr {
         &self.program
+    }
+
+    /// Where the program is. `None` when the system does not find it.
+    pub fn path(&self) -> Option<PathBuf> {
+        let program = Path::new(&self.program);
+        if program.components().count() > 1 {
+            return Some(program.to_path_buf());
+        }
+        let folders = env::var_os("PATH")?;
+        env::split_paths(&folders).map(|folder| folder.join(program)).find(|path| path.is_file())
     }
 
     /// Runs `git version`. Blocks: never call it on the interface's thread.

@@ -1,0 +1,244 @@
+//! Settings: how the app looks, which Git it uses and what it is.
+
+use gitatlas_core::config::{Settings, ThemeChoice};
+use gpui_kit::{
+    AnyElement, App, Context, Div, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window,
+    component::{
+        ActiveTheme as _, Icon, StyledExt as _, button::Button, h_flex,
+        scroll::ScrollableElement as _, v_flex,
+    },
+    div, img,
+    prelude::FluentBuilder as _,
+    px,
+};
+
+use super::widgets::choice;
+use crate::{
+    assets::{AppIcon, SYMBOL},
+    theme::{colors, ui},
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsEvent {
+    Theme(ThemeChoice),
+    /// The user wants to pick another `git` program.
+    ChooseGit,
+    /// Copy what a problem report needs.
+    CopyReport,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Appearance,
+    Git,
+    About,
+}
+
+impl Section {
+    const ALL: [Self; 3] = [Self::Appearance, Self::Git, Self::About];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Appearance => "Aparência",
+            Self::Git => "Git",
+            Self::About => "Sobre",
+        }
+    }
+
+    fn icon(self) -> AppIcon {
+        match self {
+            Self::Appearance => AppIcon::Moon,
+            Self::Git => AppIcon::Branch,
+            Self::About => AppIcon::Info,
+        }
+    }
+}
+
+pub struct SettingsView {
+    section: Section,
+    settings: Settings,
+    /// The Git in use, such as `Git 2.43.0, em /usr/bin/git`.
+    git: SharedString,
+}
+
+impl EventEmitter<SettingsEvent> for SettingsView {}
+
+impl SettingsView {
+    pub fn new(settings: Settings, git: SharedString) -> Self {
+        Self { section: Section::Appearance, settings, git }
+    }
+
+    pub fn update(&mut self, settings: Settings, git: SharedString, cx: &mut Context<Self>) {
+        self.settings = settings;
+        self.git = git;
+        cx.notify();
+    }
+
+    fn render_section(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let is_active = self.section == section;
+        let colors = colors(cx);
+        h_flex()
+            .id(section.name())
+            .role(Role::Tab)
+            .aria_label(section.name())
+            .aria_selected(is_active)
+            .tab_index(0)
+            .h(ui(36.))
+            .px(ui(12.))
+            .gap(ui(12.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(gpui_kit::transparent_black())
+            .cursor_pointer()
+            .map(|row| match is_active {
+                true => row.bg(colors.selected),
+                false => row.hover(|row| row.bg(colors.hover)),
+            })
+            .focus_visible(|row| row.border_color(colors.focus))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.section = section;
+                cx.notify();
+            }))
+            .child(Icon::new(section.icon()).size(ui(16.)).text_color(colors.secondary))
+            .child(section.name())
+            .test_support()
+    }
+
+    fn render_appearance(&self, cx: &mut Context<Self>) -> Div {
+        let themes = [
+            (ThemeChoice::System, "Do sistema"),
+            (ThemeChoice::Light, "Claro"),
+            (ThemeChoice::Dark, "Escuro"),
+        ];
+        let theme = choice("Tema", &themes, self.settings.theme, cx, |theme, cx| {
+            cx.emit(SettingsEvent::Theme(theme));
+        });
+        group(cx).child(row("Tema", "Vale para todas as janelas.", true, theme, cx))
+    }
+
+    fn render_git(&self, cx: &mut Context<Self>) -> Div {
+        let choose = Button::new("choose-git")
+            .label("Escolher outro")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ChooseGit)));
+        group(cx).child(row("Programa", self.git.clone(), true, choose.into_any_element(), cx))
+    }
+
+    fn render_about(&self, cx: &mut Context<Self>) -> Div {
+        let copy = Button::new("copy-report")
+            .label("Copiar")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CopyReport)));
+        let app = h_flex()
+            .p(ui(16.))
+            .gap(ui(16.))
+            .border_b_1()
+            .border_color(colors(cx).border)
+            .child(img(SYMBOL).size(ui(48.)))
+            .child(
+                v_flex()
+                    .child(
+                        div()
+                            .font_semibold()
+                            .child(concat!("GitAtlas ", env!("CARGO_PKG_VERSION"))),
+                    )
+                    .child(
+                        div()
+                            .text_color(colors(cx).secondary)
+                            .child("O cliente Git livre para Linux"),
+                    ),
+            );
+        let note = "Versões do GitAtlas, do Git e do sistema. Nada dos seus repositórios.";
+        group(cx).child(app).child(row(
+            "Dados para relatar um problema",
+            note,
+            true,
+            copy.into_any_element(),
+            cx,
+        ))
+    }
+}
+
+/// The box around the settings of a section.
+fn group(cx: &App) -> Div {
+    let colors = colors(cx);
+    v_flex().max_w(ui(720.)).rounded(px(8.)).border_1().border_color(colors.border).bg(colors.panel)
+}
+
+/// One setting: its name, what it does and the control that changes it.
+fn row(
+    name: &'static str,
+    note: impl Into<SharedString>,
+    is_last: bool,
+    control: AnyElement,
+    cx: &App,
+) -> Div {
+    let (colors, note) = (colors(cx), note.into());
+    h_flex()
+        .min_h(ui(66.))
+        .px(ui(16.))
+        .py(ui(12.))
+        .gap(ui(16.))
+        .when(!is_last, |row| row.border_b_1().border_color(colors.border))
+        .child(
+            v_flex().flex_1().min_w_0().child(div().font_semibold().child(name)).child(
+                div()
+                    .id(name)
+                    .aria_label(note.clone())
+                    .text_color(colors.secondary)
+                    .child(note)
+                    .test_support(),
+            ),
+        )
+        .child(div().flex_none().child(control))
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sections = Section::ALL.map(|section| self.render_section(section, cx));
+        let content = match self.section {
+            Section::Appearance => self.render_appearance(cx),
+            Section::Git => self.render_git(cx),
+            Section::About => self.render_about(cx),
+        };
+        let border = cx.theme().border;
+        h_flex()
+            .size_full()
+            .items_start()
+            .border_t_1()
+            .border_color(border)
+            .child(
+                v_flex()
+                    .id("settings-sections")
+                    .role(Role::TabList)
+                    .flex_none()
+                    .w(ui(240.))
+                    .h_full()
+                    .px(ui(8.))
+                    .py(ui(16.))
+                    .gap(ui(2.))
+                    .border_r_1()
+                    .border_color(border)
+                    .bg(colors(cx).panel)
+                    .children(sections),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .px(ui(48.))
+                    .py(ui(40.))
+                    .gap(ui(20.))
+                    .overflow_y_scrollbar()
+                    .child(
+                        div()
+                            .text_size(ui(28.))
+                            .line_height(ui(36.))
+                            .font_semibold()
+                            .child(self.section.name()),
+                    )
+                    .child(content),
+            )
+    }
+}

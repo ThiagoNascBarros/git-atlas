@@ -1,6 +1,7 @@
 //! Wiring: carries screen events to the backend and its answers back.
 
 mod saver;
+mod settings;
 mod start;
 mod tabs;
 
@@ -10,21 +11,27 @@ use gitatlas_core::{
 };
 use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window,
-    component::{TitleBar, WindowExt as _, notification::NotificationType, v_flex},
+    MouseButton, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window,
+    component::{
+        StyledExt as _, TitleBar, WindowExt as _, h_flex, notification::NotificationType, v_flex,
+    },
     div,
     prelude::FluentBuilder as _,
 };
 
 use self::tabs::{Content, Tab};
 use crate::{
-    actions::{CloseTab, NewTab, NextTab, OpenFolder, PreviousTab, Quit},
+    actions::{
+        CloseSettings, CloseTab, NewTab, NextTab, OpenFolder, OpenSettings, PreviousTab, Quit,
+    },
+    assets::AppIcon,
     theme::{self, colors, ui},
     views::{
         repository::{RepositoryEvent, RepositoryView},
+        settings::SettingsView,
         start::StartView,
         tabs::TabsView,
-        widgets::toast,
+        widgets::{icon_button, toast},
     },
 };
 
@@ -41,6 +48,8 @@ pub struct Workspace {
     active: Option<usize>,
     strip: Entity<TabsView>,
     start: Entity<StartView>,
+    /// Over the tabs while it is open.
+    settings_view: Option<Entity<SettingsView>>,
     focus_handle: FocusHandle,
     opening: Task<()>,
     reading_recents: Task<()>,
@@ -54,6 +63,7 @@ impl Workspace {
     pub fn new(startup: Startup, git: Git, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let Startup { dirs, settings, layout, session, open, problems } = startup;
         theme::apply(settings.theme, window, cx);
+        let git = settings.git_program.as_ref().map_or(git, Git::new);
         let start = cx.new(|cx| StartView::new(dirs.home.clone(), window, cx));
         let strip = cx.new(|_| TabsView::default());
         let subscriptions = vec![
@@ -77,6 +87,7 @@ impl Workspace {
             active: None,
             strip,
             start,
+            settings_view: None,
             focus_handle: cx.focus_handle(),
             opening: Task::ready(()),
             reading_recents: Task::ready(()),
@@ -94,6 +105,10 @@ impl Workspace {
 
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+
+    pub fn git(&self) -> &Git {
+        &self.git
     }
 
     pub fn strip(&self) -> &Entity<TabsView> {
@@ -131,6 +146,19 @@ impl Workspace {
     /// The tabs are in the title bar. With none open, it only moves the window.
     fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let bar = TitleBar::new().h(ui(40.)).pl(ui(14.)).border_0().bg(colors(cx).window);
+        if self.settings_view.is_some() {
+            let back = icon_button("back", AppIcon::ArrowLeft, "Voltar")
+                .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx)));
+            let title = h_flex()
+                .gap(ui(12.))
+                .child(
+                    div()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(back),
+                )
+                .child(div().font_semibold().child("Configurações"));
+            return bar.bg(colors(cx).panel).pl(ui(10.)).child(title);
+        }
         bar.when(!self.tabs.is_empty(), |bar| bar.child(self.strip.clone()))
     }
 
@@ -152,6 +180,7 @@ impl Workspace {
                 let file = self.dirs.layout_file();
                 self.save(move || layout.save(&file), cx);
             }
+            RepositoryEvent::Settings => self.open_settings(window, cx),
             RepositoryEvent::Theme(choice) => self.set_theme(choice, window, cx),
         }
     }
@@ -159,6 +188,7 @@ impl Workspace {
     fn set_theme(&mut self, choice: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.theme = choice;
         theme::apply(choice, window, cx);
+        self.settings_changed(cx);
         self.save_settings(cx);
     }
 
@@ -180,6 +210,10 @@ impl Render for Workspace {
         if window.focused(cx).is_none() {
             self.focus_handle.focus(window, cx);
         }
+        let content = match &self.settings_view {
+            Some(view) => view.clone().into_any_element(),
+            None => self.render_content(cx),
+        };
         let colors = colors(cx);
         v_flex()
             .id("workspace")
@@ -197,6 +231,11 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
                 this.step_tab(-1, window, cx);
             }))
+            .when(self.settings_view.is_some(), |it| it.key_context("Settings"))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                this.open_settings(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseSettings, _, cx| this.close_settings(cx)))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .size_full()
             .bg(colors.window)
@@ -204,6 +243,6 @@ impl Render for Workspace {
             .text_size(ui(13.))
             .line_height(ui(20.))
             .child(self.render_title_bar(cx))
-            .child(div().flex_1().min_h_0().child(self.render_content(cx)))
+            .child(div().flex_1().min_h_0().child(content))
     }
 }

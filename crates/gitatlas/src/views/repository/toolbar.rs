@@ -3,13 +3,14 @@
 use gpui_kit::{
     Context, IntoElement, ParentElement as _, Styled as _,
     component::{Disableable as _, h_flex},
+    div,
 };
 
-use super::RepositoryView;
+use super::{RepositoryEvent, RepositoryView};
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
-    views::widgets::tool,
+    views::widgets::{icon_button, tool},
 };
 
 impl RepositoryView {
@@ -26,5 +27,10 @@ impl RepositoryView {
             .bg(colors(cx).panel)
             .child(tool("undo", AppIcon::Undo, "Desfazer", !narrow).disabled(true))
             .child(tool("redo", AppIcon::Redo, "Refazer", !narrow).disabled(true))
+            .child(div().flex_1())
+            .child(
+                icon_button("settings", AppIcon::Settings, "Configurações")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Settings))),
+            )
     }
 }
