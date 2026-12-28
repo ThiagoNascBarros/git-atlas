@@ -4,6 +4,7 @@
 
 mod avatars;
 mod blocks;
+mod commit;
 mod common;
 mod details;
 mod diff;

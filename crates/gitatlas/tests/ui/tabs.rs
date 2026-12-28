@@ -85,3 +85,24 @@ fn a_size_changed_in_one_tab_is_the_same_in_the_others() {
     ui.click("loja");
     assert_eq!(ui.bounds("Referências").size.width, px(316.));
 }
+
+#[test]
+fn the_shortcuts_work_from_the_start_screen() {
+    let mut ui = Ui::new();
+    open(&mut ui, "loja");
+    ui.press("ctrl-t");
+    assert_eq!(tabs(&mut ui), "loja");
+    ui.press("ctrl-shift-tab");
+    assert_eq!(tabs(&mut ui), "[loja]");
+    ui.press("ctrl-,");
+    ui.click("Voltar");
+    ui.press("ctrl-t");
+    assert_eq!(tabs(&mut ui), "loja");
+    ui.press("ctrl-tab");
+    assert_eq!(tabs(&mut ui), "[loja]");
+    // With the keyboard in something that is not there any more.
+    ui.press("ctrl-k ctrl-t");
+    assert_eq!(tabs(&mut ui), "loja");
+    ui.press("ctrl-tab");
+    assert_eq!(tabs(&mut ui), "[loja]");
+}

@@ -5,7 +5,9 @@ use std::{
     ops::Range,
 };
 
-use gitatlas_core::vcs::git::{Commit, Edge, GraphRow, HistoryPage, References, SearchQuery};
+use gitatlas_core::vcs::git::{
+    Commit, Edge, GraphRow, HistoryPage, Person, References, SearchQuery,
+};
 use gpui_kit::{
     AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, HighlightStyle, Hsla,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, PathBuilder, Pixels,
@@ -127,6 +129,14 @@ impl HistoryView {
 
     pub fn commits(&self) -> &[Commit] {
         &self.commits
+    }
+
+    /// Who made the commits, starting with the newest ones, each once.
+    pub fn people(&self) -> Vec<Person> {
+        let mut known = HashSet::new();
+        let new = self.commits.iter().filter(|commit| known.insert(&commit.email));
+        let person = |it: &Commit| Person { name: it.author.clone(), email: it.email.clone() };
+        new.map(person).collect()
     }
 
     pub fn selected(&self) -> Option<&Selection> {

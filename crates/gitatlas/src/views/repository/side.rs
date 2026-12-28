@@ -102,11 +102,16 @@ impl RepositoryView {
             );
         let content = match self.side {
             SideTab::Commit => self.details.clone().into_any_element(),
-            SideTab::Changes if self.status.changed_files() == 0 => {
-                empty("Nenhuma alteração.", cx).into_any_element()
-            }
             SideTab::Changes => {
-                div().size_full().pt(ui(6.)).child(self.files.clone()).into_any_element()
+                let files = match self.status.changed_files() {
+                    0 => empty("Nenhuma alteração.", cx).into_any_element(),
+                    _ => self.files.clone().into_any_element(),
+                };
+                v_flex()
+                    .size_full()
+                    .child(div().flex_1().min_h_0().pt(ui(6.)).child(files))
+                    .when(self.read_only.is_none(), |it| it.child(self.commit_box.clone()))
+                    .into_any_element()
             }
         };
         card("changes", "Painel do commit", cx)

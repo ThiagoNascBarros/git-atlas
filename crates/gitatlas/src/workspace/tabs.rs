@@ -78,6 +78,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.active = active;
+        // What had the keyboard may leave the screen, and the shortcuts would go with it.
+        self.focus_handle.focus(window, cx);
         match active {
             None => self.read_recents(cx),
             Some(index) => self.read_tab(index, window, cx),

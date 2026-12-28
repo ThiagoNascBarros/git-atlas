@@ -31,3 +31,5 @@
   Files with conflicts are marked as solved one at a time (Atlas-014)
 - Puts only a block or some lines of a file in the next commit, and takes them out, keeping Windows line endings and
   files without a line break at the end (Atlas-015)
+- Makes commits, with a title, a description and who helped, and corrects the last one. The message stays while looking
+  at other things (Atlas-016)
