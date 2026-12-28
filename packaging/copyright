@@ -1,0 +1,29 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: GitAtlas
+Source: https://github.com/ThiagoNascBarros/git-atlas
+
+Files: *
+Copyright: 2026 ThiagoNascBarros
+License: MIT or Apache-2.0
+ GitAtlas is dual licensed under the MIT license and the Apache License 2.0, at
+ your option. See LICENSE.mit and LICENSE.apache in this directory.
+
+Files: icons/fluent-*
+Copyright: Microsoft Corporation
+License: MIT
+ See LICENSE.fluent-icons in this directory.
+
+Files: fonts/Inter-*
+Copyright: The Inter Project Authors
+License: OFL-1.1
+ See LICENSE.inter in this directory.
+
+Files: fonts/CascadiaCode-*
+Copyright: Microsoft Corporation
+License: OFL-1.1
+ See LICENSE.cascadia-code in this directory.
+
+Comment:
+ The executable bundles Rust libraries under the MIT, Apache-2.0, BSD, ISC,
+ MPL-2.0, Unicode and Zlib licenses, including GPUI Kit (Apache-2.0). The
+ full list is in Cargo.lock, at the address above.

@@ -11,3 +11,4 @@
   stop the others (Atlas-004)
 - Settings screen: theme, which Git to use, and what a problem report needs (Atlas-074)
 - The icon of each button moves the way of what it does. Settings can turn it off (Atlas-075)
+- `.deb` package for Ubuntu and Debian, with the icon and the menu entry, published for each version (Atlas-005)
