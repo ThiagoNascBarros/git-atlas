@@ -1,0 +1,272 @@
+use std::{fs, os::unix::fs::PermissionsExt as _, path::Path, thread};
+
+use super::*;
+use crate::vcs::git::testing::Sandbox;
+
+struct Bench {
+    sandbox: Sandbox,
+    engine: Engine,
+    _folder: tempfile::TempDir,
+}
+
+fn bench() -> Bench {
+    let sandbox = Sandbox::new();
+    let folder = tempfile::tempdir().unwrap();
+    let engine = Engine::new(sandbox.repository.clone(), folder.path().join("motor"));
+    Bench { sandbox, engine, _folder: folder }
+}
+
+impl Bench {
+    fn stage(&self, names: &[&str]) -> Result<Entry, GitError> {
+        self.engine.stage(&names.iter().map(PathBuf::from).collect::<Vec<_>>())
+    }
+
+    fn unstage(&self, names: &[&str]) -> Result<Entry, GitError> {
+        self.engine.unstage(&names.iter().map(PathBuf::from).collect::<Vec<_>>())
+    }
+
+    /// All that Git knows about the repository.
+    fn everything(&self) -> String {
+        let commands: [&[&str]; 4] = [
+            &["ls-files", "-s"],
+            &["for-each-ref"],
+            &["stash", "list", "--format=%H %gs"],
+            &["status", "--porcelain=v2", "--branch"],
+        ];
+        commands.map(|command| self.sandbox.git(command)).join("\n--\n")
+    }
+
+    /// The operation goes back and forth, and each time everything is as it was.
+    fn goes_back_and_forth(&self, act: impl FnOnce(&Engine)) {
+        let before = self.everything();
+        act(&self.engine);
+        let after = self.everything();
+        assert_ne!(before, after);
+        for _ in 0..2 {
+            self.engine.undo().unwrap().unwrap();
+            assert_eq!(self.everything(), before);
+            self.engine.redo().unwrap().unwrap();
+            assert_eq!(self.everything(), after);
+        }
+    }
+}
+
+#[test]
+fn stages_and_unstages_and_goes_back() {
+    let bench = bench();
+    bench.sandbox.commit("a.txt", "um\n", "Um");
+    bench.sandbox.commit("sai.txt", "um\n", "Dois");
+    bench.sandbox.write("a.txt", "dois\n");
+    bench.sandbox.write("pasta/olá mundo.txt", "novo\n");
+    fs::remove_file(bench.sandbox.path().join("sai.txt")).unwrap();
+    let all = ["a.txt", "pasta/olá mundo.txt", "sai.txt"];
+    bench.goes_back_and_forth(|_| {
+        bench.stage(&all).unwrap();
+    });
+    assert_eq!(bench.sandbox.repository.status().unwrap().staged.len(), 3);
+    bench.goes_back_and_forth(|_| {
+        bench.unstage(&all).unwrap();
+    });
+    assert_eq!(bench.sandbox.repository.status().unwrap().staged, []);
+}
+
+#[test]
+fn works_before_the_first_commit() {
+    let bench = bench();
+    bench.sandbox.write("a.txt", "um\n");
+    bench.goes_back_and_forth(|_| {
+        bench.stage(&["a.txt"]).unwrap();
+    });
+    bench.unstage(&["a.txt"]).unwrap();
+    bench.stage(&["a.txt"]).unwrap();
+    bench.goes_back_and_forth(|engine| {
+        engine.commit("Primeiro", false).unwrap();
+    });
+}
+
+#[test]
+fn a_conflict_can_be_marked_as_solved_and_come_back() {
+    let bench = bench();
+    bench.sandbox.commit("a.txt", "base\n", "Base");
+    bench.sandbox.git(&["switch", "-q", "-c", "x"]);
+    bench.sandbox.commit("a.txt", "deles\n", "Deles");
+    bench.sandbox.git(&["switch", "-q", "main"]);
+    bench.sandbox.commit("a.txt", "nosso\n", "Nosso");
+    bench.sandbox.repository.run(["merge", "x"]).unwrap_err();
+    bench.sandbox.write("a.txt", "os dois\n");
+    bench.goes_back_and_forth(|_| {
+        bench.stage(&["a.txt"]).unwrap();
+    });
+    let error = {
+        bench.engine.undo().unwrap();
+        bench.engine.commit("Cedo", false).unwrap_err()
+    };
+    assert_eq!(error.code(), "conflicts-left");
+    bench.engine.redo().unwrap();
+    // A merge that ended cannot go back to the middle.
+    bench.engine.commit("Junta", false).unwrap();
+    let entry = bench.engine.entries().unwrap().pop().unwrap();
+    assert!(!entry.can_undo);
+    assert_eq!(bench.engine.undo().unwrap_err().code(), "cannot-undo");
+}
+
+#[test]
+fn a_commit_comes_back_to_the_stage() {
+    let bench = bench();
+    bench.sandbox.commit("a.txt", "um\n", "Um");
+    bench.sandbox.write("a.txt", "dois\n");
+    bench.stage(&["a.txt"]).unwrap();
+    bench.goes_back_and_forth(|engine| {
+        engine.commit("Dois\n\nCom # e descrição", false).unwrap();
+    });
+    assert_eq!(
+        bench.sandbox.git(&["log", "-1", "--format=%B"]).trim(),
+        "Dois\n\nCom # e descrição"
+    );
+    // The one that was replaced can still be found, even without the journal.
+    let old = bench.sandbox.git(&["rev-parse", "HEAD"]);
+    bench.goes_back_and_forth(|engine| {
+        engine.commit("Outro", true).unwrap();
+    });
+    assert!(bench.sandbox.git(&["reflog", "--format=%H"]).contains(old.trim()));
+}
+
+#[test]
+fn an_undone_commit_can_still_be_found() {
+    let bench = bench();
+    bench.sandbox.write("a.txt", "um\n");
+    bench.stage(&["a.txt"]).unwrap();
+    bench.engine.commit("Um", false).unwrap();
+    let hash = bench.sandbox.git(&["rev-parse", "HEAD"]);
+    bench.engine.undo().unwrap();
+    let logs = fs::read_to_string(bench.sandbox.path().join(".git/logs/HEAD")).unwrap();
+    assert!(logs.contains(hash.trim()), "{logs}");
+}
+
+#[test]
+fn refuses_when_the_repository_changed_outside() {
+    let bench = bench();
+    bench.sandbox.commit("a.txt", "um\n", "Um");
+    bench.sandbox.write("a.txt", "dois\n");
+    bench.stage(&["a.txt"]).unwrap();
+    bench.sandbox.git(&["commit", "-qm", "Por fora"]);
+    let before = bench.everything();
+    assert_eq!(bench.engine.undo().unwrap_err().code(), "changed-outside");
+    assert_eq!(bench.everything(), before);
+}
+
+#[test]
+fn files_come_back_as_they_were() {
+    let bench = bench();
+    bench.sandbox.commit("a.txt", "um\n", "Um");
+    let path = bench.sandbox.path().to_path_buf();
+    bench.sandbox.write("a.txt", "meu trabalho\r\n");
+    bench.sandbox.write("nova/pasta/b.sh", "um");
+    let mode = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(path.join("nova/pasta/b.sh"), mode.clone()).unwrap();
+    std::os::unix::fs::symlink("a.txt", path.join("atalho")).unwrap();
+    let files = ["a.txt", "nova/pasta/b.sh", "atalho"].map(PathBuf::from);
+    let discard = |engine: &Engine| {
+        let act = |runner: &mut Runner<'_>| {
+            runner.run(["checkout", "-q", "--", "a.txt"])?;
+            fs::remove_dir_all(path.join("nova"))?;
+            fs::remove_file(path.join("atalho"))?;
+            Ok(())
+        };
+        engine.perform("Descartar", &files, act).unwrap();
+    };
+    bench.goes_back_and_forth(discard);
+    bench.engine.undo().unwrap();
+    assert_eq!(bench.sandbox.read("a.txt"), "meu trabalho\r\n");
+    let script = path.join("nova/pasta/b.sh");
+    assert_eq!(fs::metadata(&script).unwrap().permissions().mode() & 0o777, 0o755);
+    assert_eq!(fs::read_link(path.join("atalho")).unwrap(), Path::new("a.txt"));
+
+    // What someone wrote in the meantime is not lost.
+    bench.engine.redo().unwrap();
+    assert!(!path.join("nova").exists());
+    bench.sandbox.write("a.txt", "outra coisa\n");
+    assert_eq!(bench.engine.undo().unwrap_err().code(), "changed-outside");
+    assert_eq!(bench.sandbox.read("a.txt"), "outra coisa\n");
+}
+
+#[test]
+fn what_fails_halfway_leaves_nothing_behind() {
+    let bench = bench();
+    bench.sandbox.commit("a.txt", "um\n", "Um");
+    bench.sandbox.write("a.txt", "dois\n");
+    let before = bench.everything();
+    let act = |runner: &mut Runner<'_>| {
+        runner.run(["add", "a.txt"])?;
+        runner.run(["checkout", "HEAD", "--", "a.txt"])?;
+        runner.run(["branch", "nova"])?;
+        runner.run(["switch", "nenhuma"]).map(|_| ())
+    };
+    let error = bench.engine.perform("Falhar", &["a.txt".into()], act).unwrap_err();
+    assert_eq!(error.code(), "git-failed");
+    assert_eq!(bench.everything(), before);
+    assert_eq!(bench.sandbox.read("a.txt"), "dois\n");
+    let entry = bench.engine.entries().unwrap().pop().unwrap();
+    assert_eq!(entry.error.unwrap().code, "git-failed");
+    assert_eq!(bench.engine.undo().unwrap(), None);
+}
+
+#[test]
+fn the_journal_tells_the_exact_commands_and_outlives_the_app() {
+    let Bench { sandbox, engine, _folder } = bench();
+    sandbox.write("olá mundo.txt", "um\n");
+    engine.stage(&["olá mundo.txt".into()]).unwrap();
+    engine.commit("Um", false).unwrap();
+    let entries = Engine::new(sandbox.repository.clone(), engine.folder.clone()).entries().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].label, "Preparar olá mundo.txt");
+    let command = &entries[1].commands[0];
+    assert_eq!(command.line, "git -c core.fsmonitor=false commit -q -F -");
+    assert_eq!(command.input.as_deref(), Some("Um"));
+
+    // After opening again, it still goes back.
+    let again = Engine::new(sandbox.repository.clone(), engine.folder.clone());
+    assert_eq!(again.undo().unwrap().unwrap().kind, EntryKind::Undo(entries[1].id));
+    assert_eq!(again.next_undo().unwrap().unwrap().label, "Preparar olá mundo.txt");
+    assert_eq!(again.next_redo().unwrap().unwrap().label, entries[1].label);
+    // Something new ends what could be redone.
+    again.unstage(&["olá mundo.txt".into()]).unwrap();
+    assert_eq!(again.next_redo().unwrap(), None);
+}
+
+#[test]
+fn one_write_at_a_time() {
+    let bench = bench();
+    bench.sandbox.commit("a.txt", "um\n", "Um");
+    let names: Vec<_> = (0..12).map(|number| format!("{number}.txt")).collect();
+    names.iter().for_each(|name| bench.sandbox.write(name, "um\n"));
+    // Two engines, as in two windows of the app.
+    let other = Engine::new(bench.sandbox.repository.clone(), bench.engine.folder.clone());
+    thread::scope(|scope| {
+        for (index, name) in names.iter().enumerate() {
+            let engine = if index % 2 == 0 { &bench.engine } else { &other };
+            scope.spawn(move || engine.stage(&[name.into()]).unwrap());
+        }
+    });
+    assert_eq!(bench.sandbox.repository.status().unwrap().staged.len(), 12);
+    assert_eq!(bench.engine.entries().unwrap().len(), 12);
+    for _ in 0..12 {
+        other.undo().unwrap().unwrap();
+    }
+    assert_eq!(bench.sandbox.repository.status().unwrap().staged, []);
+}
+
+#[test]
+fn problems_have_a_code() {
+    let bench = bench();
+    bench.sandbox.commit("a.txt", "um\n", "Um");
+    assert_eq!(bench.engine.commit("Nada", false).unwrap_err().code(), "nothing-to-commit");
+    bench.sandbox.write("a.txt", "dois\n");
+    let lock = bench.sandbox.path().join(".git/index.lock");
+    fs::write(&lock, "").unwrap();
+    assert_eq!(bench.stage(&["a.txt"]).unwrap_err().code(), "repository-busy");
+    fs::remove_file(lock).unwrap();
+    bench.stage(&["a.txt"]).unwrap();
+    bench.sandbox.git(&["config", "user.name", ""]);
+    assert_eq!(bench.engine.commit("Quem", false).unwrap_err().code(), "identity-missing");
+}

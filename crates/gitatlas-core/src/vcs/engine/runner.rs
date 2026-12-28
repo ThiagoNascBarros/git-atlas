@@ -1,0 +1,103 @@
+use std::ffi::OsStr;
+
+use serde::{Deserialize, Serialize};
+
+use super::super::git::{GitError, Repository};
+
+/// The journal keeps the start of what a command reads. The rest would only fill the disk.
+const MOST_INPUT: usize = 4_000;
+
+/// One command, as someone could type it in the folder of the repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Command {
+    pub line: String,
+    /// What it read from its input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+}
+
+/// Runs Git and remembers each command.
+pub struct Runner<'a> {
+    repository: &'a Repository,
+    commands: Vec<Command>,
+}
+
+impl<'a> Runner<'a> {
+    pub(super) fn new(repository: &'a Repository) -> Self {
+        Self { repository, commands: Vec::new() }
+    }
+
+    pub(super) fn into_commands(self) -> Vec<Command> {
+        self.commands
+    }
+
+    /// To read from it. What writes goes through [`Self::run`].
+    pub fn repository(&self) -> &'a Repository {
+        self.repository
+    }
+
+    pub fn run<S: AsRef<OsStr>>(
+        &mut self,
+        arguments: impl IntoIterator<Item = S>,
+    ) -> Result<Vec<u8>, GitError> {
+        self.start(arguments, None)
+    }
+
+    /// Runs with this in the standard input.
+    pub fn run_with<S: AsRef<OsStr>>(
+        &mut self,
+        arguments: impl IntoIterator<Item = S>,
+        input: &[u8],
+    ) -> Result<Vec<u8>, GitError> {
+        self.start(arguments, Some(input))
+    }
+
+    fn start<S: AsRef<OsStr>>(
+        &mut self,
+        arguments: impl IntoIterator<Item = S>,
+        input: Option<&[u8]>,
+    ) -> Result<Vec<u8>, GitError> {
+        let mut command = self.repository.command();
+        command.args(arguments);
+        let line = command.get_args().fold("git".to_owned(), |line, argument| {
+            line + " " + &quoted(&argument.to_string_lossy())
+        });
+        let input_text = input.map(|input| {
+            let start = &input[..input.len().min(MOST_INPUT)];
+            let mut text =
+                String::from_utf8_lossy(start).trim_end_matches('\0').replace('\0', "\n");
+            if start.len() < input.len() {
+                text.push_str("\n[...]");
+            }
+            text
+        });
+        self.commands.push(Command { line, input: input_text });
+        let result = self.repository.finish(command, input.unwrap_or_default());
+        result.map_err(|error| match error {
+            // Such as `index.lock`. The name is the same in every language.
+            GitError::Failed(text) if text.contains(".lock'") => GitError::Busy(text),
+            error => error,
+        })
+    }
+}
+
+/// As a shell would need it.
+fn quoted(text: &str) -> String {
+    let is_plain = |it: char| it.is_ascii_alphanumeric() || "-_./=:@{}^~,+%".contains(it);
+    if !text.is_empty() && text.chars().all(is_plain) {
+        return text.to_owned();
+    }
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quoted;
+
+    #[test]
+    fn quotes_only_what_needs_it() {
+        assert_eq!(quoted("--format=%H"), "--format=%H");
+        assert_eq!(quoted("olá d'água.txt"), r"'olá d'\''água.txt'");
+        assert_eq!(quoted(""), "''");
+    }
+}

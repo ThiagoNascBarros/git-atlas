@@ -14,7 +14,57 @@ pub enum GitError {
          nela, rode: git config --global --add safe.directory {0}"
     )]
     NotYours(PathBuf),
+    /// The engine only writes with a Git it knows.
+    #[error(
+        "O Git {0} é antigo demais para alterar o repositório. Atualize para o 2.20 ou mais novo."
+    )]
+    TooOld(String),
+    #[error(
+        "Outro programa está usando este repositório. Espere ele terminar e tente de novo.\n{0}"
+    )]
+    Busy(String),
+    #[error("Ainda há conflitos. Resolva e prepare estes arquivos antes do commit.")]
+    ConflictsLeft,
+    #[error("Não há nada preparado para o commit.")]
+    NothingToCommit,
+    #[error(
+        "O Git não sabe quem você é. Rode: git config --global user.name \"Seu nome\" e \
+         git config --global user.email \"seu@email\""
+    )]
+    IdentityMissing,
+    #[error(
+        "O repositório mudou fora do GitAtlas depois de \"{0}\". Para não perder nada, nada foi alterado."
+    )]
+    ChangedOutside(String),
+    #[error("\"{0}\" não pode ser desfeito.")]
+    CannotUndo(String),
+    #[error("As cópias antigas já foram apagadas, então não dá para voltar.")]
+    CopyGone,
+    #[error("{0} não é um arquivo comum, então não há como guardar uma cópia dele.")]
+    NotAFile(PathBuf),
     /// What Git said.
     #[error("{0}")]
     Failed(String),
+}
+
+impl GitError {
+    /// Never changes, for the journal and for who asks for help.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotFound => "git-missing",
+            Self::Io(_) => "system-error",
+            Self::Unexpected(_) => "unexpected-answer",
+            Self::NotYours(_) => "not-yours",
+            Self::TooOld(_) => "git-too-old",
+            Self::Busy(_) => "repository-busy",
+            Self::ConflictsLeft => "conflicts-left",
+            Self::NothingToCommit => "nothing-to-commit",
+            Self::IdentityMissing => "identity-missing",
+            Self::ChangedOutside(_) => "changed-outside",
+            Self::CannotUndo(_) => "cannot-undo",
+            Self::CopyGone => "copy-gone",
+            Self::NotAFile(_) => "not-a-file",
+            Self::Failed(_) => "git-failed",
+        }
+    }
 }
