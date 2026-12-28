@@ -4,7 +4,10 @@ use std::path::PathBuf;
 
 use gitatlas_core::{
     config::Session,
-    vcs::git::{Repository, Status},
+    vcs::{
+        engine::Engine,
+        git::{Repository, Status},
+    },
 };
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
@@ -115,7 +118,8 @@ impl Workspace {
     fn ready(&mut self, opened: Opened, window: &mut Window, cx: &mut Context<Self>) -> Content {
         let Opened { repository, status } = opened;
         let layout = self.layout;
-        let session = cx.new(|cx| RepositorySession::new(repository, status, layout, window, cx));
+        let engine = Engine::new(repository.clone(), self.dirs.journal_folder(repository.root()));
+        let session = cx.new(|cx| RepositorySession::new(engine, status, layout, window, cx));
         let view = session.read(cx).view().clone();
         cx.subscribe_in(&view, window, Self::on_repository).detach();
         cx.subscribe(&session, |this, _, event, cx| match event {

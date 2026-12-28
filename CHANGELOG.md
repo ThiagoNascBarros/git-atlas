@@ -27,3 +27,5 @@
   from Gravatar and GitHub, which stay on the disk (Atlas-012)
 - Engine for what changes a repository: one write at a time, a journal of the exact commands, errors with a stable
   code, and the way back from each action (Atlas-013)
+- Puts files in the next commit and takes them out: one, several with Ctrl, Shift or Space, a folder or all of them.
+  Files with conflicts are marked as solved one at a time (Atlas-014)
