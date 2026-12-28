@@ -7,6 +7,7 @@ mod details;
 mod diff;
 mod history;
 mod references;
+mod refresh;
 mod search;
 mod settings;
 mod start;

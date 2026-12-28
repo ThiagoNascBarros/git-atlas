@@ -2128,6 +2128,7 @@ name = "gitatlas-core"
 version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
+ "notify",
  "serde",
  "serde_json",
  "similar",

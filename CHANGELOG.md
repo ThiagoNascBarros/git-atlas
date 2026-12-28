@@ -21,3 +21,5 @@
   from its server. A click goes to the commit (Atlas-009)
 - Commit search by message, author, hash, file and date, with what it finds marked in the graph, from the field on
   the toolbar or with Ctrl+K (Atlas-010)
+- What another program does to the repository shows up by itself, without losing the selection or the place in the
+  list, and only what changed is read again (Atlas-011)

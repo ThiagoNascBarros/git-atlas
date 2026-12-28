@@ -1,12 +1,16 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gitatlas_core::{
     config::Layout,
     vcs::git::{
-        Canceller, Change, DiffSource, GitError, GraphRow, HistoryPage, HistoryReader, References,
-        Repository, SearchQuery, Status,
+        Canceller, Change, Changed, DiffSource, GitError, HistoryReader, References, Repository,
+        SearchQuery, Status, Watcher,
     },
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, Window};
@@ -27,6 +31,8 @@ const FIRST_PAGE: usize = 1_000;
 const NEXT_PAGE: usize = 50_000;
 /// How long to wait for the next letter before searching.
 const TYPING: Duration = Duration::from_millis(200);
+/// Programs change many files at once: how long to wait for the others.
+const SETTLING: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionEvent {
@@ -41,6 +47,13 @@ pub struct RepositorySession {
     details: Entity<DetailsView>,
     diff: Entity<DiffView>,
     search: Entity<SearchView>,
+    /// What the references were when they were last read.
+    references_state: String,
+    /// What the history was last read for.
+    history_of: Option<HistoryOf>,
+    /// The last refresh failed, and the user knows.
+    is_failing: bool,
+    watching: Task<()>,
     reading: Task<()>,
     reading_details: Task<()>,
     reading_diff: Task<()>,
@@ -51,20 +64,43 @@ pub struct RepositorySession {
 
 impl EventEmitter<SessionEvent> for RepositorySession {}
 
-/// What the first screen of the history needs.
-struct Start {
-    references: References,
-    local: Option<(usize, GraphRow)>,
-    page: HistoryPage,
-    reader: HistoryReader,
+/// What the list of commits depends on. While it is the same, so is the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HistoryOf {
+    head: Option<String>,
+    tips: BTreeSet<String>,
+    has_local_changes: bool,
 }
 
-fn start(repository: Repository, changed: usize) -> Result<Start, GitError> {
-    let references = repository.references()?;
-    let mut reader = HistoryReader::new(repository, references.head.clone());
-    let local = (changed > 0).then(|| (changed, reader.local_changes()));
-    let page = reader.next(FIRST_PAGE)?;
-    Ok(Start { references, local, page, reader })
+impl HistoryOf {
+    fn new(references: &References, has_local_changes: bool) -> Self {
+        let local = references.local.iter().map(|branch| &branch.hash);
+        let remote = references.remote.iter().map(|branch| &branch.hash);
+        let tips = local.chain(remote).chain(references.tags.iter().map(|tag| &tag.hash));
+        Self { head: references.head.clone(), tips: tips.cloned().collect(), has_local_changes }
+    }
+}
+
+/// What changed since the last look.
+#[derive(Default)]
+struct News {
+    status: Option<Status>,
+    references: Option<(String, References)>,
+}
+
+fn look(repository: &Repository, changed: &Changed, known: &str) -> Result<News, GitError> {
+    let mut news = News::default();
+    if changed.files {
+        news.status = Some(repository.status()?);
+    }
+    if changed.references {
+        // Before the references: if they change in between, the next look sees it.
+        let state = repository.references_state()?;
+        if state != known {
+            news.references = Some((state, repository.references()?));
+        }
+    }
+    Ok(news)
 }
 
 impl RepositorySession {
@@ -75,7 +111,6 @@ impl RepositorySession {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let changed = status.changed_files();
         let view = cx.new(|cx| RepositoryView::new(repository.name(), status, layout, cx));
         let history = view.read(cx).history().clone();
         let details = view.read(cx).details().clone();
@@ -111,13 +146,17 @@ impl RepositorySession {
             details,
             diff,
             search,
+            references_state: String::new(),
+            history_of: None,
+            is_failing: false,
+            watching: Task::ready(()),
             reading: Task::ready(()),
             reading_details: Task::ready(()),
             reading_diff: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,
         };
-        this.read_history(changed, cx);
+        this.watch(window, cx);
         this
     }
 
@@ -317,21 +356,145 @@ impl RepositorySession {
         self.search.update(cx, |it, cx| it.set_status(Some(status), cx));
     }
 
-    fn read_history(&mut self, changed: usize, cx: &mut Context<Self>) {
+    /// Reads the repository, and then again whenever something changes in it.
+    fn watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (sender, receiver) = async_channel::unbounded();
+        // Not every change can be seen: there are network folders and limits of the system.
+        let back = sender.clone();
+        cx.observe_window_activation(window, move |_, window, _| {
+            if window.is_window_active() {
+                back.try_send(Changed::everything()).ok();
+            }
+        })
+        .detach();
         let repository = self.repository.clone();
-        let started = cx.background_spawn(async move { start(repository, changed) });
+        self.watching = cx.spawn(async move |this, cx| {
+            // The status is what the tab opened with.
+            let first = Changed { references: true, ..Changed::default() };
+            let Ok(first) = this.update(cx, |this, cx| this.refresh(first, cx)) else { return };
+            first.await;
+            let tell = sender.clone();
+            let watcher = cx.background_spawn(async move {
+                Watcher::new(repository, move |changed| {
+                    tell.try_send(changed).ok();
+                })
+            });
+            // Without it, coming back to the window is what is left.
+            let watcher = watcher.await.ok().map(Arc::new);
+            // What happened until now, nobody saw.
+            sender.try_send(Changed::everything()).ok();
+            let mut pause = SETTLING;
+            while let Ok(mut changed) = receiver.recv().await {
+                cx.background_executor().timer(pause).await;
+                while let Ok(more) = receiver.try_recv() {
+                    changed.join(more);
+                }
+                // How far the branch is from the server comes with the status.
+                changed.files |= changed.references;
+                let folders = std::mem::take(&mut changed.new_folders);
+                if let Some(watcher) = watcher.clone().filter(|_| !folders.is_empty()) {
+                    // Before looking, so that nothing falls between the two.
+                    cx.background_spawn(async move { watcher.add(folders).ok() }).await;
+                }
+                let started = Instant::now();
+                let Ok(refresh) = this.update(cx, |this, cx| this.refresh(changed, cx)) else {
+                    return;
+                };
+                refresh.await;
+                // In a big repository that does not stop changing, half of the time is for rest.
+                pause = SETTLING.max(started.elapsed());
+            }
+        });
+    }
+
+    /// Looks at what may have changed and updates only what did.
+    fn refresh(&mut self, changed: Changed, cx: &mut Context<Self>) -> Task<()> {
+        let (repository, known) = (self.repository.clone(), self.references_state.clone());
+        let news = cx.background_spawn(async move { look(&repository, &changed, &known) });
+        cx.spawn(async move |this, cx| {
+            let news = news.await;
+            this.update(cx, |this, cx| match news {
+                Ok(news) => {
+                    this.is_failing = false;
+                    this.show_news(news, cx);
+                }
+                // Once is enough while the reason is the same, such as a folder that left.
+                Err(error) if !std::mem::replace(&mut this.is_failing, true) => report(&error, cx),
+                Err(_) => {}
+            })
+            .ok();
+        })
+    }
+
+    fn show_news(&mut self, news: News, cx: &mut Context<Self>) {
+        if let Some(status) = news.status {
+            if status != *self.view.read(cx).status() {
+                self.view.update(cx, |view, cx| view.set_status(status, cx));
+            }
+            self.refresh_diff(cx);
+        }
+        let list = self.view.read(cx).references().clone();
+        if let Some((state, references)) = news.references {
+            self.references_state = state;
+            self.history.update(cx, |it, cx| it.set_references(&references, cx));
+            list.update(cx, |it, cx| it.set(references, cx));
+        }
+        let files = self.view.read(cx).status().changed_files();
+        self.history.update(cx, |it, cx| it.set_local_files(files, cx));
+        let history_of = HistoryOf::new(list.read(cx).references(), files > 0);
+        if self.history_of.as_ref() != Some(&history_of) {
+            self.history_of = Some(history_of.clone());
+            self.read_history(history_of, cx);
+        }
+    }
+
+    /// The open file may have other changes now, or none.
+    fn refresh_diff(&mut self, cx: &mut Context<Self>) {
+        let status = self.view.read(cx).status();
+        let find = |files: &[Change], change: &Change| {
+            files.iter().find(|it| it.path == change.path).cloned()
+        };
+        let source = match self.diff.read(cx).source() {
+            None | Some(DiffSource::Commit { .. }) => return,
+            Some(DiffSource::Staged(change)) => {
+                find(&status.staged, change).map(DiffSource::Staged)
+            }
+            Some(DiffSource::Unstaged(change)) => find(&status.changes, change)
+                .or_else(|| find(&status.conflicts, change))
+                .map(DiffSource::Unstaged),
+        };
+        match source {
+            Some(source) => self.read_diff(source, cx),
+            None => self.close_diff(cx),
+        }
+    }
+
+    /// The list on screen stays until the first page of the new one arrives.
+    fn read_history(&mut self, history_of: HistoryOf, cx: &mut Context<Self>) {
+        let mut reader = HistoryReader::new(self.repository.clone(), history_of.head);
+        // The commits in sight are in the first page, or else the list would jump.
+        let first = self.history.read(cx).top_row() + FIRST_PAGE;
+        let start = cx.background_spawn(async move {
+            let local = history_of.has_local_changes.then(|| reader.local_changes());
+            reader.next(first).map(|page| (local, page, reader))
+        });
         self.reading = cx.spawn(async move |this, cx| {
-            let Start { references, local, page, mut reader } = match started.await {
+            let (local, page, mut reader) = match start.await {
                 Ok(start) => start,
                 Err(error) => return this.update(cx, |_, cx| report(&error, cx)).unwrap_or(()),
             };
             let shown = this.update(cx, |this, cx| {
-                let list = this.view.read(cx).references().clone();
-                list.update(cx, |it, cx| it.set(references.clone(), cx));
+                let files = this.view.read(cx).status().changed_files();
                 this.history.update(cx, |it, cx| {
-                    it.set(local, page, &references, cx);
-                    // What someone opens a repository to see.
-                    if it.selected().is_none() {
+                    it.set(local.map(|row| (files, row)), page, cx);
+                    let is_gone = match it.selected() {
+                        // What someone opens a repository to see.
+                        None => true,
+                        Some(Selection::Local) => !it.has_local_changes(),
+                        // It may be in the next pages.
+                        Some(Selection::Commit(_)) => false,
+                    };
+                    if is_gone {
                         it.select_first(cx);
                     }
                 });
@@ -360,6 +523,14 @@ impl RepositorySession {
                     return;
                 }
             }
+            this.update(cx, |this, cx| {
+                this.history.update(cx, |it, cx| {
+                    if it.selected().is_some() && !it.has_selected() {
+                        it.select_first(cx);
+                    }
+                });
+            })
+            .ok();
         });
     }
 }
