@@ -1,6 +1,8 @@
 //! Wiring: carries screen events to the backend and its answers back.
 
+mod photos;
 mod saver;
+mod session;
 mod settings;
 mod start;
 mod tabs;
@@ -10,7 +12,7 @@ use gitatlas_core::{
     vcs::git::{Git, GitVersion},
 };
 use gpui_kit::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window,
     component::{
         StyledExt as _, TitleBar, WindowExt as _, h_flex, notification::NotificationType, v_flex,
@@ -22,7 +24,8 @@ use gpui_kit::{
 use self::tabs::{Content, Tab};
 use crate::{
     actions::{
-        CloseSettings, CloseTab, NewTab, NextTab, OpenFolder, OpenSettings, PreviousTab, Quit,
+        CloseSettings, CloseTab, FindCommit, NewTab, NextTab, OpenFolder, OpenSettings,
+        PreviousTab, Quit,
     },
     assets::AppIcon,
     theme::{self, colors, ui},
@@ -56,6 +59,7 @@ pub struct Workspace {
     /// Problems waiting for the window to show them.
     problems: Vec<SharedString>,
     saving: Task<()>,
+    finding_photos: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -94,8 +98,10 @@ impl Workspace {
             reading_recents: Task::ready(()),
             problems: problems.into_iter().map(Into::into).collect(),
             saving: Task::ready(()),
+            finding_photos: Vec::new(),
             _subscriptions: subscriptions,
         };
+        this.update_photos(cx);
         this.check_git(cx);
         this.restore(session, window, cx);
         if let Some(path) = open {
@@ -121,9 +127,9 @@ impl Workspace {
     }
 
     /// The repository on screen.
-    pub fn repository(&self) -> Option<&Entity<RepositoryView>> {
+    pub fn repository<'a>(&self, cx: &'a App) -> Option<&'a Entity<RepositoryView>> {
         match &self.active_tab()?.content {
-            Content::Ready(view) => Some(view),
+            Content::Ready(session) => Some(session.read(cx).view()),
             _ => None,
         }
     }
@@ -132,7 +138,8 @@ impl Workspace {
     fn update_read_only(&mut self, cx: &mut Context<Self>) {
         let old = self.git_version.filter(|version| !version.can_write());
         for tab in &self.tabs {
-            if let Content::Ready(view) = &tab.content {
+            if let Content::Ready(session) = &tab.content {
+                let view = session.read(cx).view().clone();
                 view.update(cx, |view, cx| view.set_read_only(old, cx));
             }
         }
@@ -174,7 +181,8 @@ impl Workspace {
             RepositoryEvent::Layout(layout) => {
                 self.layout = layout;
                 for tab in &self.tabs {
-                    if let Content::Ready(view) = &tab.content {
+                    if let Content::Ready(session) = &tab.content {
+                        let view = session.read(cx).view().clone();
                         view.update(cx, |view, cx| view.set_layout(layout, cx));
                     }
                 }
@@ -237,6 +245,14 @@ impl Render for Workspace {
                 this.open_settings(window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseSettings, _, cx| this.close_settings(cx)))
+            .on_action(cx.listener(|this, _: &FindCommit, window, cx| {
+                if this.settings_view.is_none()
+                    && let Some(repository) = this.repository(cx)
+                {
+                    let search = repository.read(cx).search().clone();
+                    search.update(cx, |search, cx| search.focus(window, cx));
+                }
+            }))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .size_full()
             .bg(colors.window)

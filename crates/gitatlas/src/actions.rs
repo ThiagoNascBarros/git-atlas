@@ -4,7 +4,17 @@ use gpui_kit::{App, KeyBinding, actions};
 
 actions!(
     gitatlas,
-    [OpenFolder, NewTab, CloseTab, NextTab, PreviousTab, OpenSettings, CloseSettings, Quit]
+    [
+        OpenFolder,
+        NewTab,
+        CloseTab,
+        NextTab,
+        PreviousTab,
+        OpenSettings,
+        CloseSettings,
+        FindCommit,
+        Quit
+    ]
 );
 
 pub fn bind_keys(cx: &mut App) {
@@ -16,6 +26,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("escape", CloseSettings, Some("Settings")),
+        KeyBinding::new("ctrl-k", FindCommit, None),
+        KeyBinding::new("ctrl-f", FindCommit, None),
         KeyBinding::new("ctrl-q", Quit, None),
     ]);
 }

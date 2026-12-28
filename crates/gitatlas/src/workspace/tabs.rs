@@ -18,13 +18,15 @@ use gpui_kit::{
 };
 use jiff::Timestamp;
 
-use super::Workspace;
+use super::{
+    Workspace,
+    session::{RepositorySession, SessionEvent},
+};
 use crate::{
     assets::AppIcon,
     text::short_path,
     theme::{colors, ui},
     views::{
-        repository::RepositoryView,
         tabs::{TabItem, TabsEvent, TabsView},
         widgets::empty,
     },
@@ -39,7 +41,7 @@ pub(super) enum Content {
     /// From the last session: only read once it is in front.
     Waiting,
     Reading,
-    Ready(Entity<RepositoryView>),
+    Ready(Entity<RepositorySession>),
     Failed(SharedString),
 }
 
@@ -112,9 +114,15 @@ impl Workspace {
 
     fn ready(&mut self, opened: Opened, window: &mut Window, cx: &mut Context<Self>) -> Content {
         let Opened { repository, status } = opened;
-        let view = cx.new(|cx| RepositoryView::new(repository, status, self.layout, cx));
+        let layout = self.layout;
+        let session = cx.new(|cx| RepositorySession::new(repository, status, layout, window, cx));
+        let view = session.read(cx).view().clone();
         cx.subscribe_in(&view, window, Self::on_repository).detach();
-        Content::Ready(view)
+        cx.subscribe(&session, |this, _, event, cx| match event {
+            SessionEvent::Problem(problem) => this.report(problem.clone(), cx),
+        })
+        .detach();
+        Content::Ready(session)
     }
 
     /// Shows a repository that was just opened, in its tab if it already has one.
@@ -200,7 +208,7 @@ impl Workspace {
             return self.start.clone().into_any_element();
         };
         let problem = match &tab.content {
-            Content::Ready(view) => return view.clone().into_any_element(),
+            Content::Ready(session) => return session.read(cx).view().clone().into_any_element(),
             Content::Waiting | Content::Reading => {
                 return empty("Lendo o repositório...", cx)
                     .size_full()

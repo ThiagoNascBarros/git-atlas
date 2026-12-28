@@ -3,12 +3,51 @@
 use std::path::Path;
 
 use gitatlas_core::vcs::git::Status;
+use jiff::{Timestamp, tz::TimeZone};
 
 /// `1 arquivo alterado`, `3 arquivos alterados`.
 pub fn count(number: usize, one: &str, many: &str) -> String {
     match number {
         1 => format!("1 {one}"),
         _ => format!("{number} {many}"),
+    }
+}
+
+/// `12 bytes`, `3,4 MB`.
+pub fn size(bytes: u64) -> String {
+    if bytes < 1000 {
+        return count(bytes as usize, "byte", "bytes");
+    }
+    let mut value = bytes as f64 / 1000.;
+    let mut units = ["KB", "MB", "GB"].into_iter().peekable();
+    // What would round to 1000 is already the next one.
+    while value >= 999.95 && units.len() > 1 {
+        value /= 1000.;
+        units.next();
+    }
+    let value = format!("{value:.1}").replace('.', ",");
+    format!("{} {}", value.trim_end_matches(",0"), units.next().unwrap_or_default())
+}
+
+/// How long ago, in a few letters: `2 h`, `ontem`, `3 dias`, `2 sem.` and then the date.
+pub fn ago(time: Timestamp, now: Timestamp) -> String {
+    let minutes = now.duration_since(time).as_secs() / 60;
+    match minutes {
+        ..1 => "agora".into(),
+        1..60 => format!("{minutes} min"),
+        _ => {
+            let zone = TimeZone::system();
+            let (time, now) = (time.to_zoned(zone.clone()), now.to_zoned(zone));
+            // Days of the calendar: at 9 am, 11 pm was yesterday.
+            let days = now.date().duration_since(time.date()).as_hours() / 24;
+            match days {
+                ..1 => format!("{} h", minutes / 60),
+                1 => "ontem".into(),
+                2..7 => format!("{days} dias"),
+                7..35 => format!("{} sem.", days / 7),
+                _ => time.strftime("%d/%m/%y").to_string(),
+            }
+        }
     }
 }
 
@@ -53,6 +92,29 @@ mod tests {
         status.changes.push(change);
         assert_eq!(situation(&status), "1 alterado");
         assert_eq!(situation(&Status::default()), "em dia");
+    }
+
+    #[test]
+    fn times_get_less_exact_as_they_get_older() {
+        let zone = TimeZone::system();
+        let at = |text: &str| {
+            let time: jiff::civil::DateTime = text.parse().unwrap();
+            time.to_zoned(zone.clone()).unwrap().timestamp()
+        };
+        let now = at("2026-12-28T09:00");
+        for (time, expected) in [
+            ("2026-12-28T08:59:30", "agora"),
+            ("2026-12-28T08:20", "40 min"),
+            ("2026-12-28T01:00", "8 h"),
+            ("2026-12-27T23:00", "ontem"),
+            ("2026-12-25T10:00", "3 dias"),
+            ("2026-12-10T10:00", "2 sem."),
+            ("2026-01-02T10:00", "02/01/26"),
+            // A clock that is ahead.
+            ("2026-12-28T10:00", "agora"),
+        ] {
+            assert_eq!(ago(at(time), now), expected, "{time}");
+        }
     }
 
     #[test]

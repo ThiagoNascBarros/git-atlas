@@ -24,6 +24,7 @@ use crate::{
 pub enum SettingsEvent {
     Theme(ThemeChoice),
     ReduceMotion(bool),
+    AuthorPhotos(bool),
     /// The user wants to pick another `git` program.
     ChooseGit,
     /// Copy what a problem report needs.
@@ -124,13 +125,18 @@ impl SettingsView {
                 cx.emit(SettingsEvent::ReduceMotion(*reduce));
             }));
         let note = "Os ícones dos botões param de se mover.";
-        group(cx).child(row("Tema", "Vale para todas as janelas.", false, theme, cx)).child(row(
-            "Reduzir movimento",
-            note,
-            true,
-            motion.into_any_element(),
-            cx,
-        ))
+        let photos = Switch::new("author-photos")
+            .checked(self.settings.author_photos)
+            .accessibility_label("Fotos dos autores")
+            .on_click(cx.listener(|_, allowed: &bool, _, cx| {
+                cx.emit(SettingsEvent::AuthorPhotos(*allowed));
+            }));
+        let sent = "Procura no Gravatar e no GitHub, que recebem um código que identifica cada autor. \
+                    Desligado, aparecem só as iniciais e nada é enviado.";
+        group(cx)
+            .child(row("Tema", "Vale para todas as janelas.", false, theme, cx))
+            .child(row("Reduzir movimento", note, false, motion.into_any_element(), cx))
+            .child(row("Fotos dos autores", sent, true, photos.into_any_element(), cx))
     }
 
     fn render_git(&self, cx: &mut Context<Self>) -> Div {

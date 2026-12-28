@@ -2,6 +2,8 @@
 
 use std::{collections::HashSet, path::PathBuf};
 
+use jiff::Timestamp;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeKind {
     Modified,
@@ -55,5 +57,24 @@ impl Status {
     pub fn changed_files(&self) -> usize {
         let all = [&self.staged, &self.changes, &self.conflicts].into_iter().flatten();
         all.map(|change| &change.path).collect::<HashSet<_>>().len()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Commit {
+    pub hash: String,
+    /// More than one for a merge, and none for the first commit.
+    pub parents: Vec<String>,
+    pub author: String,
+    pub email: String,
+    /// When it was written.
+    pub time: Timestamp,
+    /// The first line of the message.
+    pub subject: String,
+}
+
+impl Commit {
+    pub fn short_hash(&self) -> &str {
+        self.hash.get(..7).unwrap_or(&self.hash)
     }
 }

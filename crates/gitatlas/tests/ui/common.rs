@@ -10,15 +10,20 @@ use std::{
     time::Duration,
 };
 
-use gitatlas::{assets::Assets, views::repository::RepositoryView, workspace::Workspace};
+use gitatlas::{
+    assets::Assets,
+    theme,
+    views::repository::{RepositoryView, history::HistoryView},
+    workspace::Workspace,
+};
 use gitatlas_core::{
-    config::{AppDirs, Startup},
+    config::{AppDirs, Startup, ThemeChoice},
     vcs::git::{Git, testing::Sandbox},
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Entity, HeadlessAppContext, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, Window,
-    component::{Root, Theme, ThemeMode},
+    component::Root,
     point, px, size,
     test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _},
 };
@@ -119,7 +124,12 @@ impl Ui {
 
     pub fn repository(&mut self) -> Option<Entity<RepositoryView>> {
         let workspace = self.workspace.clone();
-        self.with(|_, cx| workspace.read(cx).repository().cloned())
+        self.with(|_, cx| workspace.read(cx).repository(cx).cloned())
+    }
+
+    pub fn history(&mut self) -> Entity<HistoryView> {
+        let repository = self.repository().unwrap();
+        self.with(|_, cx| repository.read(cx).history().clone())
     }
 
     /// The temporary folder everything of this window is in.
@@ -194,6 +204,12 @@ impl Ui {
         self.settle();
     }
 
+    /// Types where the focus is.
+    pub fn type_text(&mut self, text: &str) {
+        self.with(|window, cx| window.input(text, cx));
+        self.settle();
+    }
+
     /// Replaces all of the field's text.
     pub fn fill(&mut self, id: &'static str, text: &str) {
         self.with(|window, cx| {
@@ -243,8 +259,8 @@ impl Ui {
     pub fn shot(&mut self, name: &str) {
         let Some(dir) = self.shots.clone() else { return };
         fs::create_dir_all(&dir).unwrap();
-        for (mode, suffix) in [(ThemeMode::Light, "claro"), (ThemeMode::Dark, "escuro")] {
-            self.with(|window, cx| Theme::change(mode, Some(window), cx));
+        for (theme, suffix) in [(ThemeChoice::Light, "claro"), (ThemeChoice::Dark, "escuro")] {
+            self.with(|window, cx| theme::apply(theme, window, cx));
             self.settle();
             let image = self.cx.capture_screenshot(self.window).unwrap();
             image.save(dir.join(format!("{name}-{suffix}.png"))).unwrap();

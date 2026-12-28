@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-28
+
+- The history as a graph with every branch, remote branch and tag, and the local changes on top (Atlas-006)
+- Side panel with the local changes and the selected commit: message, author, date, hash to copy, parents to go
+  to and the files, as a list or by folder (Atlas-007)
+- What changed in a file, in one column or side by side, with the changed words marked and syntax colors. Images,
+  binaries and huge files have their own way (Atlas-008)
+- Panel with every branch, remote branch and tag, in groups that close, with a filter and how far each branch is
+  from its server. A click goes to the commit (Atlas-009)
+- Commit search by message, author, hash, file and date, with what it finds marked in the graph, from the field on
+  the toolbar or with Ctrl+K (Atlas-010)
+- What another program does to the repository shows up by itself, without losing the selection or the place in the
+  list, and only what changed is read again (Atlas-011)
+- Each author has a circle with their initial and a color, in the graph and in the commit. Settings can allow photos
+  from Gravatar and GitHub, which stay on the disk (Atlas-012)
+
 ## 0.1.0 - 2026-12-28
 
 - The window opens in the light or dark theme of the system and says which Git is installed

@@ -1,7 +1,10 @@
 //! The window: panels, theme and what it remembers (Atlas-002).
 
 use crate::common::Ui;
-use gitatlas_core::config::{Layout, Settings, Startup, ThemeChoice};
+use gitatlas_core::{
+    config::{Layout, Settings, Startup, ThemeChoice},
+    vcs::git::testing::Sandbox,
+};
 use gpui_kit::{component::ActiveTheme as _, point, px};
 
 fn is_dark(ui: &mut Ui) -> bool {
@@ -10,7 +13,16 @@ fn is_dark(ui: &mut Ui) -> bool {
 
 fn layout(ui: &mut Ui) -> Layout {
     let workspace = ui.workspace.clone();
-    ui.with(|_, cx| workspace.read(cx).repository().unwrap().read(cx).layout())
+    ui.with(|_, cx| workspace.read(cx).repository(cx).unwrap().read(cx).layout())
+}
+
+fn with_change() -> (Ui, Sandbox) {
+    let sandbox = Sandbox::new();
+    sandbox.commit("a.txt", "um\n", "Início");
+    sandbox.write("a.txt", "dois\n");
+    let mut ui = Ui::new();
+    ui.open_folder(sandbox.path());
+    (ui, sandbox)
 }
 
 #[test]
@@ -18,7 +30,7 @@ fn panels_have_the_sizes_of_the_design() {
     let (mut ui, _sandbox) = Ui::with_repository();
     let references = ui.bounds("Referências");
     let graph = ui.bounds("Histórico");
-    let changes = ui.bounds("Alterações");
+    let changes = ui.bounds("Painel do commit");
     assert_eq!((references.left(), references.size.width), (px(8.), px(256.)));
     assert_eq!(graph.left() - references.right(), px(6.));
     assert_eq!(changes.size.width, px(352.));
@@ -28,10 +40,11 @@ fn panels_have_the_sizes_of_the_design() {
 
 #[test]
 fn a_panel_keeps_the_size_it_was_given() {
-    let (mut ui, sandbox) = Ui::with_repository();
+    let (mut ui, sandbox) = with_change();
     let edge = ui.bounds("Referências").right() + px(3.);
     ui.drag(point(edge, px(400.)), point(edge + px(60.), px(400.)));
     assert_eq!(ui.bounds("Referências").size.width, px(316.));
+    ui.click("Modificado a.txt");
     let edge = ui.bounds("Diferenças").top() - px(3.);
     ui.drag(point(px(700.), edge), point(px(700.), edge - px(100.)));
     let changed = layout(&mut ui);
@@ -49,7 +62,7 @@ fn a_narrow_window_leaves_the_references_out() {
     let (mut ui, _sandbox) = Ui::with_repository_in(900.);
     assert!(!ui.shows("Referências"));
     assert_eq!(ui.bounds("Histórico").left(), px(8.));
-    assert_eq!(ui.bounds("Alterações").right(), px(892.));
+    assert_eq!(ui.bounds("Painel do commit").right(), px(892.));
     assert!(ui.bounds("Histórico").size.width > px(400.));
     ui.shot("janela-estreita");
 }

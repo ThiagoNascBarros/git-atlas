@@ -92,6 +92,9 @@ pub struct Colors {
     pub conflict: Hsla,
     /// Behind what a search found.
     pub found: Hsla,
+    /// Behind the words that came or left, inside a line that changed.
+    pub added_words: Hsla,
+    pub removed_words: Hsla,
 }
 
 fn hex(value: u32) -> Hsla {
@@ -121,6 +124,8 @@ static DARK: LazyLock<Colors> = LazyLock::new(|| Colors {
     danger: hex(0xF0716BFF),
     conflict: hex(0xEE8BC4FF),
     found: hex(0xE7B85047),
+    added_words: hex(0x4CC38A52),
+    removed_words: hex(0xF0716B52),
 });
 
 static LIGHT: LazyLock<Colors> = LazyLock::new(|| Colors {
@@ -146,7 +151,23 @@ static LIGHT: LazyLock<Colors> = LazyLock::new(|| Colors {
     danger: hex(0xBC2D28FF),
     conflict: hex(0xA02D7CFF),
     found: hex(0xC8910A42),
+    added_words: hex(0x1A744642),
+    removed_words: hex(0xBC2D2838),
 });
+
+/// The lines of the graph, in the order they get a color.
+const LANES_DARK: [u32; 8] = [
+    0xA78BFAFF, 0x4FC3DCFF, 0xE7B850FF, 0xF082B4FF, 0x5CC98FFF, 0x7AA5FFFF, 0xF2935FFF, 0xB7CF5EFF,
+];
+const LANES_LIGHT: [u32; 8] = [
+    0x6D3FD1FF, 0x0E7690FF, 0x8C6200FF, 0xB52E77FF, 0x1C7A49FF, 0x2A5FC9FF, 0xB04A14FF, 0x5B6F10FF,
+];
+
+/// The color of a line of the graph. After the last one, it starts over.
+pub fn lane_color(lane: usize, cx: &App) -> Hsla {
+    let lanes = if is_dark(cx) { &LANES_DARK } else { &LANES_LIGHT };
+    hex(lanes[lane % lanes.len()])
+}
 
 pub fn is_dark(cx: &App) -> bool {
     cx.theme().mode.is_dark()
