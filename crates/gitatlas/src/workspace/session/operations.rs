@@ -1,5 +1,7 @@
 //! What changes the repository: each thing runs in the background, through the engine.
 
+use std::path::PathBuf;
+
 use gitatlas_core::vcs::{
     engine::{Direction, Engine, Entry},
     git::{Change, Changed, DiffSource, GitError, LineAction, Lines, Person},
@@ -7,7 +9,10 @@ use gitatlas_core::vcs::{
 use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 
 use super::{RepositorySession, SessionEvent, paths, report};
-use crate::views::repository::commit_box::{CommitBox, CommitEvent};
+use crate::views::repository::{
+    StashAction,
+    commit_box::{CommitBox, CommitEvent},
+};
 
 impl RepositorySession {
     /// Changes the repository and shows how it was left.
@@ -76,6 +81,56 @@ impl RepositorySession {
             LineAction::Discard => self.operate_and(act, done(text), cx),
             _ => self.operate(act, cx),
         }
+    }
+
+    /// The local files that are selected, with both names of the ones that were renamed.
+    pub fn selected_files(&self, cx: &App) -> Vec<PathBuf> {
+        let files = self.view.read(cx).files().read(cx).selected_files();
+        files.map(|(_, files)| paths(&files)).unwrap_or_default()
+    }
+
+    /// `chosen` is only for those files.
+    pub fn stash(
+        &mut self,
+        message: String,
+        new_files: bool,
+        chosen: Option<Vec<PathBuf>>,
+        cx: &mut Context<Self>,
+    ) {
+        let text = "As alterações foram guardadas.".to_owned();
+        let act = move |engine: &Engine| engine.stash(&message, new_files, chosen.as_deref());
+        self.operate_and(act, done(text), cx);
+    }
+
+    pub(super) fn on_stash(&mut self, action: StashAction, hash: String, cx: &mut Context<Self>) {
+        let remove = match action {
+            StashAction::Drop => {
+                let text = "O stash foi descartado.".to_owned();
+                let act = move |engine: &Engine| engine.drop_stash(&hash);
+                return self.operate_and(act, done(text), cx);
+            }
+            StashAction::Apply => false,
+            StashAction::Pop => true,
+        };
+        let repository = self.repository.clone();
+        self.operate_and(
+            move |engine| engine.apply_stash(&hash, remove),
+            move |_, done, cx| {
+                if done.is_none() {
+                    return;
+                }
+                let status = cx.background_spawn(async move { repository.status() });
+                cx.spawn(async move |this, cx| {
+                    if status.await.is_ok_and(|status| !status.conflicts.is_empty()) {
+                        let text =
+                            "Há conflitos com o que está nos arquivos. O stash continua na lista.";
+                        this.update(cx, |_, cx| cx.emit(SessionEvent::Problem(text.into()))).ok();
+                    }
+                })
+                .detach();
+            },
+            cx,
+        );
     }
 
     /// Takes back this operation, if it was the last one.

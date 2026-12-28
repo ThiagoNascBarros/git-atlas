@@ -4,6 +4,7 @@
 mod copies;
 mod journal;
 mod runner;
+mod stash;
 mod state;
 #[cfg(test)]
 mod tests;

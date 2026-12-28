@@ -35,3 +35,5 @@
   at other things (Atlas-016)
 - Discards files, blocks or lines without asking, with a copy kept first and a way to bring them back (Atlas-017)
 - Undoes and redoes what was done in the repository, and shows the journal with the exact commands (Atlas-018)
+- Puts changes away with a message, all of them or only the selected files, and brings them back, with the stashes in
+  the panel and in the graph (Atlas-019)

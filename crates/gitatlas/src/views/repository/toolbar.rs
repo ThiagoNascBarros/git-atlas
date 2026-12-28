@@ -10,7 +10,7 @@ use super::{HALF_GAP, RepositoryEvent, RepositoryView};
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
-    views::widgets::{changing_tool, icon_button},
+    views::widgets::{changing_tool, icon_button, tool},
 };
 
 impl RepositoryView {
@@ -40,6 +40,15 @@ impl RepositoryView {
                 changing_tool("redo", AppIcon::Redo, "Refazer", redo, "Ctrl+Shift+Z", !narrow)
                     .disabled(self.next_redo.is_none())
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Redo))),
+            )
+            .child(
+                tool("stash", AppIcon::Archive, "Guardar", !narrow)
+                    .disabled(
+                        !self.status.has_commits
+                            || self.status.changed_files() == 0
+                            || self.read_only.is_some(),
+                    )
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Stash))),
             )
             .child(
                 icon_button("journal", AppIcon::History, "Diário de operações")

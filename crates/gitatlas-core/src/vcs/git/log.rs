@@ -1,8 +1,10 @@
 //! The history: pages of commits with their parents, and where each one is in the graph.
 
+use std::collections::{HashMap, HashSet};
+
 use jiff::Timestamp;
 
-use super::{Commit, GitError, Graph, GraphRow, Repository};
+use super::{Commit, GitError, Graph, GraphRow, Repository, Stash};
 
 /// Commits in the order they are shown, each with its row of the graph.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -17,14 +19,18 @@ pub struct HistoryReader {
     repository: Repository,
     /// What is checked out, which may be outside every branch.
     head: Option<String>,
+    stashes: HashMap<String, Stash>,
     graph: Graph,
     read: usize,
     is_complete: bool,
 }
 
 impl HistoryReader {
-    pub fn new(repository: Repository, head: Option<String>) -> Self {
-        Self { repository, head, graph: Graph::default(), read: 0, is_complete: false }
+    /// Each stash comes as a commit on top of the one it was made on.
+    pub fn new(repository: Repository, head: Option<String>, stashes: Vec<Stash>) -> Self {
+        let stashes = stashes.into_iter().map(|stash| (stash.hash.clone(), stash)).collect();
+        let graph = Graph::default();
+        Self { repository, head, stashes, graph, read: 0, is_complete: false }
     }
 
     /// The row of the changes that no commit has yet. Only before the first page.
@@ -39,29 +45,35 @@ impl HistoryReader {
     }
 
     pub fn next(&mut self, limit: usize) -> Result<HistoryPage, GitError> {
-        let commits = self.repository.log(self.head.as_deref(), self.read, limit)?;
+        let more = self.head.iter().chain(self.stashes.keys()).map(String::as_str);
+        let more: Vec<_> = more.collect();
+        let mut commits = self.repository.log(&more, self.read, limit)?;
         self.read += commits.len();
         self.is_complete = commits.len() < limit;
+        if !self.stashes.is_empty() {
+            let inner: HashSet<_> = self.stashes.values().flat_map(|it| &it.inner).collect();
+            commits.retain(|commit| !inner.contains(&commit.hash));
+            for commit in &mut commits {
+                if let Some(stash) = self.stashes.get(&commit.hash) {
+                    *commit = stash.as_commit();
+                }
+            }
+        }
         let rows = commits.iter().map(|it| self.graph.push(&it.hash, &it.parents)).collect();
         Ok(HistoryPage { commits, rows })
     }
 }
 
 impl Repository {
-    /// Commits of every branch, here and on the servers, of every tag and of `head`. The newest come
+    /// Commits of every branch, here and on the servers, of every tag and of `more`. The newest come
     /// first, but never before the ones that came from them.
-    pub fn log(
-        &self,
-        head: Option<&str>,
-        skip: usize,
-        limit: usize,
-    ) -> Result<Vec<Commit>, GitError> {
+    pub fn log(&self, more: &[&str], skip: usize, limit: usize) -> Result<Vec<Commit>, GitError> {
         let (skip, limit) = (format!("--skip={skip}"), format!("--max-count={limit}"));
         let format = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s";
         let mut arguments = vec!["log", "--date-order", "-z", &skip, &limit, format];
-        // Not `--all`, which would bring the stashes too.
+        // Not `--all`, which would bring what other programs keep.
         arguments.extend(["--branches", "--remotes", "--tags"]);
-        arguments.extend(head);
+        arguments.extend(more);
         arguments.push("--");
         let output = self.run(arguments)?;
         let text = String::from_utf8_lossy(&output);
@@ -106,7 +118,7 @@ mod tests {
     fn pages_go_on_from_each_other() {
         let sandbox = sandbox();
         let head = sandbox.repository.head().unwrap();
-        let mut whole = HistoryReader::new(sandbox.repository.clone(), head.clone());
+        let mut whole = HistoryReader::new(sandbox.repository.clone(), head.clone(), vec![]);
         let all = whole.next(10).unwrap();
         assert!(whole.is_complete());
         assert_eq!(all.commits.len(), 5);
@@ -114,7 +126,7 @@ mod tests {
         assert_eq!(all.commits[1].parents.len(), 2);
         assert_eq!(all.commits[1].email, "ana@example.com");
 
-        let mut reader = HistoryReader::new(sandbox.repository.clone(), head);
+        let mut reader = HistoryReader::new(sandbox.repository.clone(), head, vec![]);
         let (mut commits, mut rows) = (Vec::new(), Vec::new());
         while !reader.is_complete() {
             let page = reader.next(2).unwrap();
@@ -132,7 +144,7 @@ mod tests {
         sandbox.git(&["switch", "-q", "--detach"]);
         sandbox.commit("d.txt", "um\n", "Sem branch");
         let head = sandbox.repository.head().unwrap();
-        let commits = sandbox.repository.log(head.as_deref(), 0, 20).unwrap();
+        let commits = sandbox.repository.log(&[head.as_deref().unwrap()], 0, 20).unwrap();
         assert_eq!(commits.len(), 6);
         assert!(subjects(&commits).contains(&"Sem branch"));
     }
@@ -141,17 +153,36 @@ mod tests {
     fn a_repository_without_commits_has_an_empty_history() {
         let sandbox = Sandbox::new();
         assert_eq!(sandbox.repository.head().unwrap(), None);
-        assert!(sandbox.repository.log(None, 0, 10).unwrap().is_empty());
+        assert!(sandbox.repository.log(&[], 0, 10).unwrap().is_empty());
     }
 
     #[test]
     fn local_changes_come_from_what_is_checked_out() {
         let sandbox = sandbox();
         let head = sandbox.repository.head().unwrap();
-        let mut reader = HistoryReader::new(sandbox.repository.clone(), head.clone());
+        let mut reader = HistoryReader::new(sandbox.repository.clone(), head.clone(), vec![]);
         let local = reader.local_changes();
         let page = reader.next(10).unwrap();
         let at = page.commits.iter().position(|it| Some(&it.hash) == head.as_ref()).unwrap();
         assert_eq!((local.column, local.color), (page.rows[at].column, page.rows[at].color));
+    }
+
+    #[test]
+    fn a_stash_is_one_commit_on_its_base() {
+        let sandbox = Sandbox::new();
+        let base = sandbox.commit_hash("a.txt", "um\n", "Um");
+        sandbox.write("a.txt", "dois\n");
+        sandbox.write("novo.txt", "novo\n");
+        sandbox.git(&["stash", "push", "-q", "-u", "-m", "Depois"]);
+        let head = sandbox.commit_hash("a.txt", "três\n", "Três");
+        let stashes = sandbox.repository.stashes().unwrap();
+        let mut reader = HistoryReader::new(sandbox.repository.clone(), Some(head), stashes);
+        let page = reader.next(100).unwrap();
+        let mut found = subjects(&page.commits);
+        found.sort_unstable();
+        assert_eq!(found, ["Depois", "Três", "Um"]);
+        let stash = page.commits.iter().find(|it| it.subject == "Depois").unwrap();
+        assert_eq!(stash.parents, [base]);
+        assert_eq!(page.rows.len(), 3);
     }
 }

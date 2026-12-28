@@ -6,5 +6,6 @@ pub mod motion;
 pub mod repository;
 pub mod settings;
 pub mod start;
+pub mod stash_form;
 pub mod tabs;
 pub mod widgets;

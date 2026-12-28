@@ -45,6 +45,27 @@ const NARROW: f32 = 1120.;
 /// Half of the gap between two panels: each one has its half.
 const HALF_GAP: f32 = 3.;
 
+/// What can be done with something that was put away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StashAction {
+    Apply,
+    /// And take it out of the list.
+    Pop,
+    Drop,
+}
+
+impl StashAction {
+    pub const ALL: [Self; 3] = [Self::Apply, Self::Pop, Self::Drop];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Apply => "Aplicar",
+            Self::Pop => "Aplicar e tirar da lista",
+            Self::Drop => "Descartar",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum RepositoryEvent {
     /// The user changed the size of a panel.
@@ -53,6 +74,8 @@ pub enum RepositoryEvent {
     Settings,
     Undo,
     Redo,
+    /// Ask what to put away.
+    Stash,
     /// Show what was done.
     Journal,
 }
@@ -185,6 +208,8 @@ impl RepositoryView {
         self.read_only = version;
         self.files.update(cx, |files, cx| files.set_read_only(version.is_some(), cx));
         self.diff.update(cx, |diff, cx| diff.set_read_only(version.is_some(), cx));
+        self.details.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
+        self.references.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         cx.notify();
     }
 

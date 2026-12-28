@@ -355,3 +355,128 @@ fn a_repository_inside_this_one_is_not_discarded() {
     assert_eq!(sandbox.read("dentro/b.txt"), "um\n");
     assert_eq!(sandbox.read("a.txt"), "dois\n");
 }
+
+/// `a.txt` staged, `b.txt` not, `novo.txt` new and `sai.txt` staged to leave.
+fn with_changes() -> Bench {
+    let bench = bench();
+    for name in ["a.txt", "b.txt", "sai.txt"] {
+        bench.sandbox.commit(name, "um\n", name);
+    }
+    bench.sandbox.write("a.txt", "dois\n");
+    bench.sandbox.git(&["add", "a.txt"]);
+    bench.sandbox.git(&["rm", "-q", "sai.txt"]);
+    bench.sandbox.write("b.txt", "dois\n");
+    bench.sandbox.write("pasta/novo.txt", "novo\n");
+    bench
+}
+
+fn stashes(bench: &Bench) -> Vec<crate::vcs::git::Stash> {
+    bench.sandbox.repository.stashes().unwrap()
+}
+
+#[test]
+fn puts_everything_away_and_brings_it_back() {
+    let bench = with_changes();
+    let before = bench.everything();
+    bench.goes_back_and_forth(|engine| {
+        assert_eq!(engine.stash("Tema", true, None).unwrap().label, "Guardar: Tema");
+        assert_eq!(bench.sandbox.repository.status().unwrap().changed_files(), 0);
+    });
+    assert!(!bench.sandbox.path().join("pasta").exists());
+    let hash = stashes(&bench)[0].hash.clone();
+    bench.goes_back_and_forth(|engine| {
+        engine.apply_stash(&hash, false).unwrap();
+    });
+    // The one that stays in the list is the only difference.
+    assert_eq!(stashes(&bench).len(), 1);
+    bench.engine.undo().unwrap();
+    bench.goes_back_and_forth(|engine| {
+        engine.apply_stash(&hash, true).unwrap();
+    });
+    assert_eq!(bench.everything(), before);
+    assert_eq!(bench.sandbox.read("pasta/novo.txt"), "novo\n");
+}
+
+#[test]
+fn new_files_only_go_when_asked() {
+    let bench = with_changes();
+    bench.engine.stash("", false, None).unwrap();
+    assert_eq!(bench.sandbox.read("pasta/novo.txt"), "novo\n");
+    assert_eq!(stashes(&bench)[0].message, "sai.txt");
+    assert!(matches!(bench.engine.stash("", false, None), Err(GitError::NothingToStash)));
+    bench.engine.stash("", true, None).unwrap();
+}
+
+#[test]
+fn only_the_chosen_files_go() {
+    let bench = with_changes();
+    let status = || bench.sandbox.git(&["status", "--porcelain"]);
+    let files = |bench: &Bench| bench.sandbox.repository.stash_files(&stashes(bench)[0]).unwrap();
+    let chosen = ["b.txt", "pasta/novo.txt"].map(PathBuf::from);
+    bench.goes_back_and_forth(|engine| {
+        engine.stash("", true, Some(&chosen)).unwrap();
+    });
+    assert_eq!(files(&bench), chosen);
+    assert_eq!(status(), "M  a.txt\nD  sai.txt\n");
+    let chosen = [PathBuf::from("sai.txt")];
+    bench.goes_back_and_forth(|engine| {
+        engine.stash("", true, Some(&chosen)).unwrap();
+    });
+    assert_eq!(files(&bench), chosen);
+    assert_eq!(status(), "M  a.txt\n");
+    assert_eq!(bench.sandbox.read("sai.txt"), "um\n");
+}
+
+#[test]
+fn a_dropped_stash_comes_back_to_its_place() {
+    let bench = bench();
+    bench.sandbox.commit("a.txt", "um\n", "Um");
+    for text in ["1", "2", "3"] {
+        bench.sandbox.write("a.txt", text);
+        bench.engine.stash(text, false, None).unwrap();
+    }
+    let messages = || stashes(&bench).into_iter().map(|it| it.message).collect::<Vec<_>>();
+    let middle = stashes(&bench)[1].hash.clone();
+    bench.goes_back_and_forth(|engine| {
+        engine.drop_stash(&middle).unwrap();
+        assert_eq!(messages(), ["3", "1"]);
+    });
+    assert!(matches!(bench.engine.drop_stash(&middle), Err(GitError::StashGone)));
+    bench.engine.undo().unwrap();
+    assert_eq!(messages(), ["3", "2", "1"]);
+}
+
+#[test]
+fn a_stash_with_conflicts_stays_in_the_list() {
+    let bench = bench();
+    bench.sandbox.commit("a.txt", "um\n", "Um");
+    bench.sandbox.write("a.txt", "guardado\n");
+    bench.engine.stash("", false, None).unwrap();
+    bench.sandbox.commit("a.txt", "outro\n", "Outro");
+    let hash = stashes(&bench)[0].hash.clone();
+    bench.goes_back_and_forth(|engine| {
+        engine.apply_stash(&hash, true).unwrap();
+    });
+    assert_eq!(bench.sandbox.repository.status().unwrap().conflicts.len(), 1);
+    assert_eq!(stashes(&bench).len(), 1);
+}
+
+#[test]
+fn a_stash_never_writes_over_other_changes() {
+    let bench = bench();
+    bench.sandbox.commit("a.txt", "um\n", "Um");
+    bench.sandbox.write("a.txt", "guardado\n");
+    bench.sandbox.write("novo.txt", "guardado\n");
+    bench.engine.stash("", true, None).unwrap();
+    let hash = stashes(&bench)[0].hash.clone();
+    bench.sandbox.write("a.txt", "mexido\n");
+    let error = bench.engine.apply_stash(&hash, true);
+    assert!(matches!(error, Err(GitError::WouldOverwrite(path)) if path == Path::new("a.txt")));
+    assert_eq!(bench.sandbox.read("a.txt"), "mexido\n");
+    bench.sandbox.write("a.txt", "um\n");
+    bench.sandbox.write("novo.txt", "mexido\n");
+    let error = bench.engine.apply_stash(&hash, true);
+    assert!(matches!(error, Err(GitError::WouldOverwrite(path)) if path == Path::new("novo.txt")));
+    assert_eq!(bench.sandbox.read("novo.txt"), "mexido\n");
+    assert_eq!(stashes(&bench).len(), 1);
+}
