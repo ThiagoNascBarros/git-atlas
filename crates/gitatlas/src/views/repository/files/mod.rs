@@ -1,5 +1,6 @@
 //! A list of files that changed, in sections, one after the other or as a tree of folders.
 
+mod menu;
 mod rows;
 mod selection;
 
@@ -9,16 +10,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gitatlas_core::vcs::git::{Change, ChangeKind};
+use gitatlas_core::vcs::{
+    engine::Ignore,
+    git::{Change, ChangeKind},
+};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, Role, ScrollStrategy, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, UniformListScrollHandle,
-    Window,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Render, Role,
+    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, UniformListScrollHandle, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
         h_flex,
+        menu::ContextMenuExt as _,
         scroll::ScrollableElement as _,
         tooltip::Tooltip,
     },
@@ -76,6 +81,12 @@ pub enum FilesEvent {
     Unstage(Vec<Change>),
     /// Leave these as they are staged.
     Discard(Vec<Change>),
+    /// Git should not see these.
+    Ignore(Vec<Ignore>),
+    /// Take these out of the repository, but not out of the folder.
+    Untrack(Vec<Change>),
+    /// Show the whole `.gitignore`.
+    EditIgnore,
 }
 
 pub struct FilesView {
@@ -85,6 +96,8 @@ pub struct FilesView {
     rows: Vec<Row>,
     selection: Selection,
     is_read_only: bool,
+    /// The tooltip of a row would be over its menu.
+    has_menu: bool,
     scroll: UniformListScrollHandle,
     focus_handle: FocusHandle,
 }
@@ -100,6 +113,7 @@ impl FilesView {
             rows: Vec::new(),
             selection: Selection::default(),
             is_read_only: false,
+            has_menu: false,
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
         }
@@ -372,8 +386,7 @@ impl FilesView {
             return div().h(ui(ROW)).into_any_element();
         };
         let secondary = colors(cx).secondary;
-        let name = change.path.file_name().unwrap_or(change.path.as_os_str()).to_string_lossy();
-        let name = SharedString::from(name.into_owned());
+        let name = SharedString::from(file_name(&change.path));
         let folder = change.path.parent().filter(|folder| !folder.as_os_str().is_empty());
         let folder = folder.filter(|_| !self.as_tree).map(|it| it.display().to_string());
         let full = match &change.original {
@@ -417,14 +430,17 @@ impl FilesView {
                 })
                 .child(button)
         });
-        self.row(at, depth, is_selected, cx)
+        let row = self
+            .row(at, depth, is_selected, cx)
             .group(group)
             .aria_label(format!("{} {name}", kind_name(change.kind)))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus_handle.focus(window, cx);
                 this.open(section, index, event.modifiers().into(), cx);
             }))
-            .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            .when(!self.has_menu, |row| {
+                row.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            })
             .child(
                 div()
                     .flex_none()
@@ -440,8 +456,12 @@ impl FilesView {
             .child(div().flex_1().min_w_0().truncate().text_color(secondary).children(folder))
             .children(discard)
             .children(button)
-            .test_support()
-            .into_any_element()
+            .test_support();
+        let Some(content) = self.sections.get(section).filter(|_| self.can_move(kind)) else {
+            return row.into_any_element();
+        };
+        let (this, files) = (cx.weak_entity(), self.selection.with(content, change));
+        row.context_menu(move |menu, _, _| menu::build(menu, &files, &this)).into_any_element()
     }
 
     fn row(
@@ -466,6 +486,10 @@ impl FilesView {
             .when(is_selected, |row| row.bg(colors.selected))
             .when(!is_selected, |row| row.hover(|row| row.bg(colors.hover)))
     }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
 fn verb(kind: SectionKind) -> &'static str {
@@ -511,6 +535,16 @@ impl Render for FilesView {
             .track_focus(&self.focus_handle)
             .tab_index(0)
             .on_key_down(cx.listener(Self::on_key))
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.has_menu = event.button == MouseButton::Right;
+                cx.notify();
+            }))
+            // The menu keeps the pointer for itself, so this is only after it closes.
+            .on_mouse_move(cx.listener(|this, _, _, cx| {
+                if std::mem::take(&mut this.has_menu) {
+                    cx.notify();
+                }
+            }))
             .child(
                 uniform_list(
                     "file-rows",

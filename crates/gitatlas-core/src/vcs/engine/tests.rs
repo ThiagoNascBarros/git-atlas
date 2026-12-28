@@ -480,3 +480,74 @@ fn a_stash_never_writes_over_other_changes() {
     assert_eq!(bench.sandbox.read("novo.txt"), "mexido\n");
     assert_eq!(stashes(&bench).len(), 1);
 }
+
+#[test]
+fn ignores_exactly_what_was_asked() {
+    let bench = bench();
+    let sandbox = &bench.sandbox;
+    sandbox.commit("a.txt", "um\n", "Um");
+    let names = ["#nota!", "fim ", "um*.log", "um1.log", "[a]\\b", "quebra\nde linha", "!não"];
+    for name in names {
+        sandbox.write(name, "novo\n");
+    }
+    sandbox.write("dentro/um*.log", "novo\n");
+    let left = || {
+        let changes = sandbox.repository.status().unwrap().changes;
+        changes.into_iter().map(|it| it.path.display().to_string()).collect::<Vec<_>>()
+    };
+    let files = names.map(|name| Ignore::File(name.into()));
+    let but_one: Vec<_> =
+        files.into_iter().filter(|it| *it != Ignore::File("um1.log".into())).collect();
+    bench.goes_back_and_forth(|engine| {
+        engine.ignore(&but_one).unwrap();
+    });
+    assert_eq!(left(), [".gitignore", "dentro/um*.log", "um1.log"]);
+    bench.engine.ignore(&[Ignore::Extension("log".into())]).unwrap();
+    assert_eq!(left(), [".gitignore"]);
+    sandbox.write("dentro/b.txt", "novo\n");
+    sandbox.write("outra/dentro/b.txt", "novo\n");
+    bench.engine.ignore(&[Ignore::Folder("dentro".into())]).unwrap();
+    assert_eq!(left(), [".gitignore", "outra/dentro/b.txt"]);
+}
+
+#[test]
+fn the_ignore_file_keeps_its_way() {
+    let bench = bench();
+    let file = |name: &str| Ignore::File(name.into());
+    bench.sandbox.write(".gitignore", "*.o\r\nalvo");
+    bench.engine.ignore(&[file("a"), file("a"), file("b")]).unwrap();
+    assert_eq!(bench.sandbox.read(".gitignore"), "*.o\r\nalvo\r\n/a\r\n/b\r\n");
+    bench.engine.ignore(&[file("a")]).unwrap();
+    assert_eq!(bench.sandbox.read(".gitignore"), "*.o\r\nalvo\r\n/a\r\n/b\r\n");
+    // This one brings it back, so it needs to be said again.
+    bench.sandbox.write(".gitignore", "/a\n!a\n");
+    bench.engine.ignore(&[file("a")]).unwrap();
+    assert_eq!(bench.sandbox.read(".gitignore"), "/a\n!a\n/a\n");
+}
+
+#[test]
+fn stops_tracking_and_keeps_the_file() {
+    let bench = bench();
+    bench.sandbox.commit("senha.txt", "um\n", "Um");
+    bench.sandbox.write("senha.txt", "dois\n");
+    bench.sandbox.git(&["add", "senha.txt"]);
+    bench.sandbox.write("senha.txt", "três\n");
+    bench.goes_back_and_forth(|engine| {
+        engine.untrack(&["senha.txt".into()]).unwrap();
+    });
+    assert_eq!(bench.sandbox.read("senha.txt"), "três\n");
+    assert_eq!(bench.sandbox.git(&["status", "--porcelain"]), "D  senha.txt\n?? .gitignore\n");
+}
+
+#[test]
+fn an_edit_never_loses_what_someone_else_wrote() {
+    let bench = bench();
+    assert_eq!(bench.sandbox.repository.ignore_file().unwrap(), "");
+    bench.engine.save_ignore_file("", "*.o\n").unwrap();
+    assert_eq!(bench.sandbox.read(".gitignore"), "*.o\n");
+    let error = bench.engine.save_ignore_file("", "*.a\n");
+    assert!(matches!(error, Err(GitError::EditedElsewhere(_))));
+    assert_eq!(bench.sandbox.read(".gitignore"), "*.o\n");
+    fs::write(bench.sandbox.path().join(".gitignore"), b"\xff").unwrap();
+    assert!(matches!(bench.sandbox.repository.ignore_file(), Err(GitError::NotText(_))));
+}

@@ -12,6 +12,7 @@ use super::{RepositorySession, SessionEvent, paths, report};
 use crate::views::repository::{
     StashAction,
     commit_box::{CommitBox, CommitEvent},
+    files::{FilesEvent, FilesView},
 };
 
 impl RepositorySession {
@@ -48,18 +49,67 @@ impl RepositorySession {
         .detach();
     }
 
-    pub(super) fn stage(&mut self, files: &[Change], cx: &mut Context<Self>) {
+    pub(super) fn on_files_event(
+        &mut self,
+        list: Entity<FilesView>,
+        event: &FilesEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FilesEvent::Open(kind, change) => self.open_file(&list, *kind, change, cx),
+            FilesEvent::Stage(files) => self.stage(files, cx),
+            FilesEvent::Unstage(files) => self.unstage(files, cx),
+            FilesEvent::Discard(files) => self.discard(files.clone(), cx),
+            FilesEvent::Ignore(what) => {
+                let what = what.clone();
+                let text = "O .gitignore foi atualizado.".to_owned();
+                self.operate_and(move |engine| engine.ignore(&what), done(text), cx);
+            }
+            FilesEvent::Untrack(files) => {
+                let files: Vec<_> = files.iter().map(|it| it.path.clone()).collect();
+                let text = "O Git deixou de rastrear, e o que está na pasta ficou.".to_owned();
+                self.operate_and(move |engine| engine.untrack(&files), done(text), cx);
+            }
+            // For who has the window.
+            FilesEvent::EditIgnore => {}
+        }
+    }
+
+    pub fn ignore_file(&self, cx: &App) -> Task<Result<String, GitError>> {
+        let repository = self.repository.clone();
+        cx.background_spawn(async move { repository.ignore_file() })
+    }
+
+    /// Whether it was saved. `shown` is what it had when the user started.
+    pub fn save_ignore_file(
+        &mut self,
+        shown: String,
+        text: String,
+        then: impl FnOnce(bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.operate_and(
+            move |engine| engine.save_ignore_file(&shown, &text),
+            move |this, entry, cx| {
+                then(entry.is_some(), cx);
+                done("O .gitignore foi salvo.".to_owned())(this, entry, cx);
+            },
+            cx,
+        );
+    }
+
+    fn stage(&mut self, files: &[Change], cx: &mut Context<Self>) {
         let paths = paths(files);
         self.operate(move |engine| engine.stage(&paths), cx);
     }
 
-    pub(super) fn unstage(&mut self, files: &[Change], cx: &mut Context<Self>) {
+    fn unstage(&mut self, files: &[Change], cx: &mut Context<Self>) {
         let paths = paths(files);
         self.operate(move |engine| engine.unstage(&paths), cx);
     }
 
     /// Without asking, as it can come back.
-    pub(super) fn discard(&mut self, files: Vec<Change>, cx: &mut Context<Self>) {
+    fn discard(&mut self, files: Vec<Change>, cx: &mut Context<Self>) {
         let text = match files.as_slice() {
             [file] => format!("{} foi descartado.", file_name(file)),
             files => format!("{} arquivos foram descartados.", files.len()),

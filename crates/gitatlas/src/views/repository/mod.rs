@@ -32,7 +32,7 @@ use self::{
     commit_box::CommitBox,
     details::DetailsView,
     diff::DiffView,
-    files::{FilesView, Section, SectionKind},
+    files::{FilesEvent, FilesView, Section, SectionKind},
     history::HistoryView,
     references::{ReferencesEvent, ReferencesView},
     search::SearchView,
@@ -78,6 +78,7 @@ pub enum RepositoryEvent {
     Stash,
     /// Show what was done.
     Journal,
+    EditIgnore,
 }
 
 pub struct RepositoryView {
@@ -127,6 +128,13 @@ impl RepositoryView {
             }
         })
         .detach();
+        let files = cx.new(|cx| FilesView::new(as_tree, cx));
+        cx.subscribe(&files, |_, _, event, cx| {
+            if *event == FilesEvent::EditIgnore {
+                cx.emit(RepositoryEvent::EditIgnore);
+            }
+        })
+        .detach();
         let mut this = Self {
             name,
             status: Status::default(),
@@ -134,7 +142,7 @@ impl RepositoryView {
             history: cx.new(HistoryView::new),
             search: cx.new(|_| SearchView::default()),
             side: SideTab::default(),
-            files: cx.new(|cx| FilesView::new(as_tree, cx)),
+            files,
             commit_box: cx.new(|_| CommitBox::default()),
             details: cx.new(|cx| DetailsView::new(as_tree, cx)),
             diff,

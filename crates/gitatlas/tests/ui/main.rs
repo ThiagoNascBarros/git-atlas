@@ -10,6 +10,7 @@ mod details;
 mod diff;
 mod discard;
 mod history;
+mod ignore;
 mod references;
 mod refresh;
 mod search;

@@ -47,6 +47,7 @@ app_icons! {
     Desktop => "desktop",
     Dismiss => "dismiss",
     Document => "document",
+    DocumentSettings => "document-settings",
     Edit => "edit",
     Error => "error-circle",
     Eye => "eye",

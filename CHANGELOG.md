@@ -37,3 +37,4 @@
 - Undoes and redoes what was done in the repository, and shows the journal with the exact commands (Atlas-018)
 - Puts changes away with a message, all of them or only the selected files, and brings them back, with the stashes in
   the panel and in the graph (Atlas-019)
+- Ignores files, extensions or folders, stops tracking what should not be there, and edits the `.gitignore` (Atlas-020)

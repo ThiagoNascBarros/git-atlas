@@ -2,6 +2,7 @@
 //! the exact commands and with what it takes to go back.
 
 mod copies;
+mod ignore;
 mod journal;
 mod runner;
 mod stash;
@@ -25,6 +26,7 @@ use self::{
 use super::git::{Change, ChangeKind, DiffSource, GitError, LineAction, Lines, Repository};
 
 pub use self::{
+    ignore::{IGNORE_FILE, Ignore},
     journal::{Entry, EntryKind, Failure},
     runner::{Command, Runner},
     state::Direction,

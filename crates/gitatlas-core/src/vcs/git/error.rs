@@ -50,6 +50,10 @@ pub enum GitError {
     NotAFile(PathBuf),
     #[error("{0} mudou. Confira as diferenças outra vez.")]
     FileChanged(PathBuf),
+    #[error("{0} não é um texto em UTF-8.")]
+    NotText(PathBuf),
+    #[error("{0} mudou enquanto você editava. Copie o que escreveu e abra outra vez.")]
+    EditedElsewhere(PathBuf),
     /// What Git said.
     #[error("{0}")]
     Failed(String),
@@ -76,6 +80,8 @@ impl GitError {
             Self::CopyGone => "copy-gone",
             Self::NotAFile(_) => "not-a-file",
             Self::FileChanged(_) => "file-changed",
+            Self::EditedElsewhere(_) => "edited-elsewhere",
+            Self::NotText(_) => "not-text",
             Self::Failed(_) => "git-failed",
         }
     }
