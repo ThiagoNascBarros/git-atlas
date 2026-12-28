@@ -1,8 +1,12 @@
 //! What changed in the file that is selected.
 
+mod blocks;
+
 use std::{path::Path, sync::Arc};
 
-use gitatlas_core::vcs::git::{ChangedWords, DiffSource, FileDiff, OnlyChange, changed_words};
+use gitatlas_core::vcs::git::{
+    Block, ChangedWords, DiffSource, FileDiff, LineAction, Lines, OnlyChange, blocks, changed_words,
+};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Image, ImageFormat,
     InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, Role,
@@ -40,11 +44,18 @@ pub enum DiffPanelEvent {
     IgnoreSpaces(bool),
     /// Side by side, and not one below the other.
     Split(bool),
+    /// Do it only to these lines of the patch that is on screen.
+    Apply {
+        source: DiffSource,
+        action: LineAction,
+        shown: String,
+        lines: Lines,
+    },
 }
 
 /// A comparison ready to be drawn. Making one takes time: do it in the background.
 pub enum DiffContent {
-    Lines { patch: String, files: Vec<DiffFile>, words: Vec<ChangedWords> },
+    Lines { patch: String, files: Vec<DiffFile>, words: Vec<ChangedWords>, blocks: Vec<Block> },
     Images { old: Option<Picture>, new: Option<Picture> },
     Notice(SharedString),
 }
@@ -59,8 +70,8 @@ impl DiffContent {
         let text = match diff {
             FileDiff::Lines(patch) => match DiffFile::parse(&patch) {
                 Ok(files) => {
-                    let words = changed_words(&patch);
-                    return Self::Lines { patch, files, words };
+                    let (words, blocks) = (changed_words(&patch), blocks(&patch));
+                    return Self::Lines { patch, files, words, blocks };
                 }
                 Err(error) => {
                     format!("Não foi possível ler as diferenças: {}", error.message())
@@ -117,6 +128,7 @@ pub struct DiffView {
     source: Option<DiffSource>,
     content: DiffContent,
     ignore_spaces: bool,
+    is_read_only: bool,
     state: Entity<DiffState>,
 }
 
@@ -136,7 +148,7 @@ impl DiffView {
                 .with_inline_unit(None)
         });
         let content = DiffContent::Notice(SharedString::default());
-        Self { source: None, content, ignore_spaces: false, state }
+        Self { source: None, content, ignore_spaces: false, is_read_only: false, state }
     }
 
     /// What is on screen. `None` when the panel is closed.
@@ -189,6 +201,11 @@ impl DiffView {
 
     pub fn set_ignore_spaces(&mut self, ignore_spaces: bool, cx: &mut Context<Self>) {
         self.ignore_spaces = ignore_spaces;
+        cx.notify();
+    }
+
+    pub fn set_read_only(&mut self, is_read_only: bool, cx: &mut Context<Self>) {
+        self.is_read_only = is_read_only;
         cx.notify();
     }
 
@@ -258,6 +275,7 @@ impl DiffView {
                     .text_color(colors.secondary)
                     .children(folder.map(|folder| folder.display().to_string())),
             )
+            .children(self.render_selection(cx))
             .when(has_lines, |bar| {
                 bar.child(
                     icon_button("previous-change", AppIcon::ArrowUp, "Mudança anterior (Shift+F8)")
@@ -340,7 +358,8 @@ impl Render for DiffView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(source) = self.source.clone() else { return div().into_any_element() };
         let content = match &self.content {
-            DiffContent::Lines { files, words, .. } => Diff::new(&self.state)
+            DiffContent::Lines { files, words, .. } => self
+                .with_buttons(Diff::new(&self.state), cx)
                 .span_highlights(highlights(files, words, cx))
                 .border_0()
                 .bg(colors(cx).editor)

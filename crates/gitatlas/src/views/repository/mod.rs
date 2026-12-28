@@ -166,6 +166,7 @@ impl RepositoryView {
     pub fn set_read_only(&mut self, version: Option<GitVersion>, cx: &mut Context<Self>) {
         self.read_only = version;
         self.files.update(cx, |files, cx| files.set_read_only(version.is_some(), cx));
+        self.diff.update(cx, |diff, cx| diff.set_read_only(version.is_some(), cx));
         cx.notify();
     }
 

@@ -4,6 +4,7 @@
 mod diff;
 mod error;
 mod graph;
+mod hunks;
 mod log;
 mod model;
 mod operation;
@@ -21,6 +22,7 @@ mod words;
 pub use diff::{DiffSource, FileDiff, OnlyChange};
 pub use error::GitError;
 pub use graph::{Edge, Graph, GraphRow};
+pub use hunks::{Block, LineAction, Lines, blocks};
 pub use log::{HistoryPage, HistoryReader};
 pub use model::*;
 pub use operation::{Operation, OperationKind};
