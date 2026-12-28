@@ -19,13 +19,14 @@ use jiff::Timestamp;
 use self::{
     copies::{Copies, remove_empty_folders},
     journal::Journal,
-    state::{Direction, State},
+    state::State,
 };
 use super::git::{Change, ChangeKind, DiffSource, GitError, LineAction, Lines, Repository};
 
 pub use self::{
     journal::{Entry, EntryKind, Failure},
     runner::{Command, Runner},
+    state::Direction,
 };
 
 /// Writes in a repository. Every method blocks.

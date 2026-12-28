@@ -61,6 +61,22 @@ pub fn tool(
     if shows_label { button.content(6., label) } else { button }
 }
 
+/// The same, for a button that does not always do the same: `about` says what it does now.
+pub fn changing_tool(
+    id: impl Into<ElementId>,
+    icon: AppIcon,
+    label: &'static str,
+    about: String,
+    keys: &str,
+    shows_label: bool,
+) -> IconButton {
+    let button = IconButton::new(id, icon).style(|button| {
+        let button = button.ghost().h(ui(28.)).px(ui(8.)).rounded(px(6.));
+        button.tooltip(format!("{about} ({keys})")).accessibility_label(about)
+    });
+    if shows_label { button.content(6., label) } else { button }
+}
+
 /// A button that is only an icon.
 pub fn icon_button(
     id: impl Into<ElementId>,

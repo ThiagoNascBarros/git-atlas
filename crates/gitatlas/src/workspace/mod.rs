@@ -10,7 +10,10 @@ mod tabs;
 
 use gitatlas_core::{
     config::{AppDirs, Layout, RecentStore, Settings, Startup, ThemeChoice},
-    vcs::git::{Git, GitVersion},
+    vcs::{
+        engine::Direction,
+        git::{Git, GitVersion},
+    },
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
@@ -22,16 +25,18 @@ use gpui_kit::{
 
 use self::{
     notice::Notice,
+    session::RepositorySession,
     tabs::{Content, Tab},
 };
 use crate::{
     actions::{
         CloseSettings, CloseTab, FindCommit, NewTab, NextTab, OpenFolder, OpenSettings,
-        PreviousTab, Quit,
+        PreviousTab, Quit, Redo, Undo,
     },
     assets::AppIcon,
-    theme::{self, colors, ui},
+    theme::{self, colors, ui, ui_px},
     views::{
+        journal::JournalView,
         repository::{RepositoryEvent, RepositoryView},
         settings::SettingsView,
         start::StartView,
@@ -130,8 +135,12 @@ impl Workspace {
 
     /// The repository on screen.
     pub fn repository<'a>(&self, cx: &'a App) -> Option<&'a Entity<RepositoryView>> {
+        Some(self.session()?.read(cx).view())
+    }
+
+    fn session(&self) -> Option<&Entity<RepositorySession>> {
         match &self.active_tab()?.content {
-            Content::Ready(session) => Some(session.read(cx).view()),
+            Content::Ready(session) => Some(session),
             _ => None,
         }
     }
@@ -192,8 +201,40 @@ impl Workspace {
                 self.save(move || layout.save(&file), cx);
             }
             RepositoryEvent::Settings => self.open_settings(window, cx),
+            RepositoryEvent::Undo => self.go(Direction::Back, cx),
+            RepositoryEvent::Redo => self.go(Direction::Forward, cx),
+            RepositoryEvent::Journal => self.show_journal(window, cx),
             RepositoryEvent::Theme(choice) => self.set_theme(choice, window, cx),
         }
+    }
+
+    /// Undoes or redoes in the repository on screen.
+    fn go(&mut self, direction: Direction, cx: &mut Context<Self>) {
+        if self.settings_view.is_none()
+            && let Some(session) = self.session()
+        {
+            session.clone().update(cx, |it, cx| it.go(direction, cx));
+        }
+    }
+
+    fn show_journal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session() else { return };
+        let entries = session.read(cx).journal(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let entries = entries.await;
+            this.update_in(cx, |this, window, cx| match entries {
+                Ok(entries) => {
+                    let journal = cx.new(|_| JournalView::new(entries));
+                    window.open_dialog(cx, move |dialog, _, cx| {
+                        let title = "Diário de operações";
+                        dialog.w(ui_px(680., cx)).title(title).child(journal.clone())
+                    });
+                }
+                Err(error) => this.report(error.to_string(), cx),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn set_theme(&mut self, choice: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {
@@ -207,6 +248,12 @@ impl Workspace {
         let (settings, file) = (self.settings.clone(), self.dirs.settings_file());
         self.save(move || settings.save(&file), cx);
     }
+}
+
+/// The keyboard is in a text field, which has its own way back. Without anything left to undo there,
+/// the shortcut must not go on to the repository.
+fn is_writing(window: &Window) -> bool {
+    window.context_stack().iter().any(|context| context.contains("Input"))
 }
 
 impl Render for Workspace {
@@ -239,7 +286,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
                 this.step_tab(-1, window, cx);
             }))
-            .when(self.settings_view.is_some(), |it| it.key_context("Settings"))
+            .key_context(match self.settings_view {
+                Some(_) => "Workspace Settings",
+                None => "Workspace",
+            })
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.open_settings(window, cx);
             }))
@@ -250,6 +300,16 @@ impl Render for Workspace {
                 {
                     let search = repository.read(cx).search().clone();
                     search.update(cx, |search, cx| search.focus(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Undo, window, cx| {
+                if !is_writing(window) {
+                    this.go(Direction::Back, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Redo, window, cx| {
+                if !is_writing(window) {
+                    this.go(Direction::Forward, cx);
                 }
             }))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))

@@ -1,10 +1,10 @@
 //! What changes the repository: each thing runs in the background, through the engine.
 
 use gitatlas_core::vcs::{
-    engine::{Engine, Entry},
+    engine::{Direction, Engine, Entry},
     git::{Change, Changed, DiffSource, GitError, LineAction, Lines, Person},
 };
-use gpui_kit::{AppContext as _, Context, Entity};
+use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 
 use super::{RepositorySession, SessionEvent, paths, report};
 use crate::views::repository::commit_box::{CommitBox, CommitEvent};
@@ -85,7 +85,7 @@ impl RepositorySession {
         cx.spawn(async move |this, cx| {
             let next = next.await;
             this.update(cx, |this, cx| match next {
-                Ok(Some(next)) if next.id == id => this.undo(cx),
+                Ok(Some(next)) if next.id == id => this.go(Direction::Back, cx),
                 Ok(_) => cx.emit(SessionEvent::Problem(
                     "Já houve outra operação depois desta. Desfaça a mais nova antes.".into(),
                 )),
@@ -96,9 +96,15 @@ impl RepositorySession {
         .detach();
     }
 
-    fn undo(&mut self, cx: &mut Context<Self>) {
+    /// Undoes or redoes.
+    pub fn go(&mut self, direction: Direction, cx: &mut Context<Self>) {
         let engine = self.engine.clone();
-        let done = cx.background_spawn(async move { engine.undo() });
+        let done = cx.background_spawn(async move {
+            match direction {
+                Direction::Back => engine.undo(),
+                Direction::Forward => engine.redo(),
+            }
+        });
         cx.spawn(async move |this, cx| {
             let done = done.await;
             this.update(cx, |this, cx| {
@@ -110,6 +116,26 @@ impl RepositorySession {
             .ok();
         })
         .detach();
+    }
+
+    /// Everything that was done, starting with the oldest.
+    pub fn journal(&self, cx: &App) -> Task<Result<Vec<Entry>, GitError>> {
+        let engine = self.engine.clone();
+        cx.background_spawn(async move { engine.entries() })
+    }
+
+    /// Reads what can be undone and redone now.
+    pub(super) fn read_ways_back(&self, cx: &mut Context<Self>) -> Task<()> {
+        let (engine, view) = (self.engine.clone(), self.view.clone());
+        let ways = cx.background_spawn(async move {
+            // Without a journal there is no way back. What is wrong with it shows when writing.
+            let label = |next: Result<Option<Entry>, _>| Some(next.ok()??.label);
+            (label(engine.next_undo()), label(engine.next_redo()))
+        });
+        cx.spawn(async move |_, cx| {
+            let (undo, redo) = ways.await;
+            view.update(cx, |view, cx| view.set_ways_back(undo, redo, cx));
+        })
     }
 
     pub(super) fn on_commit_event(

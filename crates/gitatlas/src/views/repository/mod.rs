@@ -51,6 +51,10 @@ pub enum RepositoryEvent {
     Layout(Layout),
     Theme(ThemeChoice),
     Settings,
+    Undo,
+    Redo,
+    /// Show what was done.
+    Journal,
 }
 
 pub struct RepositoryView {
@@ -67,6 +71,9 @@ pub struct RepositoryView {
     /// There is only a panel for it while a file is open.
     diff: Entity<DiffView>,
     shows_diff: bool,
+    /// What the user did last, in their words, and what they undid last.
+    next_undo: Option<String>,
+    next_redo: Option<String>,
     /// The version of a Git that is too old to write with.
     read_only: Option<GitVersion>,
     layout: Layout,
@@ -109,6 +116,8 @@ impl RepositoryView {
             details: cx.new(|cx| DetailsView::new(as_tree, cx)),
             diff,
             shows_diff: false,
+            next_undo: None,
+            next_redo: None,
             read_only: None,
             layout,
             columns: cx.new(|_| ResizableState::default()),
@@ -201,6 +210,18 @@ impl RepositoryView {
             // Forgets the sizes of now, so that the new ones are used.
             self.columns = cx.new(|_| ResizableState::default());
             self.rows = cx.new(|_| ResizableState::default());
+            cx.notify();
+        }
+    }
+
+    pub fn set_ways_back(
+        &mut self,
+        undo: Option<String>,
+        redo: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if (&self.next_undo, &self.next_redo) != (&undo, &redo) {
+            (self.next_undo, self.next_redo) = (undo, redo);
             cx.notify();
         }
     }
