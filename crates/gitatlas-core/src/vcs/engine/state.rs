@@ -1,0 +1,343 @@
+//! How a repository is at some moment, and the difference between two moments.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
+    io,
+    os::unix::ffi::OsStrExt as _,
+    path::PathBuf,
+    thread,
+};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+
+use super::{
+    super::git::{GitError, OperationKind, Repository},
+    copies::{Copies, Copy, look},
+    runner::Runner,
+};
+
+/// What update-ref writes in the reflog.
+const REASON: &str = "gitatlas: volta";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Back,
+    Forward,
+}
+
+/// What it was and what it became.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Pair<T>(T, T);
+
+impl<T: PartialEq + Clone> Pair<T> {
+    fn new(before: &T, after: &T) -> Option<Self> {
+        (before != after).then(|| Self(before.clone(), after.clone()))
+    }
+
+    /// From where and to where to go.
+    fn along(&self, direction: Direction) -> (&T, &T) {
+        match direction {
+            Direction::Back => (&self.1, &self.0),
+            Direction::Forward => (&self.0, &self.1),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Stash {
+    hash: String,
+    message: String,
+}
+
+/// A path of the repository. JSON only has text, and a path may not be.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Name {
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
+impl Name {
+    fn new(bytes: &[u8]) -> Self {
+        match std::str::from_utf8(bytes) {
+            Ok(text) => Self::Text(text.to_owned()),
+            Err(_) => Self::Bytes(bytes.to_vec()),
+        }
+    }
+
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Text(text) => text.as_bytes(),
+            Self::Bytes(bytes) => bytes,
+        }
+    }
+
+    fn in_repository(&self, repository: &Repository) -> PathBuf {
+        repository.root().join(OsStr::from_bytes(self.bytes()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct State {
+    /// The full name of the branch, or a commit.
+    head: String,
+    references: BTreeMap<String, String>,
+    /// Each path with `mode hash stage`. In a conflict, there are up to three.
+    index: BTreeMap<Name, Vec<String>>,
+    /// The newest comes first.
+    stashes: Vec<Stash>,
+    pub operation: Option<OperationKind>,
+    files: BTreeMap<Name, Option<Copy>>,
+}
+
+impl State {
+    /// Keeps a copy of each of the `files`.
+    pub fn read(
+        repository: &Repository,
+        files: &[PathBuf],
+        copies: &Copies,
+    ) -> Result<Self, GitError> {
+        // Most of the time goes to starting each process, so they start together.
+        let mut state = thread::scope(|scope| {
+            let references = scope.spawn(|| read_references(repository));
+            let index = scope.spawn(|| read_index(repository));
+            let stashes = scope.spawn(|| read_stashes(repository));
+            let operation = scope.spawn(|| repository.operation());
+            Ok::<_, GitError>(Self {
+                head: read_head(repository)?,
+                references: finished(references.join())?,
+                index: finished(index.join())?,
+                stashes: finished(stashes.join())?,
+                operation: finished(operation.join())?.map(|operation| operation.kind),
+                files: BTreeMap::new(),
+            })
+        })?;
+        for file in files {
+            let name = Name::new(file.as_os_str().as_bytes());
+            let copy = copies.keep(&name.in_repository(repository))?;
+            state.files.insert(name, copy);
+        }
+        Ok(state)
+    }
+
+    /// The same for two states that are the same, without the files.
+    pub fn digest(&self) -> String {
+        let all = (&self.head, &self.references, &self.index, &self.stashes, &self.operation);
+        let digest = Sha256::digest(format!("{all:?}"));
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    pub fn delta(&self, after: &Self) -> Delta {
+        Delta {
+            head: Pair::new(&self.head, &after.head),
+            references: differences(&self.references, &after.references),
+            index: differences(&self.index, &after.index),
+            stashes: Pair::new(&self.stashes, &after.stashes),
+            files: differences(&self.files, &after.files)
+                .into_iter()
+                .map(|(name, Pair(before, after))| (name, Pair(before.flatten(), after.flatten())))
+                .collect(),
+        }
+    }
+}
+
+fn finished<T>(result: thread::Result<Result<T, GitError>>) -> Result<T, GitError> {
+    result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn read_head(repository: &Repository) -> Result<String, GitError> {
+    let head = match repository.run(["symbolic-ref", "-q", "HEAD"]) {
+        Err(GitError::Failed(_)) => repository.run(["rev-parse", "HEAD"])?,
+        head => head?,
+    };
+    Ok(text(&head).trim_end().to_owned())
+}
+
+fn read_references(repository: &Repository) -> Result<BTreeMap<String, String>, GitError> {
+    let format = "--format=%(refname) %(objectname)";
+    let output = text(&repository.run(["for-each-ref", format, "refs/heads", "refs/tags"])?);
+    let pairs = output.lines().filter_map(|line| line.split_once(' '));
+    Ok(pairs.map(|(name, hash)| (name.to_owned(), hash.to_owned())).collect())
+}
+
+fn read_index(repository: &Repository) -> Result<BTreeMap<Name, Vec<String>>, GitError> {
+    let mut index = BTreeMap::<_, Vec<_>>::new();
+    for entry in repository.run(["ls-files", "--stage", "-z"])?.split(|byte| *byte == 0) {
+        let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else { continue };
+        index.entry(Name::new(&entry[tab + 1..])).or_default().push(text(&entry[..tab]));
+    }
+    Ok(index)
+}
+
+fn read_stashes(repository: &Repository) -> Result<Vec<Stash>, GitError> {
+    let output = text(&repository.run(["stash", "list", "-z", "--format=%H %gs"])?);
+    let pairs = output.split('\0').filter_map(|line| line.split_once(' '));
+    Ok(pairs
+        .map(|(hash, message)| Stash { hash: hash.to_owned(), message: message.to_owned() })
+        .collect())
+}
+
+type Differences<K, V> = Vec<(K, Pair<Option<V>>)>;
+
+fn differences<K: Ord + Clone, V: PartialEq + Clone>(
+    before: &BTreeMap<K, V>,
+    after: &BTreeMap<K, V>,
+) -> Differences<K, V> {
+    let names: BTreeSet<&K> = before.keys().chain(after.keys()).collect();
+    let difference = |name: &K| {
+        let (before, after) = (before.get(name), after.get(name));
+        (before != after).then(|| (name.clone(), Pair(before.cloned(), after.cloned())))
+    };
+    names.into_iter().filter_map(difference).collect()
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Delta {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    head: Option<Pair<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    references: Differences<String, String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    index: Differences<Name, Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stashes: Option<Pair<Vec<Stash>>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    files: Differences<Name, Copy>,
+}
+
+impl Delta {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn copies(&self) -> impl Iterator<Item = &Copy> {
+        self.files.iter().flat_map(|(_, Pair(before, after))| before.iter().chain(after))
+    }
+
+    /// The files are as they were left.
+    pub fn files_match(
+        &self,
+        direction: Direction,
+        repository: &Repository,
+    ) -> Result<bool, GitError> {
+        for (name, pair) in &self.files {
+            match look(&name.in_repository(repository), io::sink()) {
+                Ok(now) if now == *pair.along(direction).0 => {}
+                Ok(_) | Err(GitError::NotAFile(_)) => return Ok(false),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(true)
+    }
+
+    /// Goes from one of the states to the other.
+    pub fn apply(
+        &self,
+        direction: Direction,
+        runner: &mut Runner<'_>,
+        copies: &Copies,
+    ) -> Result<(), GitError> {
+        self.check_objects(direction, runner.repository(), copies)?;
+        let root = runner.repository().root();
+        for (name, pair) in &self.files {
+            copies.put(
+                pair.along(direction).1.as_ref(),
+                &name.in_repository(runner.repository()),
+                root,
+            )?;
+        }
+        self.apply_references(direction, runner)?;
+        if let Some((from, to)) = self.stashes.as_ref().map(|pair| pair.along(direction)) {
+            // The oldest ones, at the end, are the same.
+            let same = from.iter().rev().zip(to.iter().rev()).take_while(|(a, b)| a == b).count();
+            for _ in same..from.len() {
+                runner.run(["stash", "drop", "-q", "stash@{0}"])?;
+            }
+            for stash in to[..to.len() - same].iter().rev() {
+                runner.run(["stash", "store", "-q", "-m", &stash.message, &stash.hash])?;
+            }
+        }
+        if !self.index.is_empty() {
+            let mut input = Vec::new();
+            for (name, pair) in &self.index {
+                let (from, to) = pair.along(direction);
+                // Without this, the other sides of a conflict would stay.
+                if from.is_some() {
+                    let none = "0".repeat(40);
+                    input.extend([format!("0 {none}\t").as_bytes(), name.bytes(), b"\0"].concat());
+                }
+                for entry in to.iter().flatten() {
+                    input.extend([entry.as_bytes(), b"\t", name.bytes(), b"\0"].concat());
+                }
+            }
+            runner.run_with(["update-index", "-z", "--index-info"], &input)?;
+        }
+        Ok(())
+    }
+
+    fn apply_references(
+        &self,
+        direction: Direction,
+        runner: &mut Runner<'_>,
+    ) -> Result<(), GitError> {
+        let lines: String = self
+            .references
+            .iter()
+            .filter_map(|(name, pair)| match pair.along(direction) {
+                (Some(from), Some(to)) => Some(format!("update {name} {to} {from}\n")),
+                (None, Some(to)) => Some(format!("create {name} {to}\n")),
+                (Some(from), None) => Some(format!("delete {name} {from}\n")),
+                (None, None) => None,
+            })
+            .collect();
+        if !lines.is_empty() {
+            runner.run_with(["update-ref", "-m", REASON, "--stdin"], lines.as_bytes())?;
+        }
+        match self.head.as_ref().map(|pair| pair.along(direction).1) {
+            Some(to) if to.starts_with("refs/") => {
+                runner.run(["symbolic-ref", "-m", REASON, "HEAD", to])?;
+            }
+            Some(to) => {
+                runner.run(["update-ref", "-m", REASON, "--no-deref", "HEAD", to])?;
+            }
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// Before touching anything: Git throws away, some weeks later, what nothing points to.
+    fn check_objects(
+        &self,
+        direction: Direction,
+        repository: &Repository,
+        copies: &Copies,
+    ) -> Result<(), GitError> {
+        let references = self.references.iter().filter_map(|(_, it)| it.along(direction).1.clone());
+        let index = self.index.iter().filter_map(|(_, it)| it.along(direction).1.as_ref());
+        let index = index.flatten().filter(|entry| !entry.starts_with("160000 "));
+        let index = index.filter_map(|entry| Some(entry.split(' ').nth(1)?.to_owned()));
+        let stashes = self.stashes.iter().flat_map(|it| it.along(direction).1);
+        let objects = references.chain(index).chain(stashes.map(|stash| stash.hash.clone()));
+        let input: String = objects.map(|hash| hash + "\n").collect();
+        if !input.is_empty() {
+            let mut command = repository.command();
+            command.args(["cat-file", "--batch-check"]);
+            let found = repository.finish(command, input.as_bytes())?;
+            if String::from_utf8_lossy(&found).lines().any(|line| line.ends_with(" missing")) {
+                return Err(GitError::CopyGone);
+            }
+        }
+        let mut files = self.files.iter().filter_map(|(_, pair)| pair.along(direction).1.as_ref());
+        if files.any(|copy| !copies.has(copy)) {
+            return Err(GitError::CopyGone);
+        }
+        Ok(())
+    }
+}

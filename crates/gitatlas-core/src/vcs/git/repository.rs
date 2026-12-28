@@ -1,11 +1,13 @@
 use std::{
     ffi::OsStr,
+    io::Write as _,
     os::unix::ffi::OsStrExt as _,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
+    thread,
 };
 
-use super::{Git, GitError, Status, check, parse::parse_status};
+use super::{Git, GitError, Status, check, parse::parse_status, spawn_error};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repository {
@@ -49,16 +51,35 @@ impl Repository {
         name.to_string_lossy().into_owned()
     }
 
-    pub(super) fn command(&self) -> Command {
+    pub fn git(&self) -> &Git {
+        &self.git
+    }
+
+    pub(crate) fn command(&self) -> Command {
         self.git.command(&self.root)
     }
 
-    pub(super) fn run<I, S>(&self, arguments: I) -> Result<Vec<u8>, GitError>
+    pub(crate) fn run<I, S>(&self, arguments: I) -> Result<Vec<u8>, GitError>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
         check(self.command().args(arguments).output())
+    }
+
+    /// Runs a command to the end with this in its input.
+    pub(crate) fn finish(&self, mut command: Command, input: &[u8]) -> Result<Vec<u8>, GitError> {
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(spawn_error)?;
+        let stdin = child.stdin.take();
+        thread::scope(|scope| {
+            // On the side, or else both could wait for each other forever.
+            scope.spawn(move || {
+                // If the command left without reading it all, its answer tells why.
+                stdin.map(|mut stdin| stdin.write_all(input));
+            });
+            check(child.wait_with_output())
+        })
     }
 
     pub fn status(&self) -> Result<Status, GitError> {

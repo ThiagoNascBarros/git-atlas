@@ -1,5 +1,6 @@
 //! A repository: what can be done, its references, its history and its changes.
 
+pub mod commit_box;
 pub mod details;
 pub mod diff;
 pub mod files;
@@ -28,9 +29,10 @@ use gpui_kit::{
 
 pub use self::side::SideTab;
 use self::{
+    commit_box::{CommitBox, CommitEvent},
     details::DetailsView,
     diff::DiffView,
-    files::{FilesView, Section, SectionKind},
+    files::{FilesEvent, FilesView, Section, SectionKind},
     history::HistoryView,
     references::{ReferencesEvent, ReferencesView},
     search::SearchView,
@@ -43,12 +45,42 @@ const NARROW: f32 = 1120.;
 /// Half of the gap between two panels: each one has its half.
 const HALF_GAP: f32 = 3.;
 
+/// What can be done with something that was put away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StashAction {
+    Apply,
+    /// And take it out of the list.
+    Pop,
+    Drop,
+}
+
+impl StashAction {
+    pub const ALL: [Self; 3] = [Self::Apply, Self::Pop, Self::Drop];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Apply => "Aplicar",
+            Self::Pop => "Aplicar e tirar da lista",
+            Self::Drop => "Descartar",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum RepositoryEvent {
     /// The user changed the size of a panel.
     Layout(Layout),
     Theme(ThemeChoice),
     Settings,
+    Undo,
+    Redo,
+    /// Ask what to put away.
+    Stash,
+    /// Show what was done.
+    Journal,
+    EditIgnore,
+    /// Show the templates of messages.
+    Templates,
 }
 
 pub struct RepositoryView {
@@ -60,10 +92,14 @@ pub struct RepositoryView {
     side: SideTab,
     /// What no commit has yet.
     files: Entity<FilesView>,
+    commit_box: Entity<CommitBox>,
     details: Entity<DetailsView>,
     /// There is only a panel for it while a file is open.
     diff: Entity<DiffView>,
     shows_diff: bool,
+    /// What the user did last, in their words, and what they undid last.
+    next_undo: Option<String>,
+    next_redo: Option<String>,
     /// The version of a Git that is too old to write with.
     read_only: Option<GitVersion>,
     layout: Layout,
@@ -94,6 +130,20 @@ impl RepositoryView {
             }
         })
         .detach();
+        let files = cx.new(|cx| FilesView::new(as_tree, cx));
+        cx.subscribe(&files, |_, _, event, cx| {
+            if *event == FilesEvent::EditIgnore {
+                cx.emit(RepositoryEvent::EditIgnore);
+            }
+        })
+        .detach();
+        let commit_box = cx.new(|_| CommitBox::default());
+        cx.subscribe(&commit_box, |_, _, event, cx| {
+            if *event == CommitEvent::Templates {
+                cx.emit(RepositoryEvent::Templates);
+            }
+        })
+        .detach();
         let mut this = Self {
             name,
             status: Status::default(),
@@ -101,10 +151,13 @@ impl RepositoryView {
             history: cx.new(HistoryView::new),
             search: cx.new(|_| SearchView::default()),
             side: SideTab::default(),
-            files: cx.new(|cx| FilesView::new(as_tree, cx)),
+            files,
+            commit_box,
             details: cx.new(|cx| DetailsView::new(as_tree, cx)),
             diff,
             shows_diff: false,
+            next_undo: None,
+            next_redo: None,
             read_only: None,
             layout,
             columns: cx.new(|_| ResizableState::default()),
@@ -127,6 +180,7 @@ impl RepositoryView {
             .map(|(kind, files)| Section { kind, files: files.clone() });
         let sections = sections.collect();
         self.files.update(cx, |files, cx| files.set(sections, cx));
+        self.commit_box.update(cx, |it, cx| it.set_status(status.clone(), cx));
         self.status = status;
         cx.notify();
     }
@@ -137,6 +191,10 @@ impl RepositoryView {
 
     pub fn files(&self) -> &Entity<FilesView> {
         &self.files
+    }
+
+    pub fn commit_box(&self) -> &Entity<CommitBox> {
+        &self.commit_box
     }
 
     pub fn details(&self) -> &Entity<DetailsView> {
@@ -165,6 +223,10 @@ impl RepositoryView {
 
     pub fn set_read_only(&mut self, version: Option<GitVersion>, cx: &mut Context<Self>) {
         self.read_only = version;
+        self.files.update(cx, |files, cx| files.set_read_only(version.is_some(), cx));
+        self.diff.update(cx, |diff, cx| diff.set_read_only(version.is_some(), cx));
+        self.details.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
+        self.references.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         cx.notify();
     }
 
@@ -190,6 +252,18 @@ impl RepositoryView {
             // Forgets the sizes of now, so that the new ones are used.
             self.columns = cx.new(|_| ResizableState::default());
             self.rows = cx.new(|_| ResizableState::default());
+            cx.notify();
+        }
+    }
+
+    pub fn set_ways_back(
+        &mut self,
+        undo: Option<String>,
+        redo: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if (&self.next_undo, &self.next_redo) != (&undo, &redo) {
+            (self.next_undo, self.next_redo) = (undo, redo);
             cx.notify();
         }
     }

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-28
+
+- Engine for what changes a repository: one write at a time, a journal of the exact commands, errors with a stable
+  code, and the way back from each action (Atlas-013)
+- Puts files in the next commit and takes them out: one, several with Ctrl, Shift or Space, a folder or all of them.
+  Files with conflicts are marked as solved one at a time (Atlas-014)
+- Puts only a block or some lines of a file in the next commit, and takes them out, keeping Windows line endings and
+  files without a line break at the end (Atlas-015)
+- Makes commits, with a title, a description and who helped, and corrects the last one. The message stays while looking
+  at other things (Atlas-016)
+- Discards files, blocks or lines without asking, with a copy kept first and a way to bring them back (Atlas-017)
+- Undoes and redoes what was done in the repository, and shows the journal with the exact commands (Atlas-018)
+- Puts changes away with a message, all of them or only the selected files, and brings them back, with the stashes in
+  the panel and in the graph (Atlas-019)
+- Ignores files, extensions or folders, stops tracking what should not be there, and edits the `.gitignore` (Atlas-020)
+- Starts messages from the `commit.template`, from templates that each repository keeps and with the types of Conventional Commits (Atlas-021)
+
 ## 0.2.0 - 2026-12-28
 
 - The history as a graph with every branch, remote branch and tag, and the local changes on top (Atlas-006)

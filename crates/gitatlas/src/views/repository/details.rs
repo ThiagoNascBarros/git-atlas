@@ -6,7 +6,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, Window,
     component::{
-        ActiveTheme as _, StyledExt as _, WindowExt as _,
+        ActiveTheme as _, Sizable as _, StyledExt as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         h_flex,
         notification::NotificationType,
@@ -18,7 +18,10 @@ use gpui_kit::{
 };
 use jiff::{Timestamp, tz::TimeZone};
 
-use super::files::{FilesView, Section, SectionKind};
+use super::{
+    StashAction,
+    files::{FilesView, Section, SectionKind},
+};
 use crate::{
     assets::AppIcon,
     text::ago,
@@ -33,18 +36,26 @@ use crate::{
 pub enum DetailsEvent {
     /// Go to another commit, by its hash.
     GoTo(String),
+    /// Do this with the stash on screen, by its hash.
+    Stash(StashAction, String),
 }
 
 pub struct DetailsView {
     details: Option<CommitDetails>,
     files: Entity<FilesView>,
+    is_read_only: bool,
 }
 
 impl EventEmitter<DetailsEvent> for DetailsView {}
 
 impl DetailsView {
     pub fn new(as_tree: bool, cx: &mut Context<Self>) -> Self {
-        Self { details: None, files: cx.new(|cx| FilesView::new(as_tree, cx)) }
+        Self { details: None, files: cx.new(|cx| FilesView::new(as_tree, cx)), is_read_only: false }
+    }
+
+    pub fn set_read_only(&mut self, is_read_only: bool, cx: &mut Context<Self>) {
+        self.is_read_only = is_read_only;
+        cx.notify();
     }
 
     pub fn details(&self) -> Option<&CommitDetails> {
@@ -72,6 +83,26 @@ impl DetailsView {
             cx.write_to_clipboard(ClipboardItem::new_string(details.commit.hash.clone()));
             window.push_notification(toast(NotificationType::Success, "Hash copiado"), cx);
         }
+    }
+
+    fn render_stash_actions(
+        &self,
+        details: &CommitDetails,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let buttons = StashAction::ALL.map(|action| {
+            let hash = details.commit.hash.clone();
+            Button::new(action.name())
+                .small()
+                .when(action == StashAction::Apply, |button| button.primary())
+                .label(action.name())
+                .accessibility_label(action.name())
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(DetailsEvent::Stash(action, hash.clone()));
+                }))
+        });
+        (details.is_stash && !self.is_read_only)
+            .then(|| h_flex().flex_wrap().gap(ui(6.)).children(buttons))
     }
 
     fn render_about(
@@ -122,6 +153,7 @@ impl DetailsView {
                     .test_support(),
             )
             .children(body)
+            .children(self.render_stash_actions(details, cx))
             .child(
                 h_flex()
                     .gap(ui(8.))

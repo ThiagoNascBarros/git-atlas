@@ -9,7 +9,7 @@ use gpui_kit::{
     px,
 };
 
-use super::RepositoryView;
+use super::{RepositoryEvent, RepositoryView};
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
@@ -96,17 +96,29 @@ impl RepositoryView {
             .child(self.render_side_tab(SideTab::Changes, cx))
             .child(self.render_side_tab(SideTab::Commit, cx))
             .child(div().flex_1())
+            .when(self.side == SideTab::Changes && self.read_only.is_none(), |it| {
+                let icon = AppIcon::DocumentSettings;
+                it.child(
+                    icon_button("edit-ignore", icon, "Editar o .gitignore")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::EditIgnore))),
+                )
+            })
             .child(
                 icon_button("files-as-tree", icon, label)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_as_tree(!as_tree, cx))),
             );
         let content = match self.side {
             SideTab::Commit => self.details.clone().into_any_element(),
-            SideTab::Changes if self.status.changed_files() == 0 => {
-                empty("Nenhuma alteração.", cx).into_any_element()
-            }
             SideTab::Changes => {
-                div().size_full().pt(ui(6.)).child(self.files.clone()).into_any_element()
+                let files = match self.status.changed_files() {
+                    0 => empty("Nenhuma alteração.", cx).into_any_element(),
+                    _ => self.files.clone().into_any_element(),
+                };
+                v_flex()
+                    .size_full()
+                    .child(div().flex_1().min_h_0().pt(ui(6.)).child(files))
+                    .when(self.read_only.is_none(), |it| it.child(self.commit_box.clone()))
+                    .into_any_element()
             }
         };
         card("changes", "Painel do commit", cx)

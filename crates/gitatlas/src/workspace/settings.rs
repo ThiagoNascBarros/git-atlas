@@ -23,6 +23,7 @@ impl Workspace {
         let view = cx.new(|_| SettingsView::new(settings, git));
         cx.subscribe_in(&view, window, Self::on_settings).detach();
         self.settings_view = Some(view);
+        self.focus_handle.focus(window, cx);
         cx.notify();
     }
 

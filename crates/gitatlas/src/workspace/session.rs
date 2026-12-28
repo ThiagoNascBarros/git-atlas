@@ -1,16 +1,22 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
+mod operations;
+
 use std::{
     collections::BTreeSet,
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use gitatlas_core::{
     config::Layout,
-    vcs::git::{
-        Canceller, Change, Changed, DiffSource, GitError, HistoryReader, References, Repository,
-        SearchQuery, Status, Watcher,
+    vcs::{
+        engine::Engine,
+        git::{
+            Canceller, Change, ChangeKind, Changed, DiffSource, GitError, HistoryReader,
+            References, Repository, SearchQuery, Stash, Status, Watcher,
+        },
     },
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, Window};
@@ -19,7 +25,7 @@ use crate::views::repository::{
     RepositoryView, SideTab,
     details::{DetailsEvent, DetailsView},
     diff::{DiffContent, DiffPanelEvent, DiffView},
-    files::{FilesEvent, FilesView, SectionKind},
+    files::{FilesView, SectionKind},
     history::{HistoryEvent, HistoryView, Selection},
     references::ReferencesEvent,
     search::{SearchEvent, SearchStatus, SearchView},
@@ -38,15 +44,24 @@ const SETTLING: Duration = Duration::from_millis(200);
 pub enum SessionEvent {
     /// Something the user should know went wrong.
     Problem(SharedString),
+    /// Something was done that the user may want to take back, by its place in the journal.
+    Done { text: SharedString, entry: u64 },
 }
 
 pub struct RepositorySession {
+    /// All that writes goes through it.
+    engine: Arc<Engine>,
     repository: Repository,
     view: Entity<RepositoryView>,
     history: Entity<HistoryView>,
     details: Entity<DetailsView>,
     diff: Entity<DiffView>,
     search: Entity<SearchView>,
+    /// How many times it looked at the repository, and which of them is on screen: a slow look must
+    /// not land over a newer one.
+    looks: usize,
+    shown_status: usize,
+    shown_references: usize,
     /// What the references were when they were last read.
     references_state: String,
     /// What the history was last read for.
@@ -57,6 +72,7 @@ pub struct RepositorySession {
     reading: Task<()>,
     reading_details: Task<()>,
     reading_diff: Task<()>,
+    reading_ways_back: Task<()>,
     /// Dropping it stops the search.
     searching: Task<()>,
     is_searching: bool,
@@ -70,6 +86,7 @@ struct HistoryOf {
     head: Option<String>,
     tips: BTreeSet<String>,
     has_local_changes: bool,
+    stashes: Vec<Stash>,
 }
 
 impl HistoryOf {
@@ -77,7 +94,12 @@ impl HistoryOf {
         let local = references.local.iter().map(|branch| &branch.hash);
         let remote = references.remote.iter().map(|branch| &branch.hash);
         let tips = local.chain(remote).chain(references.tags.iter().map(|tag| &tag.hash));
-        Self { head: references.head.clone(), tips: tips.cloned().collect(), has_local_changes }
+        Self {
+            head: references.head.clone(),
+            tips: tips.cloned().collect(),
+            has_local_changes,
+            stashes: references.stashes.clone(),
+        }
     }
 }
 
@@ -105,12 +127,13 @@ fn look(repository: &Repository, changed: &Changed, known: &str) -> Result<News,
 
 impl RepositorySession {
     pub fn new(
-        repository: Repository,
+        engine: Engine,
         status: Status,
         layout: Layout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let repository = engine.repository().clone();
         let view = cx.new(|cx| RepositoryView::new(repository.name(), status, layout, cx));
         let history = view.read(cx).history().clone();
         let details = view.read(cx).details().clone();
@@ -120,32 +143,36 @@ impl RepositorySession {
         .detach();
         cx.subscribe(&details, |this, _, event, cx| match event {
             DetailsEvent::GoTo(hash) => this.go_to(hash, cx),
+            DetailsEvent::Stash(action, hash) => this.on_stash(*action, hash.clone(), cx),
         })
         .detach();
         let references = view.read(cx).references().clone();
-        cx.subscribe(&references, |this, _, event, cx| {
-            if let ReferencesEvent::GoTo(hash) = event {
-                this.go_to(hash, cx);
-            }
+        cx.subscribe(&references, |this, _, event, cx| match event {
+            ReferencesEvent::GoTo(hash) => this.go_to(hash, cx),
+            ReferencesEvent::Stash(action, hash) => this.on_stash(*action, hash.clone(), cx),
+            ReferencesEvent::Closed(_) => {}
         })
         .detach();
         for files in Self::file_lists(&view, cx) {
-            cx.subscribe(&files, |this, files, event, cx| match event {
-                FilesEvent::Open(kind, change) => this.open_file(&files, *kind, change, cx),
-            })
-            .detach();
+            cx.subscribe(&files, Self::on_files_event).detach();
         }
+        let commit_box = view.read(cx).commit_box().clone();
+        cx.subscribe(&commit_box, Self::on_commit_event).detach();
         let diff = view.read(cx).diff().clone();
         cx.subscribe(&diff, Self::on_diff_event).detach();
         let search = view.read(cx).search().clone();
         cx.subscribe_in(&search, window, Self::on_search).detach();
         let mut this = Self {
+            engine: Arc::new(engine),
             repository,
             view,
             history,
             details,
             diff,
             search,
+            looks: 0,
+            shown_status: 0,
+            shown_references: 0,
             references_state: String::new(),
             history_of: None,
             is_failing: false,
@@ -153,11 +180,16 @@ impl RepositorySession {
             reading: Task::ready(()),
             reading_details: Task::ready(()),
             reading_diff: Task::ready(()),
+            reading_ways_back: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,
         };
         this.watch(window, cx);
         this
+    }
+
+    pub fn root(&self) -> &std::path::Path {
+        self.repository.root()
     }
 
     pub fn view(&self) -> &Entity<RepositoryView> {
@@ -193,7 +225,14 @@ impl RepositorySession {
             SectionKind::Unstaged | SectionKind::Conflicts => DiffSource::Unstaged(change),
             SectionKind::Commit => {
                 let Some(details) = self.details.read(cx).details() else { return };
-                DiffSource::Commit { hash: details.commit.hash.clone(), change }
+                match &details.new_files {
+                    // In the commit that has them, they came as any other.
+                    Some(hash) if change.kind == ChangeKind::Untracked => DiffSource::Commit {
+                        hash: hash.clone(),
+                        change: Change { kind: ChangeKind::Added, ..change },
+                    },
+                    _ => DiffSource::Commit { hash: details.commit.hash.clone(), change },
+                }
             }
         };
         self.read_diff(source, cx);
@@ -233,14 +272,17 @@ impl RepositorySession {
         event: &DiffPanelEvent,
         cx: &mut Context<Self>,
     ) {
-        match *event {
+        match event {
             DiffPanelEvent::Close => self.close_diff(cx),
             DiffPanelEvent::Split(split) => self.view.update(cx, |view, cx| {
-                view.change_layout(|layout| layout.diff_split = split, cx);
+                view.change_layout(|layout| layout.diff_split = *split, cx);
             }),
+            DiffPanelEvent::Apply { source, action, shown, lines } => {
+                self.apply_lines(source.clone(), *action, shown.clone(), lines.clone(), cx);
+            }
             DiffPanelEvent::IgnoreSpaces(ignore) => {
                 let source = self.diff.update(cx, |diff, cx| {
-                    diff.set_ignore_spaces(ignore, cx);
+                    diff.set_ignore_spaces(*ignore, cx);
                     diff.source().cloned()
                 });
                 if let Some(source) = source {
@@ -409,6 +451,9 @@ impl RepositorySession {
 
     /// Looks at what may have changed and updates only what did.
     fn refresh(&mut self, changed: Changed, cx: &mut Context<Self>) -> Task<()> {
+        self.reading_ways_back = self.read_ways_back(cx);
+        self.looks += 1;
+        let look_number = self.looks;
         let (repository, known) = (self.repository.clone(), self.references_state.clone());
         let news = cx.background_spawn(async move { look(&repository, &changed, &known) });
         cx.spawn(async move |this, cx| {
@@ -416,7 +461,7 @@ impl RepositorySession {
             this.update(cx, |this, cx| match news {
                 Ok(news) => {
                     this.is_failing = false;
-                    this.show_news(news, cx);
+                    this.show_news(look_number, news, cx);
                 }
                 // Once is enough while the reason is the same, such as a folder that left.
                 Err(error) if !std::mem::replace(&mut this.is_failing, true) => report(&error, cx),
@@ -426,15 +471,18 @@ impl RepositorySession {
         })
     }
 
-    fn show_news(&mut self, news: News, cx: &mut Context<Self>) {
-        if let Some(status) = news.status {
+    fn show_news(&mut self, look: usize, news: News, cx: &mut Context<Self>) {
+        if let Some(status) = news.status.filter(|_| look > self.shown_status) {
+            self.shown_status = look;
             if status != *self.view.read(cx).status() {
                 self.view.update(cx, |view, cx| view.set_status(status, cx));
             }
             self.refresh_diff(cx);
         }
         let list = self.view.read(cx).references().clone();
-        if let Some((state, references)) = news.references {
+        if let Some((state, references)) = news.references.filter(|_| look > self.shown_references)
+        {
+            self.shown_references = look;
             self.references_state = state;
             self.history.update(cx, |it, cx| it.set_references(&references, cx));
             list.update(cx, |it, cx| it.set(references, cx));
@@ -471,7 +519,8 @@ impl RepositorySession {
 
     /// The list on screen stays until the first page of the new one arrives.
     fn read_history(&mut self, history_of: HistoryOf, cx: &mut Context<Self>) {
-        let mut reader = HistoryReader::new(self.repository.clone(), history_of.head);
+        let mut reader =
+            HistoryReader::new(self.repository.clone(), history_of.head, history_of.stashes);
         // The commits in sight are in the first page, or else the list would jump.
         let first = self.history.read(cx).top_row() + FIRST_PAGE;
         let start = cx.background_spawn(async move {
@@ -498,6 +547,8 @@ impl RepositorySession {
                         it.select_first(cx);
                     }
                 });
+                this.show_people(cx);
+                this.read_git_template(cx);
             });
             if shown.is_err() {
                 return;
@@ -533,6 +584,11 @@ impl RepositorySession {
             .ok();
         });
     }
+}
+
+/// For a file that was renamed, both names.
+fn paths(files: &[Change]) -> Vec<PathBuf> {
+    files.iter().flat_map(|it| it.original.iter().chain([&it.path])).cloned().collect()
 }
 
 fn report(error: &GitError, cx: &mut Context<RepositorySession>) {

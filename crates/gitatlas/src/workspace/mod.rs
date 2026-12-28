@@ -1,40 +1,52 @@
 //! Wiring: carries screen events to the backend and its answers back.
 
+mod notice;
 mod photos;
 mod saver;
 mod session;
 mod settings;
 mod start;
 mod tabs;
+mod templates;
+
+use std::cell::Cell;
 
 use gitatlas_core::{
     config::{AppDirs, Layout, RecentStore, Settings, Startup, ThemeChoice},
-    vcs::git::{Git, GitVersion},
+    vcs::{
+        engine::Direction,
+        git::{Git, GitVersion},
+    },
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window,
-    component::{
-        StyledExt as _, TitleBar, WindowExt as _, h_flex, notification::NotificationType, v_flex,
-    },
+    component::{StyledExt as _, TitleBar, WindowExt as _, h_flex, v_flex},
     div,
     prelude::FluentBuilder as _,
 };
 
-use self::tabs::{Content, Tab};
+use self::{
+    notice::Notice,
+    session::RepositorySession,
+    tabs::{Content, Tab},
+};
 use crate::{
     actions::{
         CloseSettings, CloseTab, FindCommit, NewTab, NextTab, OpenFolder, OpenSettings,
-        PreviousTab, Quit,
+        PreviousTab, Quit, Redo, Undo,
     },
     assets::AppIcon,
-    theme::{self, colors, ui},
+    theme::{self, colors, ui, ui_px},
     views::{
+        ignore_form::{IgnoreForm, IgnoreFormEvent},
+        journal::JournalView,
         repository::{RepositoryEvent, RepositoryView},
         settings::SettingsView,
         start::StartView,
+        stash_form::{StashForm, StashFormEvent},
         tabs::TabsView,
-        widgets::{icon_button, toast},
+        widgets::icon_button,
     },
 };
 
@@ -56,8 +68,8 @@ pub struct Workspace {
     focus_handle: FocusHandle,
     opening: Task<()>,
     reading_recents: Task<()>,
-    /// Problems waiting for the window to show them.
-    problems: Vec<SharedString>,
+    /// Waiting for the window to show them.
+    notices: Vec<Notice>,
     saving: Task<()>,
     finding_photos: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -96,7 +108,7 @@ impl Workspace {
             focus_handle: cx.focus_handle(),
             opening: Task::ready(()),
             reading_recents: Task::ready(()),
-            problems: problems.into_iter().map(Into::into).collect(),
+            notices: problems.into_iter().map(|it| Notice::Problem(it.into())).collect(),
             saving: Task::ready(()),
             finding_photos: Vec::new(),
             _subscriptions: subscriptions,
@@ -128,8 +140,12 @@ impl Workspace {
 
     /// The repository on screen.
     pub fn repository<'a>(&self, cx: &'a App) -> Option<&'a Entity<RepositoryView>> {
+        Some(self.session()?.read(cx).view())
+    }
+
+    fn session(&self) -> Option<&Entity<RepositorySession>> {
         match &self.active_tab()?.content {
-            Content::Ready(session) => Some(session.read(cx).view()),
+            Content::Ready(session) => Some(session),
             _ => None,
         }
     }
@@ -147,7 +163,7 @@ impl Workspace {
 
     /// Shows a problem in the next frame, since most of them come from outside the window.
     fn report(&mut self, problem: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.problems.push(problem.into());
+        self.notices.push(Notice::Problem(problem.into()));
         cx.notify();
     }
 
@@ -190,8 +206,106 @@ impl Workspace {
                 self.save(move || layout.save(&file), cx);
             }
             RepositoryEvent::Settings => self.open_settings(window, cx),
+            RepositoryEvent::Undo => self.go(Direction::Back, cx),
+            RepositoryEvent::Redo => self.go(Direction::Forward, cx),
+            RepositoryEvent::Stash => self.ask_stash(window, cx),
+            RepositoryEvent::EditIgnore => self.edit_ignore(window, cx),
+            RepositoryEvent::Templates => self.show_templates(window, cx),
+            RepositoryEvent::Journal => self.show_journal(window, cx),
             RepositoryEvent::Theme(choice) => self.set_theme(choice, window, cx),
         }
+    }
+
+    /// Undoes or redoes in the repository on screen.
+    fn go(&mut self, direction: Direction, cx: &mut Context<Self>) {
+        if self.settings_view.is_none()
+            && let Some(session) = self.session()
+        {
+            session.clone().update(cx, |it, cx| it.go(direction, cx));
+        }
+    }
+
+    fn ask_stash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session().cloned() else { return };
+        let selected = session.read(cx).selected_files(cx);
+        let form = cx.new(|cx| StashForm::new(selected, window, cx));
+        cx.subscribe_in(&form, window, move |_, _, event, window, cx| {
+            let StashFormEvent::Stash { message, new_files, chosen } = event.clone();
+            session.update(cx, |it, cx| it.stash(message, new_files, chosen, cx));
+            window.close_dialog(cx);
+        })
+        .detach();
+        let is_first = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if is_first.replace(false) {
+                form.update(cx, |form, cx| form.focus(window, cx));
+            }
+            dialog.w(ui_px(440., cx)).title("Guardar alterações para depois").child(form.clone())
+        });
+    }
+
+    fn edit_ignore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session().cloned() else { return };
+        let content = session.read(cx).ignore_file(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let content = content.await;
+            this.update_in(cx, |this, window, cx| match content {
+                Ok(content) => Self::open_ignore(session, content, window, cx),
+                Err(error) => this.report(error.to_string(), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn open_ignore(
+        session: Entity<RepositorySession>,
+        content: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = cx.new(|cx| IgnoreForm::new(content, window, cx));
+        cx.subscribe_in(&form, window, move |_, form, event, window, cx| {
+            let IgnoreFormEvent::Save { shown, text } = event.clone() else {
+                return window.close_dialog(cx);
+            };
+            let (form, window) = (form.clone(), window.window_handle());
+            let then = move |is_saved: bool, cx: &mut Context<RepositorySession>| match is_saved {
+                true => cx.defer(move |cx| {
+                    window.update(cx, |_, window, cx| window.close_dialog(cx)).ok();
+                }),
+                false => form.update(cx, |form, cx| form.failed(cx)),
+            };
+            session.update(cx, |it, cx| it.save_ignore_file(shown, text, then, cx));
+        })
+        .detach();
+        let is_first = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if is_first.replace(false) {
+                form.update(cx, |form, cx| form.focus(window, cx));
+            }
+            dialog.w(ui_px(560., cx)).title(".gitignore").child(form.clone())
+        });
+    }
+
+    fn show_journal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session() else { return };
+        let entries = session.read(cx).journal(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let entries = entries.await;
+            this.update_in(cx, |this, window, cx| match entries {
+                Ok(entries) => {
+                    let journal = cx.new(|_| JournalView::new(entries));
+                    window.open_dialog(cx, move |dialog, _, cx| {
+                        let title = "Diário de operações";
+                        dialog.w(ui_px(680., cx)).title(title).child(journal.clone())
+                    });
+                }
+                Err(error) => this.report(error.to_string(), cx),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn set_theme(&mut self, choice: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {
@@ -207,13 +321,16 @@ impl Workspace {
     }
 }
 
+/// The keyboard is in a text field, which has its own way back. Without anything left to undo there,
+/// the shortcut must not go on to the repository.
+fn is_writing(window: &Window) -> bool {
+    window.context_stack().iter().any(|context| context.contains("Input"))
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        for problem in std::mem::take(&mut self.problems) {
-            window.defer(cx, move |window, cx| {
-                window
-                    .push_notification(toast(NotificationType::Error, problem).autohide(false), cx);
-            });
+        for notice in std::mem::take(&mut self.notices) {
+            window.defer(cx, move |window, cx| window.push_notification(notice.toast(), cx));
         }
         // Without this, shortcuts stop working once the focused element leaves the screen.
         if window.focused(cx).is_none() {
@@ -240,7 +357,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
                 this.step_tab(-1, window, cx);
             }))
-            .when(self.settings_view.is_some(), |it| it.key_context("Settings"))
+            .key_context(match self.settings_view {
+                Some(_) => "Workspace Settings",
+                None => "Workspace",
+            })
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.open_settings(window, cx);
             }))
@@ -251,6 +371,16 @@ impl Render for Workspace {
                 {
                     let search = repository.read(cx).search().clone();
                     search.update(cx, |search, cx| search.focus(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Undo, window, cx| {
+                if !is_writing(window) {
+                    this.go(Direction::Back, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Redo, window, cx| {
+                if !is_writing(window) {
+                    this.go(Direction::Forward, cx);
                 }
             }))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))

@@ -1,4 +1,10 @@
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    os::unix::ffi::OsStrExt as _,
+    path::{Path, PathBuf},
+};
+
+use sha2::{Digest as _, Sha256};
 
 /// Where the app keeps its files, following the XDG specification.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,11 +61,41 @@ impl AppDirs {
         self.state.join("session.json")
     }
 
+    /// Where the journal of the repository with these files is. It has copies of what was discarded.
+    pub fn journal_folder(&self, root: &Path) -> PathBuf {
+        self.state.join("repositories").join(key(root))
+    }
+
+    /// The messages to start from in this repository.
+    pub fn templates_file(&self, root: &Path) -> PathBuf {
+        self.config.join("templates").join(key(root)).with_extension("json")
+    }
+
     pub fn photos_folder(&self) -> PathBuf {
         self.cache.join("photos")
     }
 
     pub fn recent_file(&self) -> PathBuf {
         self.state.join("recent.json")
+    }
+}
+
+/// The name of a repository in the folders of the app.
+fn key(root: &Path) -> String {
+    let hash = Sha256::digest(root.as_os_str().as_bytes());
+    hash.iter().take(16).map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_repository_has_its_own_journal() {
+        let dirs = AppDirs::inside("/casa");
+        let folder = |root: &str| dirs.journal_folder(Path::new(root));
+        assert_eq!(folder("/a"), folder("/a"));
+        assert_ne!(folder("/a"), folder("/b"));
+        assert!(folder("/a").starts_with("/casa/state/repositories"));
     }
 }

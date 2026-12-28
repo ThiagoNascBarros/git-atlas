@@ -3,14 +3,22 @@
 #![expect(clippy::unwrap_used, reason = "tests")]
 
 mod avatars;
+mod blocks;
+mod commit;
 mod common;
 mod details;
 mod diff;
+mod discard;
 mod history;
+mod ignore;
 mod references;
 mod refresh;
 mod search;
 mod settings;
+mod stage;
 mod start;
+mod stash;
 mod tabs;
+mod templates;
+mod undo;
 mod window;

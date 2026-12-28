@@ -18,8 +18,8 @@
 
 ---
 
-> **GitAtlas is just starting** and is not ready for daily use. Today it shows the history, the branches and what changed
-> in each file, but does not change the repository yet.
+> **GitAtlas is just starting** and is not ready for daily use. Today it shows the history and makes commits, with
+> staging by line, stash and undo. Branches and remotes come next.
 
 GitAtlas will show a repository's history as a graph, stage line by line, resolve conflicts, rebase
 and work with pull requests, with undo for everything local. It uses the Git installed on your
@@ -34,7 +34,7 @@ Linux, and shares its stack, code layout and process.
 |---|---|---|
 | 0.1 Foundation | Window, opening repositories, tabs, `.deb` | [Released](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.1.0) |
 | 0.2 History | Graph, details, diffs, search | [Released](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.2.0) |
-| 0.3 Changes | Staging, commits, stash, undo | Planned |
+| 0.3 Changes | Staging, commits, stash, undo | [Released](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.3.0) |
 | 0.4 Branches | Create, merge, drag and drop, tags, Git Flow | Planned |
 | 0.5 Remotes | Clone, fetch, pull, push | Planned |
 | 0.6 Conflicts and rebase | Three-way editor, interactive rebase | Planned |

@@ -4,7 +4,10 @@ use std::path::PathBuf;
 
 use gitatlas_core::{
     config::Session,
-    vcs::git::{Repository, Status},
+    vcs::{
+        engine::Engine,
+        git::{Repository, Status},
+    },
 };
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
@@ -20,6 +23,7 @@ use jiff::Timestamp;
 
 use super::{
     Workspace,
+    notice::Notice,
     session::{RepositorySession, SessionEvent},
 };
 use crate::{
@@ -75,6 +79,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.active = active;
+        // What had the keyboard may leave the screen, and the shortcuts would go with it.
+        self.focus_handle.focus(window, cx);
         match active {
             None => self.read_recents(cx),
             Some(index) => self.read_tab(index, window, cx),
@@ -115,11 +121,18 @@ impl Workspace {
     fn ready(&mut self, opened: Opened, window: &mut Window, cx: &mut Context<Self>) -> Content {
         let Opened { repository, status } = opened;
         let layout = self.layout;
-        let session = cx.new(|cx| RepositorySession::new(repository, status, layout, window, cx));
+        let engine = Engine::new(repository.clone(), self.dirs.journal_folder(repository.root()));
+        let session = cx.new(|cx| RepositorySession::new(engine, status, layout, window, cx));
         let view = session.read(cx).view().clone();
         cx.subscribe_in(&view, window, Self::on_repository).detach();
-        cx.subscribe(&session, |this, _, event, cx| match event {
+        self.read_templates(&view, repository.root(), cx);
+        cx.subscribe(&session, |this, session, event, cx| match event {
             SessionEvent::Problem(problem) => this.report(problem.clone(), cx),
+            SessionEvent::Done { text, entry } => {
+                let (text, entry, session) = (text.clone(), *entry, session.downgrade());
+                this.notices.push(Notice::Done { text, entry, session });
+                cx.notify();
+            }
         })
         .detach();
         Content::Ready(session)

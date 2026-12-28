@@ -14,7 +14,75 @@ pub enum GitError {
          nela, rode: git config --global --add safe.directory {0}"
     )]
     NotYours(PathBuf),
+    /// The engine only writes with a Git it knows.
+    #[error(
+        "O Git {0} é antigo demais para alterar o repositório. Atualize para o 2.20 ou mais novo."
+    )]
+    TooOld(String),
+    #[error(
+        "Outro programa está usando este repositório. Espere ele terminar e tente de novo.\n{0}"
+    )]
+    Busy(String),
+    #[error("Ainda há conflitos. Resolva e prepare estes arquivos antes do commit.")]
+    ConflictsLeft,
+    #[error("Não há nada preparado para o commit.")]
+    NothingToCommit,
+    #[error(
+        "O Git não sabe quem você é. Rode: git config --global user.name \"Seu nome\" e \
+         git config --global user.email \"seu@email\""
+    )]
+    IdentityMissing,
+    #[error(
+        "O repositório mudou fora do GitAtlas depois de \"{0}\". Para não perder nada, nada foi alterado."
+    )]
+    ChangedOutside(String),
+    #[error("Não há alterações para guardar.")]
+    NothingToStash,
+    #[error("{0} tem alterações que seriam perdidas. Prepare um commit, guarde ou descarte antes.")]
+    WouldOverwrite(PathBuf),
+    #[error("Este stash não está mais na lista.")]
+    StashGone,
+    #[error("\"{0}\" não pode ser desfeito.")]
+    CannotUndo(String),
+    #[error("As cópias antigas já foram apagadas, então não dá para voltar.")]
+    CopyGone,
+    #[error("{0} não é um arquivo comum, então não há como guardar uma cópia dele.")]
+    NotAFile(PathBuf),
+    #[error("{0} mudou. Confira as diferenças outra vez.")]
+    FileChanged(PathBuf),
+    #[error("{0} não é um texto em UTF-8.")]
+    NotText(PathBuf),
+    #[error("{0} mudou enquanto você editava. Copie o que escreveu e abra outra vez.")]
+    EditedElsewhere(PathBuf),
     /// What Git said.
     #[error("{0}")]
     Failed(String),
+}
+
+impl GitError {
+    /// Never changes, for the journal and for who asks for help.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotFound => "git-missing",
+            Self::Io(_) => "system-error",
+            Self::Unexpected(_) => "unexpected-answer",
+            Self::NotYours(_) => "not-yours",
+            Self::TooOld(_) => "git-too-old",
+            Self::Busy(_) => "repository-busy",
+            Self::ConflictsLeft => "conflicts-left",
+            Self::NothingToCommit => "nothing-to-commit",
+            Self::IdentityMissing => "identity-missing",
+            Self::ChangedOutside(_) => "changed-outside",
+            Self::NothingToStash => "nothing-to-stash",
+            Self::WouldOverwrite(_) => "would-overwrite",
+            Self::StashGone => "stash-gone",
+            Self::CannotUndo(_) => "cannot-undo",
+            Self::CopyGone => "copy-gone",
+            Self::NotAFile(_) => "not-a-file",
+            Self::FileChanged(_) => "file-changed",
+            Self::EditedElsewhere(_) => "edited-elsewhere",
+            Self::NotText(_) => "not-text",
+            Self::Failed(_) => "git-failed",
+        }
+    }
 }

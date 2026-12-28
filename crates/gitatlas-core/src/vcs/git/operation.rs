@@ -59,7 +59,7 @@ fn find(folder: &Path) -> Option<Operation> {
 }
 
 impl Repository {
-    pub(super) fn operation(&self) -> Result<Option<Operation>, GitError> {
+    pub(crate) fn operation(&self) -> Result<Option<Operation>, GitError> {
         let folder = self.run(["rev-parse", "--absolute-git-dir"])?;
         Ok(find(Path::new(String::from_utf8_lossy(&folder).trim_end_matches('\n'))))
     }

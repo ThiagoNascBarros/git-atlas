@@ -5,7 +5,9 @@ use std::{
     ops::Range,
 };
 
-use gitatlas_core::vcs::git::{Commit, Edge, GraphRow, HistoryPage, References, SearchQuery};
+use gitatlas_core::vcs::git::{
+    Commit, Edge, GraphRow, HistoryPage, Person, References, SearchQuery,
+};
 use gpui_kit::{
     AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, HighlightStyle, Hsla,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, PathBuilder, Pixels,
@@ -54,6 +56,7 @@ pub enum LabelKind {
     Local,
     Remote,
     Tag,
+    Stash,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +83,9 @@ fn labels(references: &References) -> HashMap<String, Vec<Label>> {
     }
     for tag in &references.tags {
         add(&tag.hash, tag.name.clone(), LabelKind::Tag);
+    }
+    for stash in &references.stashes {
+        add(&stash.hash, "stash".into(), LabelKind::Stash);
     }
     labels.values_mut().for_each(|labels| labels.sort_by_key(|label| label.kind));
     labels
@@ -127,6 +133,14 @@ impl HistoryView {
 
     pub fn commits(&self) -> &[Commit] {
         &self.commits
+    }
+
+    /// Who made the commits, starting with the newest ones, each once.
+    pub fn people(&self) -> Vec<Person> {
+        let mut known = HashSet::new();
+        let new = self.commits.iter().filter(|commit| known.insert(&commit.email));
+        let person = |it: &Commit| Person { name: it.author.clone(), email: it.email.clone() };
+        new.map(person).collect()
     }
 
     pub fn selected(&self) -> Option<&Selection> {
@@ -360,8 +374,8 @@ impl HistoryView {
                 this.focus_handle.focus(window, cx);
                 this.select(selection.clone(), cx);
             }));
-        let graph = |row: &GraphRow, is_local: bool| {
-            let drawing = drawing(row.clone(), is_local, cx);
+        let graph = |row: &GraphRow, is_loose: bool| {
+            let drawing = drawing(row.clone(), is_loose, cx);
             div().flex_none().w(ui(self.graph_width())).h_full().overflow_hidden().child(drawing)
         };
         let Some(index) = at.checked_sub(self.before()) else {
@@ -380,6 +394,7 @@ impl HistoryView {
             return row.into_any_element();
         };
         let labels = self.labels.get(&commit.hash).map(Vec::as_slice).unwrap_or_default();
+        let is_stash = labels.iter().any(|label| label.kind == LabelKind::Stash);
         let hidden = labels.len().saturating_sub(MAX_LABELS);
         let labels: Vec<_> = labels
             .iter()
@@ -406,7 +421,7 @@ impl HistoryView {
                 let mark = div().absolute().left_0().top_0().bottom_0().w(px(3.));
                 row.child(mark.bg(colors.warning))
             })
-            .child(graph(place, false))
+            .child(graph(place, is_stash))
             .children(labels)
             .when(hidden > 0, |row| {
                 row.child(
@@ -477,6 +492,7 @@ fn render_label(label: &Label, lane: Hsla, cx: &App) -> impl IntoElement + use<>
         LabelKind::Current | LabelKind::Local => AppIcon::Branch,
         LabelKind::Remote => AppIcon::Globe,
         LabelKind::Tag => AppIcon::Tag,
+        LabelKind::Stash => AppIcon::Archive,
     };
     let chip = h_flex()
         .flex_none()
@@ -508,14 +524,14 @@ fn render_label(label: &Label, lane: Hsla, cx: &App) -> impl IntoElement + use<>
                 .text_color(colors.on_fill)
                 .child(ring)
         }
-        LabelKind::Remote => chip.border_color(lane),
+        LabelKind::Remote | LabelKind::Stash => chip.border_color(lane),
         LabelKind::Tag => chip.bg(colors.raised).border_color(colors.border),
     }
 }
 
 /// One row of the graph. Lines go straight down, and turn at the row of the commit they leave or
-/// reach.
-fn drawing(row: GraphRow, is_local: bool, cx: &App) -> impl IntoElement + use<> {
+/// reach. A loose one is not in any branch: a stash, or what no commit has yet.
+fn drawing(row: GraphRow, is_loose: bool, cx: &App) -> impl IntoElement + use<> {
     let measure = |value: f32| f32::from(ui_px(value, cx));
     let (lane, stroke) = (measure(LANE), measure(STROKE));
     let radius = measure(NODE) / 2.;
@@ -556,14 +572,14 @@ fn drawing(row: GraphRow, is_local: bool, cx: &App) -> impl IntoElement + use<> 
                     line((from, 0.), (column, middle), *color, false);
                 }
                 Edge::Out { column: to, .. } => {
-                    line((column, middle), (to, height), *color, is_local);
+                    line((column, middle), (to, height), *color, is_loose);
                 }
             }
         }
         let corner = at(column, middle) - point(px(radius), px(radius));
         let node = Bounds::new(corner, size(px(radius * 2.), px(radius * 2.)));
-        let node = match is_local {
-            // Still not a commit: only its outline, in pieces.
+        let node = match is_loose {
+            // Only its outline, in pieces.
             true => gpui_kit::quad(
                 node,
                 px(radius),

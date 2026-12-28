@@ -21,8 +21,8 @@ use gitatlas_core::{
     vcs::git::{Git, testing::Sandbox},
 };
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Entity, HeadlessAppContext, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, Window,
+    AnyWindowHandle, App, AppContext as _, Bounds, Entity, HeadlessAppContext, Modifiers,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, Window,
     component::Root,
     point, px, size,
     test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _},
@@ -139,21 +139,31 @@ impl Ui {
 
     /// Clicks the element with this accessible name.
     pub fn click(&mut self, label: &str) {
-        self.click_times(label, 1);
+        self.click_times(label, 1, Modifiers::default());
     }
 
     pub fn double_click(&mut self, label: &str) {
-        self.click_times(label, 2);
+        self.click_times(label, 2, Modifiers::default());
     }
 
-    fn click_times(&mut self, label: &str, times: usize) {
+    pub fn click_with(&mut self, label: &str, modifiers: Modifiers) {
+        self.click_times(label, 1, modifiers);
+    }
+
+    fn click_times(&mut self, label: &str, times: usize, modifiers: Modifiers) {
         let position = self.bounds(label).center();
         self.with(|window, cx| {
             let button = MouseButton::Left;
             window.pointer_move(position, None, cx);
             for click_count in 1..=times {
-                let down = MouseDownEvent { button, position, click_count, ..Default::default() };
-                let up = MouseUpEvent { button, position, click_count, ..Default::default() };
+                let down = MouseDownEvent {
+                    button,
+                    position,
+                    click_count,
+                    modifiers,
+                    ..Default::default()
+                };
+                let up = MouseUpEvent { button, position, click_count, modifiers };
                 window.dispatch_event(PlatformInput::MouseDown(down), cx);
                 window.dispatch_event(PlatformInput::MouseUp(up), cx);
             }
