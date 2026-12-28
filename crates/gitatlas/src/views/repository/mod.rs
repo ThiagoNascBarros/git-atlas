@@ -4,6 +4,7 @@ pub mod details;
 pub mod diff;
 pub mod files;
 pub mod history;
+pub mod references;
 mod side;
 mod status_bar;
 mod toolbar;
@@ -30,8 +31,9 @@ use self::{
     diff::DiffView,
     files::{FilesView, Section, SectionKind},
     history::HistoryView,
+    references::{ReferencesEvent, ReferencesView},
 };
-use super::widgets::{card, empty, gap_handle};
+use super::widgets::{card, gap_handle};
 use crate::theme::{colors, ui, ui_px};
 
 /// Below this width the references leave room for the rest, and buttons are only icons.
@@ -50,6 +52,7 @@ pub enum RepositoryEvent {
 pub struct RepositoryView {
     name: String,
     status: Status,
+    references: Entity<ReferencesView>,
     history: Entity<HistoryView>,
     side: SideTab,
     /// What no commit has yet.
@@ -81,9 +84,17 @@ impl RepositoryView {
             }
         })
         .detach();
+        let references = cx.new(|cx| ReferencesView::new(layout.closed_groups, cx));
+        cx.subscribe(&references, |this, _, event, cx| {
+            if let ReferencesEvent::Closed(closed) = *event {
+                this.change_layout(|layout| layout.closed_groups = closed, cx);
+            }
+        })
+        .detach();
         let mut this = Self {
             name,
             status: Status::default(),
+            references,
             history: cx.new(HistoryView::new),
             side: SideTab::default(),
             files: cx.new(|cx| FilesView::new(as_tree, cx)),
@@ -132,6 +143,10 @@ impl RepositoryView {
         &self.name
     }
 
+    pub fn references(&self) -> &Entity<ReferencesView> {
+        &self.references
+    }
+
     pub fn history(&self) -> &Entity<HistoryView> {
         &self.history
     }
@@ -158,6 +173,7 @@ impl RepositoryView {
             if layout.diff_split != self.layout.diff_split {
                 self.diff.update(cx, |diff, cx| diff.set_split(layout.diff_split, cx));
             }
+            self.references.update(cx, |it, cx| it.set_closed(layout.closed_groups, cx));
             self.layout = layout;
             // Forgets the sizes of now, so that the new ones are used.
             self.columns = cx.new(|_| ResizableState::default());
@@ -217,11 +233,13 @@ impl RepositoryView {
             move |_: &Entity<ResizableState>, window: &mut Window, cx: &mut gpui_kit::App| {
                 this.update(cx, |this, cx| this.resized(window, cx)).ok();
             };
-        let references = sized(self.layout.references, Layout::REFERENCES, cx)
-            .visible(!narrow)
-            .child(div().size_full().pr(gap).child(
-                card("references", "Referências", cx).child(empty("Nenhuma referência", cx)),
-            ));
+        let references =
+            sized(self.layout.references, Layout::REFERENCES, cx).visible(!narrow).child(
+                div()
+                    .size_full()
+                    .pr(gap)
+                    .child(card("references", "Referências", cx).child(self.references.clone())),
+            );
         let is_open = self.shows_diff;
         let graph =
             resizable_panel().child(div().size_full().when(is_open, |it| it.pb(gap)).child(

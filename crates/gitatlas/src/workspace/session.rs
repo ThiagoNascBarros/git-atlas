@@ -15,6 +15,7 @@ use crate::views::repository::{
     diff::{DiffContent, DiffPanelEvent, DiffView},
     files::{FilesEvent, FilesView, SectionKind},
     history::{HistoryEvent, HistoryView, Selection},
+    references::ReferencesEvent,
 };
 
 /// Enough for the first screen, so that it shows at once.
@@ -74,6 +75,13 @@ impl RepositorySession {
         .detach();
         cx.subscribe(&details, |this, _, event, cx| match event {
             DetailsEvent::GoTo(hash) => this.go_to(hash, cx),
+        })
+        .detach();
+        let references = view.read(cx).references().clone();
+        cx.subscribe(&references, |this, _, event, cx| {
+            if let ReferencesEvent::GoTo(hash) = event {
+                this.go_to(hash, cx);
+            }
         })
         .detach();
         for files in Self::file_lists(&view, cx) {
@@ -219,6 +227,8 @@ impl RepositorySession {
                 Err(error) => return this.update(cx, |_, cx| report(&error, cx)).unwrap_or(()),
             };
             let shown = this.update(cx, |this, cx| {
+                let list = this.view.read(cx).references().clone();
+                list.update(cx, |it, cx| it.set(references.clone(), cx));
                 this.history.update(cx, |it, cx| {
                     it.set(local, page, &references, cx);
                     // What someone opens a repository to see.

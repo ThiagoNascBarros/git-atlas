@@ -16,6 +16,16 @@ pub struct Layout {
     pub files_as_tree: bool,
     /// The two versions of a file side by side, and not one below the other.
     pub diff_split: bool,
+    pub closed_groups: ClosedGroups,
+}
+
+/// Groups of references that the user closed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClosedGroups {
+    pub local: bool,
+    pub remote: bool,
+    pub tags: bool,
 }
 
 impl Default for Layout {
@@ -26,6 +36,7 @@ impl Default for Layout {
             diff: 240.,
             files_as_tree: false,
             diff_split: false,
+            closed_groups: ClosedGroups::default(),
         }
     }
 }
@@ -48,6 +59,7 @@ impl Layout {
             diff: clamp(self.diff, Self::DIFF, default.diff),
             files_as_tree: self.files_as_tree,
             diff_split: self.diff_split,
+            closed_groups: self.closed_groups,
         }
     }
 
