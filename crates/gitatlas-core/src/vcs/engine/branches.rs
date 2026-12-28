@@ -66,8 +66,7 @@ impl Changes {
         };
         let (new, changed): (Vec<_>, Vec<_>) =
             status.changes.into_iter().partition(|change| change.kind == ChangeKind::Untracked);
-        let known: BTreeSet<_> =
-            paths(&status.staged).into_iter().chain(paths(&changed)).collect();
+        let known: BTreeSet<_> = paths(&status.staged).into_iter().chain(paths(&changed)).collect();
         let (mut differ, mut come) = (Vec::new(), Vec::new());
         if repository.head()?.is_some() {
             let compare = |filter| {

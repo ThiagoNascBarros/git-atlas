@@ -309,7 +309,8 @@ impl Delta {
                 Err(error) => return Err(error),
             }
         }
-        Ok(self.moved_match(direction, repository)? && self.branches_match(direction, repository)?)
+        Ok(self.moved_match(direction, repository)?
+            && self.branches_match(direction, repository)?)
     }
 
     /// Goes from one of the states to the other.

@@ -63,7 +63,9 @@ pub enum GitError {
     BadBranchName(String),
     #[error("\"{0}\" é a branch atual. Mude para outra antes de excluir.")]
     BranchInUse(String),
-    #[error("Há uma operação pela metade neste repositório. Termine ou cancele antes de continuar.")]
+    #[error(
+        "Há uma operação pela metade neste repositório. Termine ou cancele antes de continuar."
+    )]
     OperationLeft,
     /// What Git said.
     #[error("{0}")]
