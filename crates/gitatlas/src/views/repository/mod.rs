@@ -29,7 +29,7 @@ use gpui_kit::{
 
 pub use self::side::SideTab;
 use self::{
-    commit_box::CommitBox,
+    commit_box::{CommitBox, CommitEvent},
     details::DetailsView,
     diff::DiffView,
     files::{FilesEvent, FilesView, Section, SectionKind},
@@ -79,6 +79,8 @@ pub enum RepositoryEvent {
     /// Show what was done.
     Journal,
     EditIgnore,
+    /// Show the templates of messages.
+    Templates,
 }
 
 pub struct RepositoryView {
@@ -135,6 +137,13 @@ impl RepositoryView {
             }
         })
         .detach();
+        let commit_box = cx.new(|_| CommitBox::default());
+        cx.subscribe(&commit_box, |_, _, event, cx| {
+            if *event == CommitEvent::Templates {
+                cx.emit(RepositoryEvent::Templates);
+            }
+        })
+        .detach();
         let mut this = Self {
             name,
             status: Status::default(),
@@ -143,7 +152,7 @@ impl RepositoryView {
             search: cx.new(|_| SearchView::default()),
             side: SideTab::default(),
             files,
-            commit_box: cx.new(|_| CommitBox::default()),
+            commit_box,
             details: cx.new(|cx| DetailsView::new(as_tree, cx)),
             diff,
             shows_diff: false,

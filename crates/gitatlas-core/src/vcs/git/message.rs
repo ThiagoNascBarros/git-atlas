@@ -1,5 +1,7 @@
 //! The message of a commit: its title, its description and who helped.
 
+use serde::{Deserialize, Serialize};
+
 use super::{GitError, Repository};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -8,7 +10,7 @@ pub struct Person {
     pub email: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub title: String,
     pub body: String,

@@ -15,6 +15,7 @@ mod repository;
 mod search;
 mod show;
 mod stash;
+mod template;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 mod version;
@@ -34,6 +35,7 @@ pub use repository::Repository;
 pub use search::{Canceller, NotADate, SearchQuery, filters};
 pub use show::CommitDetails;
 pub use stash::Stash;
+pub use template::{Conventional, TYPES, with_breaking, with_type};
 pub use version::{GitVersion, MIN_SUPPORTED};
 pub use watch::{Changed, Watcher};
 pub use words::{ChangedWords, changed_words};
