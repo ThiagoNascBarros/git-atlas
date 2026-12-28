@@ -23,3 +23,5 @@
   the toolbar or with Ctrl+K (Atlas-010)
 - What another program does to the repository shows up by itself, without losing the selection or the place in the
   list, and only what changed is read again (Atlas-011)
+- Each author has a circle with their initial and a color, in the graph and in the commit. Settings can allow photos
+  from Gravatar and GitHub, which stay on the disk (Atlas-012)

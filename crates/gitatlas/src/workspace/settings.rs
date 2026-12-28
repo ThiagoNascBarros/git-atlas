@@ -65,6 +65,12 @@ impl Workspace {
                 self.settings_changed(cx);
                 self.save_settings(cx);
             }
+            SettingsEvent::AuthorPhotos(allowed) => {
+                self.settings.author_photos = allowed;
+                self.update_photos(cx);
+                self.settings_changed(cx);
+                self.save_settings(cx);
+            }
             SettingsEvent::ChooseGit => self.choose_git(window, cx),
             SettingsEvent::CopyReport => self.copy_report(window, cx),
         }

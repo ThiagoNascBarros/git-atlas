@@ -23,7 +23,10 @@ use crate::{
     assets::AppIcon,
     text::ago,
     theme::{colors, ui},
-    views::widgets::{empty, icon_button, toast},
+    views::{
+        avatar::avatar,
+        widgets::{empty, icon_button, toast},
+    },
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +125,7 @@ impl DetailsView {
             .child(
                 h_flex()
                     .gap(ui(8.))
+                    .child(avatar(&commit.author, &commit.email, 24., cx))
                     .child(
                         v_flex()
                             .flex_1()

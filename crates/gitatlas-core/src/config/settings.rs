@@ -24,6 +24,8 @@ pub struct Settings {
     pub theme: ThemeChoice,
     /// The icons of the buttons stay still.
     pub reduce_motion: bool,
+    /// Asks servers for the photos of the authors, which tells them who they are.
+    pub author_photos: bool,
     /// `None` is the one the system finds.
     pub git_program: Option<PathBuf>,
 }
@@ -50,6 +52,7 @@ mod tests {
         let settings = Settings {
             theme: ThemeChoice::Dark,
             reduce_motion: true,
+            author_photos: true,
             git_program: Some("/opt/git".into()),
         };
         settings.save(&file).unwrap();
