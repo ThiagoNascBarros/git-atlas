@@ -72,6 +72,15 @@ pub fn look(path: &Path, to: impl Write) -> Result<Option<Copy>, GitError> {
     Ok(Some(Copy { content: transfer(File::open(path)?, to)?, kind }))
 }
 
+/// Removes the folders that the file was in, up to the first one with something. Git has none empty.
+pub fn remove_empty_folders(file: &Path, root: &Path) {
+    for folder in file.ancestors().skip(1).take_while(|folder| *folder != root) {
+        if fs::remove_dir(folder).is_err() {
+            break;
+        }
+    }
+}
+
 impl Copies {
     pub fn new(folder: PathBuf) -> Self {
         Self { folder }
@@ -102,12 +111,7 @@ impl Copies {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
                 _ => {}
             }
-            // Git has no empty folders.
-            for folder in path.ancestors().skip(1).take_while(|folder| *folder != root) {
-                if fs::remove_dir(folder).is_err() {
-                    break;
-                }
-            }
+            remove_empty_folders(path, root);
             return Ok(());
         };
         let folder = path.parent().unwrap_or(root);

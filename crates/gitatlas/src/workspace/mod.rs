@@ -1,5 +1,6 @@
 //! Wiring: carries screen events to the backend and its answers back.
 
+mod notice;
 mod photos;
 mod saver;
 mod session;
@@ -14,14 +15,15 @@ use gitatlas_core::{
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window,
-    component::{
-        StyledExt as _, TitleBar, WindowExt as _, h_flex, notification::NotificationType, v_flex,
-    },
+    component::{StyledExt as _, TitleBar, WindowExt as _, h_flex, v_flex},
     div,
     prelude::FluentBuilder as _,
 };
 
-use self::tabs::{Content, Tab};
+use self::{
+    notice::Notice,
+    tabs::{Content, Tab},
+};
 use crate::{
     actions::{
         CloseSettings, CloseTab, FindCommit, NewTab, NextTab, OpenFolder, OpenSettings,
@@ -34,7 +36,7 @@ use crate::{
         settings::SettingsView,
         start::StartView,
         tabs::TabsView,
-        widgets::{icon_button, toast},
+        widgets::icon_button,
     },
 };
 
@@ -56,8 +58,8 @@ pub struct Workspace {
     focus_handle: FocusHandle,
     opening: Task<()>,
     reading_recents: Task<()>,
-    /// Problems waiting for the window to show them.
-    problems: Vec<SharedString>,
+    /// Waiting for the window to show them.
+    notices: Vec<Notice>,
     saving: Task<()>,
     finding_photos: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -96,7 +98,7 @@ impl Workspace {
             focus_handle: cx.focus_handle(),
             opening: Task::ready(()),
             reading_recents: Task::ready(()),
-            problems: problems.into_iter().map(Into::into).collect(),
+            notices: problems.into_iter().map(|it| Notice::Problem(it.into())).collect(),
             saving: Task::ready(()),
             finding_photos: Vec::new(),
             _subscriptions: subscriptions,
@@ -147,7 +149,7 @@ impl Workspace {
 
     /// Shows a problem in the next frame, since most of them come from outside the window.
     fn report(&mut self, problem: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.problems.push(problem.into());
+        self.notices.push(Notice::Problem(problem.into()));
         cx.notify();
     }
 
@@ -209,11 +211,8 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        for problem in std::mem::take(&mut self.problems) {
-            window.defer(cx, move |window, cx| {
-                window
-                    .push_notification(toast(NotificationType::Error, problem).autohide(false), cx);
-            });
+        for notice in std::mem::take(&mut self.notices) {
+            window.defer(cx, move |window, cx| window.push_notification(notice.toast(), cx));
         }
         // Without this, shortcuts stop working once the focused element leaves the screen.
         if window.focused(cx).is_none() {

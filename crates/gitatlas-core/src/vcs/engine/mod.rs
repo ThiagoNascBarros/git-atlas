@@ -17,11 +17,11 @@ use std::{
 use jiff::Timestamp;
 
 use self::{
-    copies::Copies,
+    copies::{Copies, remove_empty_folders},
     journal::Journal,
     state::{Direction, State},
 };
-use super::git::{DiffSource, GitError, LineAction, Lines, Repository};
+use super::git::{Change, ChangeKind, DiffSource, GitError, LineAction, Lines, Repository};
 
 pub use self::{
     journal::{Entry, EntryKind, Failure},
@@ -204,6 +204,45 @@ impl Engine {
                 let files = files.iter().map(PathBuf::as_path);
                 runner.run(arguments.into_iter().chain(files)).map(|_| ())
             })
+        })
+    }
+
+    /// Leaves the files as they are staged, and without the ones that Git does not know. There is a
+    /// copy of each one first, so that `undo` brings them back.
+    pub fn discard(&self, changes: &[Change]) -> Result<Entry, GitError> {
+        let (mut known, mut new, mut announced) = (Vec::new(), Vec::new(), Vec::new());
+        for change in changes {
+            match change.kind {
+                ChangeKind::Untracked => new.push(change.path.clone()),
+                // Git only knows that it will come (`git add -N`).
+                ChangeKind::Added | ChangeKind::Renamed => {
+                    known.extend(change.original.clone());
+                    announced.push(change.path.clone());
+                    new.push(change.path.clone());
+                }
+                _ => known.push(change.path.clone()),
+            }
+        }
+        let files = [known.as_slice(), &new].concat();
+        let paths: Vec<_> = changes.iter().map(|change| change.path.clone()).collect();
+        self.perform(about("Descartar", &paths), &files, |runner| {
+            if !known.is_empty() {
+                let arguments = ["checkout-index", "--force", "--index", "-z", "--stdin"];
+                runner.run_with(arguments, &list(&known))?;
+            }
+            if !announced.is_empty() {
+                let arguments = ["update-index", "--force-remove", "-z", "--stdin"];
+                runner.run_with(arguments, &list(&announced))?;
+            }
+            // There is a limit for the size of a command.
+            for files in new.chunks(1_000) {
+                let arguments = ["clean", "-q", "-f", "-x", "--"].map(Path::new);
+                let files = files.iter().map(PathBuf::as_path);
+                runner.run(arguments.into_iter().chain(files))?;
+            }
+            let root = runner.repository().root();
+            new.iter().for_each(|file| remove_empty_folders(&root.join(file), root));
+            Ok(())
         })
     }
 

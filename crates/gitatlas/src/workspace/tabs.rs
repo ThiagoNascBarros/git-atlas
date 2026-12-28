@@ -23,6 +23,7 @@ use jiff::Timestamp;
 
 use super::{
     Workspace,
+    notice::Notice,
     session::{RepositorySession, SessionEvent},
 };
 use crate::{
@@ -124,8 +125,13 @@ impl Workspace {
         let session = cx.new(|cx| RepositorySession::new(engine, status, layout, window, cx));
         let view = session.read(cx).view().clone();
         cx.subscribe_in(&view, window, Self::on_repository).detach();
-        cx.subscribe(&session, |this, _, event, cx| match event {
+        cx.subscribe(&session, |this, session, event, cx| match event {
             SessionEvent::Problem(problem) => this.report(problem.clone(), cx),
+            SessionEvent::Done { text, entry } => {
+                let (text, entry, session) = (text.clone(), *entry, session.downgrade());
+                this.notices.push(Notice::Done { text, entry, session });
+                cx.notify();
+            }
         })
         .detach();
         Content::Ready(session)

@@ -8,6 +8,7 @@ mod commit;
 mod common;
 mod details;
 mod diff;
+mod discard;
 mod history;
 mod references;
 mod refresh;

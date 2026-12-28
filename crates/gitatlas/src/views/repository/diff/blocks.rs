@@ -10,7 +10,9 @@ use gpui_kit::{
         diff::{Diff, DiffAnnotation, DiffLinePosition, DiffLineRange, DiffMode, DiffSide},
         h_flex,
     },
-    div, px,
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
 
 use super::{DiffContent, DiffPanelEvent, DiffView};
@@ -103,6 +105,14 @@ impl DiffView {
         }
     }
 
+    /// All that can be done, starting with the most common.
+    fn line_actions(&self) -> Vec<LineAction> {
+        match self.line_action() {
+            Some(LineAction::Stage) => vec![LineAction::Stage, LineAction::Discard],
+            action => action.into_iter().collect(),
+        }
+    }
+
     /// Selects lines, as a drag over their numbers does.
     pub fn select_lines(&mut self, range: DiffLineRange, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| state.set_selected_lines(Some(range), cx));
@@ -124,7 +134,7 @@ impl DiffView {
 
     /// "Preparar 2 linhas", while there are lines selected.
     pub(super) fn render_selection(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let action = self.line_action()?;
+        let actions = self.line_actions();
         let DiffContent::Lines { blocks, .. } = &self.content else { return None };
         let state = self.state.read(cx);
         let range = state.selected_lines()?;
@@ -134,24 +144,33 @@ impl DiffView {
             true => lines.new.len(),
             false => lines.old.len() + lines.new.len(),
         };
-        let label = match count {
+        let what = match count {
             0 => return None,
-            1 => format!("{} 1 linha", verb(action)),
-            count => format!("{} {count} linhas", verb(action)),
+            1 => "1 linha".to_owned(),
+            count => format!("{count} linhas"),
         };
-        let button = Button::new("selected-lines")
-            .primary()
-            .small()
-            .h(ui(24.))
-            .label(label.clone())
-            .accessibility_label(label)
-            .on_click(cx.listener(move |this, _, _, cx| this.apply(action, lines.clone(), cx)));
-        Some(button.into_any_element())
+        // The first is the main one, at the end of the row.
+        let buttons = actions.into_iter().enumerate().rev().map(|(index, action)| {
+            let (label, lines) = (format!("{} {what}", verb(action)), lines.clone());
+            Button::new(("selected-lines", index))
+                .when(index == 0, |button| button.primary())
+                .small()
+                .h(ui(24.))
+                .label(label.clone())
+                .accessibility_label(label)
+                .on_click(cx.listener(move |this, _, _, cx| this.apply(action, lines.clone(), cx)))
+        });
+        let buttons: Vec<_> = buttons.collect();
+        (!buttons.is_empty())
+            .then(|| h_flex().flex_none().gap(ui(6.)).children(buttons).into_any_element())
     }
 
     /// Puts a row with a button above each block.
     pub(super) fn with_buttons(&self, diff: Diff, cx: &mut Context<Self>) -> Diff {
-        let Some(action) = self.line_action() else { return diff };
+        let actions = self.line_actions();
+        if actions.is_empty() {
+            return diff;
+        }
         let DiffContent::Lines { files, blocks, .. } = &self.content else { return diff };
         let Some(path) = files.first().map(|file| file.path().clone()) else { return diff };
         if blocks.len() > MOST_BLOCKS {
@@ -171,7 +190,7 @@ impl DiffView {
         diff.annotations(annotations.collect::<Vec<_>>()).render_annotation(
             move |annotation, _, cx| {
                 let ElementId::NamedInteger(_, index) = annotation.id() else { return div() };
-                render_block(*index as usize, count, action, this.clone(), cx)
+                render_block(*index as usize, count, &actions, &this, cx)
             },
         )
     }
@@ -188,25 +207,27 @@ fn verb(action: LineAction) -> &'static str {
 fn render_block(
     index: usize,
     count: usize,
-    action: LineAction,
-    view: WeakEntity<DiffView>,
+    actions: &[LineAction],
+    view: &WeakEntity<DiffView>,
     cx: &App,
 ) -> gpui_kit::Div {
-    let label = format!("{} trecho", verb(action));
-    let button = Button::new(("apply-block", index))
-        .xsmall()
-        .h(ui(22.))
-        .label(label.clone())
-        .accessibility_label(format!("{label} {}", index + 1))
-        .on_click(move |_, _, cx| {
-            view.update(cx, |view, cx| {
-                let DiffContent::Lines { blocks, .. } = &view.content else { return };
-                if let Some(lines) = blocks.get(index).map(Lines::from) {
-                    view.apply(action, lines, cx);
-                }
+    let buttons = actions.iter().map(|&action| {
+        let (label, view) = (format!("{} trecho", verb(action)), view.clone());
+        Button::new(verb(action))
+            .xsmall()
+            .h(ui(22.))
+            .label(label.clone())
+            .accessibility_label(format!("{label} {}", index + 1))
+            .on_click(move |_, _, cx| {
+                view.update(cx, |view, cx| {
+                    let DiffContent::Lines { blocks, .. } = &view.content else { return };
+                    if let Some(lines) = blocks.get(index).map(Lines::from) {
+                        view.apply(action, lines, cx);
+                    }
+                })
+                .ok();
             })
-            .ok();
-        });
+    });
     let title = format!("Trecho {} de {count}", index + 1);
     // The kit leaves more room than a row of small buttons needs.
     div().child(
@@ -215,7 +236,7 @@ fn render_block(
             .my(px(-8.))
             .gap(ui(8.))
             .child(div().text_size(ui(12.)).text_color(colors(cx).secondary).child(title))
-            .child(button),
+            .children(buttons),
     )
 }
 

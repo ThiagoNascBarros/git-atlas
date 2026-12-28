@@ -270,3 +270,88 @@ fn problems_have_a_code() {
     bench.sandbox.git(&["config", "user.name", ""]);
     assert_eq!(bench.engine.commit("Quem", false).unwrap_err().code(), "identity-missing");
 }
+
+#[test]
+fn what_is_discarded_comes_back() {
+    let bench = bench();
+    let sandbox = &bench.sandbox;
+    for name in ["a.txt", "sai.txt", "script.sh"] {
+        sandbox.commit(name, "um\n", name);
+    }
+    sandbox.write("a.txt", "preparado\n");
+    sandbox.git(&["add", "a.txt"]);
+    sandbox.write("a.txt", "depois\n");
+    fs::remove_file(sandbox.path().join("sai.txt")).unwrap();
+    let script = sandbox.path().join("script.sh");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    sandbox.write("nova/pasta/olá *.txt", "novo\n");
+    sandbox.write("nova/fica.txt", "fica\n");
+    sandbox.write("nova/pasta/olá mundo.txt", "outro\n");
+    let fica = |change: &Change| {
+        !change.path.ends_with("fica.txt") && !change.path.ends_with("olá mundo.txt")
+    };
+    let changes = sandbox.repository.status().unwrap().changes;
+    let changes: Vec<_> = changes.into_iter().filter(fica).collect();
+    assert_eq!(changes.len(), 4);
+    let before = bench.everything();
+    bench.goes_back_and_forth(|engine| {
+        assert_eq!(engine.discard(&changes).unwrap().label, "Descartar 4 arquivos");
+        assert_eq!(sandbox.read("a.txt"), "preparado\n");
+        assert_eq!(sandbox.read("sai.txt"), "um\n");
+        assert!(!sandbox.path().join("nova/pasta/olá *.txt").exists());
+        assert_eq!(sandbox.read("nova/pasta/olá mundo.txt"), "outro\n");
+    });
+    bench.engine.undo().unwrap();
+    assert_eq!(bench.everything(), before);
+    assert_eq!(sandbox.read("a.txt"), "depois\n");
+    assert_eq!(sandbox.read("nova/pasta/olá *.txt"), "novo\n");
+    assert_eq!(fs::metadata(&script).unwrap().permissions().mode() & 0o777, 0o755);
+}
+
+#[test]
+fn discarding_leaves_no_empty_folders_and_follows_no_links() {
+    let bench = bench();
+    let sandbox = &bench.sandbox;
+    sandbox.commit("a.txt", "um\n", "Um");
+    sandbox.write("uma/duas/nova.txt", "novo\n");
+    std::os::unix::fs::symlink("a.txt", sandbox.path().join("elo")).unwrap();
+    let changes = sandbox.repository.status().unwrap().changes;
+    bench.engine.discard(&changes).unwrap();
+    assert!(!sandbox.path().join("uma").exists());
+    assert!(!sandbox.path().join("elo").is_symlink());
+    assert_eq!(sandbox.read("a.txt"), "um\n");
+    bench.engine.undo().unwrap();
+    assert_eq!(sandbox.read("uma/duas/nova.txt"), "novo\n");
+    assert!(sandbox.path().join("elo").is_symlink());
+}
+
+/// Undoing leaves it staged as empty, as there is no command to say again that it will come. What
+/// was in it is there.
+#[test]
+fn discards_a_file_that_git_only_expects() {
+    let bench = bench();
+    bench.sandbox.write("dito.txt", "dito\n");
+    bench.sandbox.git(&["add", "-N", "dito.txt"]);
+    let changes = bench.sandbox.repository.status().unwrap().changes;
+    assert_eq!(changes[0].kind, ChangeKind::Added);
+    bench.engine.discard(&changes).unwrap();
+    assert!(!bench.sandbox.path().join("dito.txt").exists());
+    assert_eq!(bench.sandbox.repository.status().unwrap().changed_files(), 0);
+    bench.engine.undo().unwrap();
+    assert_eq!(bench.sandbox.read("dito.txt"), "dito\n");
+}
+
+#[test]
+fn a_repository_inside_this_one_is_not_discarded() {
+    let bench = bench();
+    let sandbox = &bench.sandbox;
+    sandbox.commit("a.txt", "um\n", "Um");
+    sandbox.write("a.txt", "dois\n");
+    sandbox.git(&["init", "-q", "dentro"]);
+    sandbox.write("dentro/b.txt", "um\n");
+    let changes = sandbox.repository.status().unwrap().changes;
+    assert_eq!(changes.len(), 2);
+    assert!(matches!(bench.engine.discard(&changes), Err(GitError::NotAFile(_))));
+    assert_eq!(sandbox.read("dentro/b.txt"), "um\n");
+    assert_eq!(sandbox.read("a.txt"), "dois\n");
+}
