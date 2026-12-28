@@ -1,6 +1,7 @@
 //! Git, always through the `git` program installed on the system, so that the user's credentials
 //! and configuration apply.
 
+mod diff;
 mod error;
 mod graph;
 mod log;
@@ -13,7 +14,9 @@ mod show;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 mod version;
+mod words;
 
+pub use diff::{DiffSource, FileDiff, OnlyChange};
 pub use error::GitError;
 pub use graph::{Edge, Graph, GraphRow};
 pub use log::{HistoryPage, HistoryReader};
@@ -23,6 +26,7 @@ pub use refs::{LocalBranch, References, RemoteBranch, Tag};
 pub use repository::Repository;
 pub use show::CommitDetails;
 pub use version::{GitVersion, MIN_SUPPORTED};
+pub use words::{ChangedWords, changed_words};
 
 use std::{
     env,

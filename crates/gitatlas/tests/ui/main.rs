@@ -4,6 +4,7 @@
 
 mod common;
 mod details;
+mod diff;
 mod history;
 mod settings;
 mod start;

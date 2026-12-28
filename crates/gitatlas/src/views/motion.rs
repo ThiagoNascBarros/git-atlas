@@ -125,6 +125,9 @@ fn gesture(icon: AppIcon) -> Gesture {
         AppIcon::Tag | AppIcon::Moon | AppIcon::Sun => {
             const { &[(0., REST, S), (0.3, turned(-16.), S), (0.65, turned(10.), S), (1., REST, S)] }
         }
+        AppIcon::SplitHorizontal | AppIcon::Whitespace => {
+            const { &[(0., REST, S), (0.4, at(0., 2.), S), (1., REST, S)] }
+        }
         AppIcon::SplitVertical => const { &[(0., Pose { width: 0.4, ..REST }, S), (1., REST, S)] },
         AppIcon::ArrowLeft => const { &[(0., REST, S), (0.4, at(-3., 0.), S), (1., REST, S)] },
         _ => const { &[(0., Pose { width: 0.8, height: 0.8, ..REST }, S), (1., REST, S)] },

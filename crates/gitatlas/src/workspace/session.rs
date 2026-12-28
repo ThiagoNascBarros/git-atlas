@@ -2,13 +2,18 @@
 
 use gitatlas_core::{
     config::Layout,
-    vcs::git::{GitError, GraphRow, HistoryPage, HistoryReader, References, Repository, Status},
+    vcs::git::{
+        Change, DiffSource, GitError, GraphRow, HistoryPage, HistoryReader, References, Repository,
+        Status,
+    },
 };
-use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, SharedString, Task};
+use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task};
 
 use crate::views::repository::{
     RepositoryView, SideTab,
     details::{DetailsEvent, DetailsView},
+    diff::{DiffContent, DiffPanelEvent, DiffView},
+    files::{FilesEvent, FilesView, SectionKind},
     history::{HistoryEvent, HistoryView, Selection},
 };
 
@@ -28,8 +33,10 @@ pub struct RepositorySession {
     view: Entity<RepositoryView>,
     history: Entity<HistoryView>,
     details: Entity<DetailsView>,
+    diff: Entity<DiffView>,
     reading: Task<()>,
     reading_details: Task<()>,
+    reading_diff: Task<()>,
 }
 
 impl EventEmitter<SessionEvent> for RepositorySession {}
@@ -69,13 +76,23 @@ impl RepositorySession {
             DetailsEvent::GoTo(hash) => this.go_to(hash, cx),
         })
         .detach();
+        for files in Self::file_lists(&view, cx) {
+            cx.subscribe(&files, |this, files, event, cx| match event {
+                FilesEvent::Open(kind, change) => this.open_file(&files, *kind, change, cx),
+            })
+            .detach();
+        }
+        let diff = view.read(cx).diff().clone();
+        cx.subscribe(&diff, Self::on_diff_event).detach();
         let mut this = Self {
             repository,
             view,
             history,
             details,
+            diff,
             reading: Task::ready(()),
             reading_details: Task::ready(()),
+            reading_diff: Task::ready(()),
         };
         this.read_history(changed, cx);
         this
@@ -91,7 +108,88 @@ impl RepositorySession {
         }
     }
 
+    /// The files with local changes and the files of the commit.
+    fn file_lists(view: &Entity<RepositoryView>, cx: &App) -> [Entity<FilesView>; 2] {
+        let view = view.read(cx);
+        [view.files().clone(), view.details().read(cx).files().clone()]
+    }
+
+    fn open_file(
+        &mut self,
+        list: &Entity<FilesView>,
+        kind: SectionKind,
+        change: &Change,
+        cx: &mut Context<Self>,
+    ) {
+        // There is one file open, so there is one file selected.
+        for other in Self::file_lists(&self.view, cx).iter().filter(|it| *it != list) {
+            other.update(cx, |it, cx| it.unselect(cx));
+        }
+        let change = change.clone();
+        let source = match kind {
+            SectionKind::Staged => DiffSource::Staged(change),
+            SectionKind::Unstaged | SectionKind::Conflicts => DiffSource::Unstaged(change),
+            SectionKind::Commit => {
+                let Some(details) = self.details.read(cx).details() else { return };
+                DiffSource::Commit { hash: details.commit.hash.clone(), change }
+            }
+        };
+        self.read_diff(source, cx);
+    }
+
+    fn read_diff(&mut self, source: DiffSource, cx: &mut Context<Self>) {
+        let repository = self.repository.clone();
+        let ignore_spaces = self.diff.read(cx).ignores_spaces();
+        let content = cx.background_spawn(async move {
+            let diff = repository.file_diff(&source, ignore_spaces)?;
+            let content = DiffContent::new(diff, &source.change().path);
+            Ok::<_, GitError>((source, content))
+        });
+        self.reading_diff = cx.spawn(async move |this, cx| {
+            let content = content.await;
+            this.update(cx, |this, cx| match content {
+                Ok((source, content)) => {
+                    this.diff.update(cx, |it, cx| it.show(source, content, cx));
+                }
+                Err(error) => report(&error, cx),
+            })
+            .ok();
+        });
+    }
+
+    fn close_diff(&mut self, cx: &mut Context<Self>) {
+        self.reading_diff = Task::ready(());
+        self.diff.update(cx, |it, cx| it.close(cx));
+        for list in Self::file_lists(&self.view, cx) {
+            list.update(cx, |it, cx| it.unselect(cx));
+        }
+    }
+
+    fn on_diff_event(
+        &mut self,
+        _: Entity<DiffView>,
+        event: &DiffPanelEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match *event {
+            DiffPanelEvent::Close => self.close_diff(cx),
+            DiffPanelEvent::Split(split) => self.view.update(cx, |view, cx| {
+                view.change_layout(|layout| layout.diff_split = split, cx);
+            }),
+            DiffPanelEvent::IgnoreSpaces(ignore) => {
+                let source = self.diff.update(cx, |diff, cx| {
+                    diff.set_ignore_spaces(ignore, cx);
+                    diff.source().cloned()
+                });
+                if let Some(source) = source {
+                    self.read_diff(source, cx);
+                }
+            }
+        }
+    }
+
     fn show_selection(&mut self, selection: &Selection, cx: &mut Context<Self>) {
+        self.close_diff(cx);
         let hash = match selection {
             Selection::Local => {
                 return self.view.update(cx, |it, cx| it.show_side(SideTab::Changes, cx));

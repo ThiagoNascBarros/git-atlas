@@ -1,7 +1,10 @@
 //! The window: panels, theme and what it remembers (Atlas-002).
 
 use crate::common::Ui;
-use gitatlas_core::config::{Layout, Settings, Startup, ThemeChoice};
+use gitatlas_core::{
+    config::{Layout, Settings, Startup, ThemeChoice},
+    vcs::git::testing::Sandbox,
+};
 use gpui_kit::{component::ActiveTheme as _, point, px};
 
 fn is_dark(ui: &mut Ui) -> bool {
@@ -11,6 +14,15 @@ fn is_dark(ui: &mut Ui) -> bool {
 fn layout(ui: &mut Ui) -> Layout {
     let workspace = ui.workspace.clone();
     ui.with(|_, cx| workspace.read(cx).repository(cx).unwrap().read(cx).layout())
+}
+
+fn with_change() -> (Ui, Sandbox) {
+    let sandbox = Sandbox::new();
+    sandbox.commit("a.txt", "um\n", "Início");
+    sandbox.write("a.txt", "dois\n");
+    let mut ui = Ui::new();
+    ui.open_folder(sandbox.path());
+    (ui, sandbox)
 }
 
 #[test]
@@ -28,10 +40,11 @@ fn panels_have_the_sizes_of_the_design() {
 
 #[test]
 fn a_panel_keeps_the_size_it_was_given() {
-    let (mut ui, sandbox) = Ui::with_repository();
+    let (mut ui, sandbox) = with_change();
     let edge = ui.bounds("Referências").right() + px(3.);
     ui.drag(point(edge, px(400.)), point(edge + px(60.), px(400.)));
     assert_eq!(ui.bounds("Referências").size.width, px(316.));
+    ui.click("Modificado a.txt");
     let edge = ui.bounds("Diferenças").top() - px(3.);
     ui.drag(point(px(700.), edge), point(px(700.), edge - px(100.)));
     let changed = layout(&mut ui);

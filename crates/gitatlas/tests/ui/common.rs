@@ -12,17 +12,18 @@ use std::{
 
 use gitatlas::{
     assets::Assets,
+    theme,
     views::repository::{RepositoryView, history::HistoryView},
     workspace::Workspace,
 };
 use gitatlas_core::{
-    config::{AppDirs, Startup},
+    config::{AppDirs, Startup, ThemeChoice},
     vcs::git::{Git, testing::Sandbox},
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Entity, HeadlessAppContext, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, Window,
-    component::{Root, Theme, ThemeMode},
+    component::Root,
     point, px, size,
     test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _},
 };
@@ -252,8 +253,8 @@ impl Ui {
     pub fn shot(&mut self, name: &str) {
         let Some(dir) = self.shots.clone() else { return };
         fs::create_dir_all(&dir).unwrap();
-        for (mode, suffix) in [(ThemeMode::Light, "claro"), (ThemeMode::Dark, "escuro")] {
-            self.with(|window, cx| Theme::change(mode, Some(window), cx));
+        for (theme, suffix) in [(ThemeChoice::Light, "claro"), (ThemeChoice::Dark, "escuro")] {
+            self.with(|window, cx| theme::apply(theme, window, cx));
             self.settle();
             let image = self.cx.capture_screenshot(self.window).unwrap();
             image.save(dir.join(format!("{name}-{suffix}.png"))).unwrap();

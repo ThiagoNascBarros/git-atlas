@@ -177,8 +177,8 @@ impl FilesView {
     }
 
     fn render_row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
-        match self.rows.get(at) {
-            Some(Row::Title(section)) => self.render_title(*section, cx),
+        let row = match self.rows.get(at) {
+            Some(Row::Title(section)) => return self.render_title(*section, cx),
             Some(Row::Folder { section, path, name, depth, is_open }) => {
                 self.render_folder(at, *section, path, name, *depth, *is_open, cx)
             }
@@ -186,7 +186,9 @@ impl FilesView {
                 self.render_file(at, *section, *index, *depth, cx)
             }
             None => div().h(ui(ROW)).into_any_element(),
-        }
+        };
+        // The margins, so that the row itself can fill the rest.
+        div().w_full().px(ui(6.)).child(row).into_any_element()
     }
 
     fn render_title(&self, section: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -293,7 +295,7 @@ impl FilesView {
             .role(Role::Row)
             .aria_selected(is_selected)
             .h(ui(ROW))
-            .mx(ui(6.))
+            .w_full()
             .pl(ui(6. + depth as f32 * 16.))
             .pr(ui(6.))
             .gap(ui(6.))
