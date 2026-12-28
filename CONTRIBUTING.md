@@ -53,7 +53,7 @@ Open pull requests against `develop`. Commit messages follow
 
 1. In `release/<version>`, update `version` in `Cargo.toml` and the `CHANGELOG.md`
 2. Merge into `main` and tag it `v<version>`
-3. GitHub Actions builds, tests the installation and publishes the `.deb` to Releases (from Atlas-005 on)
+3. GitHub Actions builds, tests the installation and publishes the `.deb` to Releases
 4. Merge back into `develop`
 
 ## License
