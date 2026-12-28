@@ -25,7 +25,7 @@ use crate::views::repository::{
     RepositoryView, SideTab,
     details::{DetailsEvent, DetailsView},
     diff::{DiffContent, DiffPanelEvent, DiffView},
-    files::{FilesEvent, FilesView, SectionKind},
+    files::{FilesView, SectionKind},
     history::{HistoryEvent, HistoryView, Selection},
     references::ReferencesEvent,
     search::{SearchEvent, SearchStatus, SearchView},
@@ -154,13 +154,7 @@ impl RepositorySession {
         })
         .detach();
         for files in Self::file_lists(&view, cx) {
-            cx.subscribe(&files, |this, files, event, cx| match event {
-                FilesEvent::Open(kind, change) => this.open_file(&files, *kind, change, cx),
-                FilesEvent::Stage(files) => this.stage(files, cx),
-                FilesEvent::Unstage(files) => this.unstage(files, cx),
-                FilesEvent::Discard(files) => this.discard(files.clone(), cx),
-            })
-            .detach();
+            cx.subscribe(&files, Self::on_files_event).detach();
         }
         let commit_box = view.read(cx).commit_box().clone();
         cx.subscribe(&commit_box, Self::on_commit_event).detach();

@@ -38,6 +38,7 @@ use crate::{
     assets::AppIcon,
     theme::{self, colors, ui, ui_px},
     views::{
+        ignore_form::{IgnoreForm, IgnoreFormEvent},
         journal::JournalView,
         repository::{RepositoryEvent, RepositoryView},
         settings::SettingsView,
@@ -207,6 +208,7 @@ impl Workspace {
             RepositoryEvent::Undo => self.go(Direction::Back, cx),
             RepositoryEvent::Redo => self.go(Direction::Forward, cx),
             RepositoryEvent::Stash => self.ask_stash(window, cx),
+            RepositoryEvent::EditIgnore => self.edit_ignore(window, cx),
             RepositoryEvent::Journal => self.show_journal(window, cx),
             RepositoryEvent::Theme(choice) => self.set_theme(choice, window, cx),
         }
@@ -237,6 +239,50 @@ impl Workspace {
                 form.update(cx, |form, cx| form.focus(window, cx));
             }
             dialog.w(ui_px(440., cx)).title("Guardar alterações para depois").child(form.clone())
+        });
+    }
+
+    fn edit_ignore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session().cloned() else { return };
+        let content = session.read(cx).ignore_file(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let content = content.await;
+            this.update_in(cx, |this, window, cx| match content {
+                Ok(content) => Self::open_ignore(session, content, window, cx),
+                Err(error) => this.report(error.to_string(), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn open_ignore(
+        session: Entity<RepositorySession>,
+        content: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = cx.new(|cx| IgnoreForm::new(content, window, cx));
+        cx.subscribe_in(&form, window, move |_, form, event, window, cx| {
+            let IgnoreFormEvent::Save { shown, text } = event.clone() else {
+                return window.close_dialog(cx);
+            };
+            let (form, window) = (form.clone(), window.window_handle());
+            let then = move |is_saved: bool, cx: &mut Context<RepositorySession>| match is_saved {
+                true => cx.defer(move |cx| {
+                    window.update(cx, |_, window, cx| window.close_dialog(cx)).ok();
+                }),
+                false => form.update(cx, |form, cx| form.failed(cx)),
+            };
+            session.update(cx, |it, cx| it.save_ignore_file(shown, text, then, cx));
+        })
+        .detach();
+        let is_first = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if is_first.replace(false) {
+                form.update(cx, |form, cx| form.focus(window, cx));
+            }
+            dialog.w(ui_px(560., cx)).title(".gitignore").child(form.clone())
         });
     }
 

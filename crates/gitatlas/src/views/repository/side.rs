@@ -9,7 +9,7 @@ use gpui_kit::{
     px,
 };
 
-use super::RepositoryView;
+use super::{RepositoryEvent, RepositoryView};
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
@@ -96,6 +96,13 @@ impl RepositoryView {
             .child(self.render_side_tab(SideTab::Changes, cx))
             .child(self.render_side_tab(SideTab::Commit, cx))
             .child(div().flex_1())
+            .when(self.side == SideTab::Changes && self.read_only.is_none(), |it| {
+                let icon = AppIcon::DocumentSettings;
+                it.child(
+                    icon_button("edit-ignore", icon, "Editar o .gitignore")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::EditIgnore))),
+                )
+            })
             .child(
                 icon_button("files-as-tree", icon, label)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_as_tree(!as_tree, cx))),

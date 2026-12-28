@@ -43,6 +43,11 @@ impl<'a> Runner<'a> {
         self.start(self.repository.command(), arguments, None)
     }
 
+    /// Tells what was written without Git.
+    pub(super) fn note(&mut self, line: &str, input: &[u8]) {
+        self.commands.push(Command { line: line.to_owned(), input: Some(start_of(input)) });
+    }
+
     /// Runs a command that takes patterns in place of paths, as `git stash` does by itself.
     pub fn run_with_patterns<S: AsRef<OsStr>>(
         &mut self,
@@ -72,16 +77,7 @@ impl<'a> Runner<'a> {
         let line = command.get_args().fold("git".to_owned(), |line, argument| {
             line + " " + &quoted(&argument.to_string_lossy())
         });
-        let input_text = input.map(|input| {
-            let start = &input[..input.len().min(MOST_INPUT)];
-            let mut text =
-                String::from_utf8_lossy(start).trim_end_matches('\0').replace('\0', "\n");
-            if start.len() < input.len() {
-                text.push_str("\n[...]");
-            }
-            text
-        });
-        self.commands.push(Command { line, input: input_text });
+        self.commands.push(Command { line, input: input.map(start_of) });
         let result = self.repository.finish(command, input.unwrap_or_default());
         result.map_err(|error| match error {
             // Such as `index.lock`. The name is the same in every language.
@@ -89,6 +85,15 @@ impl<'a> Runner<'a> {
             error => error,
         })
     }
+}
+
+fn start_of(input: &[u8]) -> String {
+    let start = &input[..input.len().min(MOST_INPUT)];
+    let mut text = String::from_utf8_lossy(start).trim_end_matches('\0').replace('\0', "\n");
+    if start.len() < input.len() {
+        text.push_str("\n[...]");
+    }
+    text
 }
 
 /// As a shell would need it.
