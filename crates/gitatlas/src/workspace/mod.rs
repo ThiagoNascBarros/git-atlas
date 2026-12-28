@@ -1,6 +1,7 @@
 //! Wiring: carries screen events to the backend and its answers back.
 
 mod saver;
+mod session;
 mod settings;
 mod start;
 mod tabs;
@@ -10,7 +11,7 @@ use gitatlas_core::{
     vcs::git::{Git, GitVersion},
 };
 use gpui_kit::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window,
     component::{
         StyledExt as _, TitleBar, WindowExt as _, h_flex, notification::NotificationType, v_flex,
@@ -121,9 +122,9 @@ impl Workspace {
     }
 
     /// The repository on screen.
-    pub fn repository(&self) -> Option<&Entity<RepositoryView>> {
+    pub fn repository<'a>(&self, cx: &'a App) -> Option<&'a Entity<RepositoryView>> {
         match &self.active_tab()?.content {
-            Content::Ready(view) => Some(view),
+            Content::Ready(session) => Some(session.read(cx).view()),
             _ => None,
         }
     }
@@ -132,7 +133,8 @@ impl Workspace {
     fn update_read_only(&mut self, cx: &mut Context<Self>) {
         let old = self.git_version.filter(|version| !version.can_write());
         for tab in &self.tabs {
-            if let Content::Ready(view) = &tab.content {
+            if let Content::Ready(session) = &tab.content {
+                let view = session.read(cx).view().clone();
                 view.update(cx, |view, cx| view.set_read_only(old, cx));
             }
         }
@@ -174,7 +176,8 @@ impl Workspace {
             RepositoryEvent::Layout(layout) => {
                 self.layout = layout;
                 for tab in &self.tabs {
-                    if let Content::Ready(view) = &tab.content {
+                    if let Content::Ready(session) = &tab.content {
+                        let view = session.read(cx).view().clone();
                         view.update(cx, |view, cx| view.set_layout(layout, cx));
                     }
                 }

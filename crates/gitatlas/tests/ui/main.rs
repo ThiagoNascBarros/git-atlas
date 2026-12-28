@@ -3,6 +3,7 @@
 #![expect(clippy::unwrap_used, reason = "tests")]
 
 mod common;
+mod history;
 mod settings;
 mod start;
 mod tabs;
