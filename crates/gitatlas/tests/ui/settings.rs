@@ -88,3 +88,15 @@ fn copies_what_a_problem_report_needs() {
     assert!(copied.starts_with(concat!("GitAtlas ", env!("CARGO_PKG_VERSION"), "\nGit 2.")));
     assert!(copied.contains("\nSistema: "));
 }
+
+#[test]
+fn motion_can_be_reduced() {
+    let mut ui = Ui::new();
+    ui.press("ctrl-,");
+    ui.click("Reduzir movimento");
+    let mut ui = ui.reopen();
+    assert!(ui.with(|_, cx| cx.reduce_motion()));
+    ui.press("ctrl-,");
+    ui.click("Reduzir movimento");
+    assert!(!ui.with(|_, cx| cx.reduce_motion()));
+}
