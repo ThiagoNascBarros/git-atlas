@@ -1,0 +1,129 @@
+//! Git, always through the `git` program installed on the system, so that the user's credentials
+//! and configuration apply.
+
+mod error;
+mod model;
+mod operation;
+mod parse;
+mod repository;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
+mod version;
+
+pub use error::GitError;
+pub use model::*;
+pub use operation::{Operation, OperationKind};
+pub use repository::Repository;
+pub use version::{GitVersion, MIN_SUPPORTED};
+
+use std::{
+    env,
+    ffi::{OsStr, OsString},
+    io,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+};
+
+/// The `git` program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Git {
+    program: OsString,
+}
+
+impl Default for Git {
+    fn default() -> Self {
+        Self::new("git")
+    }
+}
+
+impl Git {
+    pub fn new(program: impl Into<OsString>) -> Self {
+        Self { program: program.into() }
+    }
+
+    pub fn program(&self) -> &OsStr {
+        &self.program
+    }
+
+    /// Where the program is. `None` when the system does not find it.
+    pub fn path(&self) -> Option<PathBuf> {
+        let program = Path::new(&self.program);
+        if program.components().count() > 1 {
+            return Some(program.to_path_buf());
+        }
+        let folders = env::var_os("PATH")?;
+        env::split_paths(&folders).map(|folder| folder.join(program)).find(|path| path.is_file())
+    }
+
+    /// Runs `git version`. Blocks: never call it on the interface's thread.
+    pub fn version(&self) -> Result<GitVersion, GitError> {
+        let output = Command::new(&self.program).arg("version").output().map_err(spawn_error)?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        GitVersion::parse(&text).ok_or_else(|| GitError::Unexpected(text.trim().to_owned()))
+    }
+
+    /// A command that asks nothing, runs no program the repository picked and takes paths as they
+    /// are written.
+    fn command(&self, folder: &Path) -> Command {
+        let mut command = Command::new(&self.program);
+        command
+            .current_dir(folder)
+            // A downloaded repository must not be able to pick a program to run just by being
+            // opened.
+            .args(["-c", "core.fsmonitor=false"])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            // Reading must not write in `.git`.
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            // Without this, a commit would open the terminal text editor in some cases.
+            .env("GIT_EDITOR", "true")
+            .stdin(Stdio::null());
+        // Left by who started the app, such as a hook, they would point to another repository.
+        for variable in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
+            command.env_remove(variable);
+        }
+        command
+    }
+}
+
+fn spawn_error(error: io::Error) -> GitError {
+    match error.kind() {
+        io::ErrorKind::NotFound => GitError::NotFound,
+        _ => GitError::Io(error),
+    }
+}
+
+fn check(output: io::Result<Output>) -> Result<Vec<u8>, GitError> {
+    let output = output.map_err(spawn_error)?;
+    match output.status.success() {
+        true => Ok(output.stdout),
+        false => Err(GitError::Failed(message(&output))),
+    }
+}
+
+fn message(output: &Output) -> String {
+    // Some errors, like "nothing to commit", go to standard output.
+    let text = if output.stderr.is_empty() { &output.stdout } else { &output.stderr };
+    String::from_utf8_lossy(text).trim().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Git, GitError};
+
+    #[test]
+    fn a_missing_program_is_its_own_error() {
+        let git = Git::new("/nowhere/git");
+        assert!(matches!(git.version(), Err(GitError::NotFound)));
+    }
+
+    #[test]
+    fn a_program_that_is_not_git_is_refused() {
+        assert!(matches!(Git::new("echo").version(), Err(GitError::Unexpected(_))));
+    }
+
+    #[test]
+    fn reads_the_installed_git() {
+        assert!(Git::default().version().unwrap().major >= 2);
+    }
+}

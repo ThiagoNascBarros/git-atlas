@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=GitAtlas
+GenericName=Cliente Git
+Comment=Veja o histórico e as alterações dos seus repositórios Git
+Exec=gitatlas %f
+Icon=gitatlas
+Terminal=false
+Categories=Development;RevisionControl;
+Keywords=git;commit;branch;diff;
+StartupWMClass=gitatlas
+StartupNotify=true

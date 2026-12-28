@@ -1,0 +1,9 @@
+//! The whole interface, in a window without a screen. One program, so that it links only once.
+
+#![expect(clippy::unwrap_used, reason = "tests")]
+
+mod common;
+mod settings;
+mod start;
+mod tabs;
+mod window;

@@ -1,0 +1,16 @@
+# Changelog
+
+## Unreleased
+
+## 0.1.0 - 2026-12-28
+
+- The window opens in the light or dark theme of the system and says which Git is installed
+- Three columns with panels that can be resized and remember their size, a toolbar, a status bar and a
+  switch between the light and dark themes (Atlas-002)
+- Opens a repository from a folder, from the recent ones or with `gitatlas <path>`. The recent ones show
+  their branch and what changed, and can be searched, pinned and removed (Atlas-003)
+- One tab for each open repository, with the last session back on start. A repository that is gone does not
+  stop the others (Atlas-004)
+- Settings screen: theme, which Git to use, and what a problem report needs (Atlas-074)
+- The icon of each button moves the way of what it does. Settings can turn it off (Atlas-075)
+- `.deb` package for Ubuntu and Debian, with the icon and the menu entry, published for each version (Atlas-005)

@@ -1,0 +1,76 @@
+name: Release
+
+# A tag such as v0.1.0 builds the package and publishes the version under Releases. A pull request that
+# changes the packaging only builds and installs it.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: ["packaging/**", ".github/workflows/release.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  pacote:
+    # The oldest supported release: the package works on it and on later ones.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check the version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml." >&2
+            exit 1
+          fi
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwayland-dev libxkbcommon-dev libfontconfig-dev dpkg-dev desktop-file-utils
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: cargo build --release --locked -p gitatlas
+      - name: Build the package
+        run: |
+          package=$(packaging/deb.sh)
+          (cd "$(dirname "$package")" && sha256sum "$(basename "$package")" > SHA256SUMS)
+      - name: Install and run
+        run: |
+          sudo apt-get install -y --no-install-recommends ./target/debian/*.deb
+          test "$(gitatlas --version)" = "GitAtlas $(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          desktop-file-validate /usr/share/applications/gitatlas.desktop
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pacote
+          path: |
+            target/debian/*.deb
+            target/debian/SHA256SUMS
+
+  # Apart, so that only this job, which runs none of the project's code, can write to the repository.
+  publicar:
+    if: github.ref_type == 'tag'
+    needs: pacote
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: pacote
+          path: target/debian
+      - name: Publish
+        run: |
+          # Only this version's notes: from its heading up to the previous version's.
+          awk -v title="## ${GITHUB_REF_NAME#v}" \
+            'index($0, "## ") == 1 { show = index($0, title) == 1; next } show' \
+            CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" target/debian/*.deb target/debian/SHA256SUMS \
+            --title "GitAtlas ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag
