@@ -1,5 +1,6 @@
 //! Wiring: carries screen events to the backend and its answers back.
 
+mod photos;
 mod saver;
 mod session;
 mod settings;
@@ -58,6 +59,7 @@ pub struct Workspace {
     /// Problems waiting for the window to show them.
     problems: Vec<SharedString>,
     saving: Task<()>,
+    finding_photos: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -96,8 +98,10 @@ impl Workspace {
             reading_recents: Task::ready(()),
             problems: problems.into_iter().map(Into::into).collect(),
             saving: Task::ready(()),
+            finding_photos: Vec::new(),
             _subscriptions: subscriptions,
         };
+        this.update_photos(cx);
         this.check_git(cx);
         this.restore(session, window, cx);
         if let Some(path) = open {

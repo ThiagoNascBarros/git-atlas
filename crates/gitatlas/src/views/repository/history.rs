@@ -22,7 +22,7 @@ use crate::{
     assets::AppIcon,
     text::ago,
     theme::{colors, lane_color, ui, ui_px},
-    views::widgets::empty,
+    views::{avatar::avatar, widgets::empty},
 };
 
 const ROW: f32 = 28.;
@@ -414,6 +414,7 @@ impl HistoryView {
                 )
             })
             .child(div().flex_1().min_w(ui(80.)).truncate().child(marked(&commit.subject, subject)))
+            .child(avatar(&commit.author, &commit.email, 20., cx))
             .child(
                 div()
                     .flex_none()

@@ -55,6 +55,10 @@ impl AppDirs {
         self.state.join("session.json")
     }
 
+    pub fn photos_folder(&self) -> PathBuf {
+        self.cache.join("photos")
+    }
+
     pub fn recent_file(&self) -> PathBuf {
         self.state.join("recent.json")
     }

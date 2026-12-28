@@ -1,5 +1,6 @@
 //! Screens: show the data they receive and emit events.
 
+pub mod avatar;
 pub mod motion;
 pub mod repository;
 pub mod settings;
