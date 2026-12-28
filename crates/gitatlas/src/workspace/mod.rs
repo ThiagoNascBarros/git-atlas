@@ -7,6 +7,7 @@ mod session;
 mod settings;
 mod start;
 mod tabs;
+mod templates;
 
 use std::cell::Cell;
 
@@ -209,6 +210,7 @@ impl Workspace {
             RepositoryEvent::Redo => self.go(Direction::Forward, cx),
             RepositoryEvent::Stash => self.ask_stash(window, cx),
             RepositoryEvent::EditIgnore => self.edit_ignore(window, cx),
+            RepositoryEvent::Templates => self.show_templates(window, cx),
             RepositoryEvent::Journal => self.show_journal(window, cx),
             RepositoryEvent::Theme(choice) => self.set_theme(choice, window, cx),
         }

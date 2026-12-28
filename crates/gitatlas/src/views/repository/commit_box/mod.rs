@@ -1,12 +1,17 @@
 //! The message of the next commit and the button that makes it.
 
-use gitatlas_core::vcs::git::{Message, OperationKind, Person, Status};
+mod menus;
+
+use gitatlas_core::{
+    config::Templates,
+    vcs::git::{Message, OperationKind, Person, Status},
+};
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
     component::{
-        Disableable as _, Icon, Sizable as _,
+        Disableable as _, Icon,
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
         h_flex,
@@ -19,6 +24,7 @@ use gpui_kit::{
     px,
 };
 
+use self::menus::tool;
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
@@ -39,6 +45,8 @@ pub enum CommitEvent {
     },
     /// The message of the last commit is needed, to be corrected.
     ReadLast,
+    /// Show the templates of the repository.
+    Templates,
 }
 
 struct Fields {
@@ -60,6 +68,13 @@ pub struct CommitBox {
     people: Vec<Person>,
     coauthors: Vec<Person>,
     is_committing: bool,
+    /// The `commit.template`.
+    git_template: Option<Message>,
+    templates: Templates,
+    /// The template that was put in the empty fields.
+    applied: Option<Message>,
+    /// The keyboard goes to the title as soon as there is a window.
+    wants_focus: bool,
 }
 
 impl EventEmitter<CommitEvent> for CommitBox {}
@@ -72,7 +87,7 @@ impl CommitBox {
         // Git already has the message of a merge.
         if before != now
             && let Some(message) = now
-            && self.message(cx).is_empty()
+            && self.is_untouched(cx)
         {
             self.fill(Message::parse(&message), cx);
         }
@@ -84,17 +99,49 @@ impl CommitBox {
         cx.notify();
     }
 
+    /// Every message starts with it, as in the editor that Git opens.
+    pub fn set_git_template(&mut self, template: Option<Message>, cx: &mut Context<Self>) {
+        if template != self.git_template {
+            let can_fill = !self.amend && self.is_untouched(cx);
+            self.git_template = template;
+            if can_fill {
+                self.start_over(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn templates(&self) -> &Templates {
+        &self.templates
+    }
+
+    pub fn set_templates(&mut self, templates: Templates, cx: &mut Context<Self>) {
+        self.templates = templates;
+        cx.notify();
+    }
+
+    /// Nobody wrote anything: at most, there is a template.
+    fn is_untouched(&self, cx: &gpui_kit::App) -> bool {
+        let message = self.message(cx);
+        message.is_empty() || self.applied.as_ref().is_some_and(|it| trimmed(it) == message)
+    }
+
+    /// The fields for a new message.
+    fn start_over(&mut self, cx: &mut Context<Self>) {
+        self.applied = self.git_template.clone();
+        self.fill(self.git_template.clone().unwrap_or_default(), cx);
+    }
+
     /// What is written, without the co-authors.
     pub fn message(&self, cx: &gpui_kit::App) -> Message {
         if let Some(pending) = &self.pending {
-            return pending.clone();
+            return trimmed(pending);
         }
         let Some(fields) = &self.fields else { return Message::default() };
-        let text = |text: &str| text.trim().to_owned();
-        Message {
-            title: text(&fields.title.read(cx).value()),
-            body: text(&fields.body.read(cx).value()),
-        }
+        trimmed(&Message {
+            title: fields.title.read(cx).value().to_string(),
+            body: fields.body.read(cx).value().to_string(),
+        })
     }
 
     pub fn fill(&mut self, message: Message, cx: &mut Context<Self>) {
@@ -104,7 +151,7 @@ impl CommitBox {
 
     /// The message of the last commit, that [`CommitEvent::ReadLast`] asked for.
     pub fn set_last(&mut self, text: &str, cx: &mut Context<Self>) {
-        if self.amend && self.message(cx).is_empty() {
+        if self.amend && self.is_untouched(cx) {
             let last = Message::parse(text);
             self.last = Some(last.clone());
             self.fill(last, cx);
@@ -118,7 +165,7 @@ impl CommitBox {
             self.amend = false;
             self.last = None;
             self.coauthors.clear();
-            self.fill(Message::default(), cx);
+            self.start_over(cx);
         }
         cx.notify();
     }
@@ -126,13 +173,18 @@ impl CommitBox {
     fn set_amend(&mut self, amend: bool, cx: &mut Context<Self>) {
         self.amend = amend;
         let message = self.message(cx);
-        if amend && message.is_empty() {
+        if amend && self.is_untouched(cx) {
             cx.emit(CommitEvent::ReadLast);
         } else if !amend && self.last.take().is_some_and(|last| last == message) {
             // It was only there to be corrected.
-            self.fill(Message::default(), cx);
+            self.start_over(cx);
         }
         cx.notify();
+    }
+
+    /// Git refuses a message that is only its template.
+    fn is_only_template(&self, cx: &gpui_kit::App) -> bool {
+        self.git_template.as_ref().is_some_and(|it| trimmed(it) == self.message(cx))
     }
 
     fn can_commit(&self, cx: &gpui_kit::App) -> bool {
@@ -143,6 +195,7 @@ impl CommitBox {
             && status.conflicts.is_empty()
             && !self.is_committing
             && !self.message(cx).title.is_empty()
+            && !self.is_only_template(cx)
     }
 
     fn commit(&mut self, cx: &mut Context<Self>) {
@@ -179,10 +232,13 @@ impl CommitBox {
             fields.title.update(cx, |it, cx| it.set_value(title, window, cx));
             fields.body.update(cx, |it, cx| it.set_value(body, window, cx));
         }
+        if std::mem::take(&mut self.wants_focus) {
+            fields.title.update(cx, |it, cx| it.focus(window, cx));
+        }
         fields
     }
 
-    fn label(&self) -> String {
+    fn label(&self, cx: &gpui_kit::App) -> String {
         let staged = match self.status.staged.len() {
             1 => "1 arquivo".to_owned(),
             count => format!("{count} arquivos"),
@@ -193,6 +249,9 @@ impl CommitBox {
         }
         if !self.status.conflicts.is_empty() {
             return "Resolva os conflitos antes".into();
+        }
+        if (self.amend || has_staged) && self.is_only_template(cx) {
+            return "Complete o modelo da mensagem".into();
         }
         match (self.amend, has_staged) {
             (true, true) => format!("Corrigir com {staged}"),
@@ -207,14 +266,7 @@ impl CommitBox {
         let is_new = |person: &&Person| !self.coauthors.contains(person);
         let people: Vec<_> = self.people.iter().filter(is_new).take(MOST_PEOPLE).cloned().collect();
         let this = cx.weak_entity();
-        Button::new("add-coauthor")
-            .ghost()
-            .small()
-            .size(ui(24.))
-            .p_0()
-            .icon(Icon::new(AppIcon::Person).size(ui(16.)))
-            .accessibility_label("Adicionar coautor")
-            .tooltip("Adicionar coautor")
+        tool("add-coauthor", AppIcon::Person, "Adicionar coautor")
             .disabled(people.is_empty())
             .dropdown_menu(move |menu, _, _| {
                 people.iter().fold(menu, |menu, person| {
@@ -277,6 +329,11 @@ impl CommitBox {
     }
 }
 
+fn trimmed(message: &Message) -> Message {
+    let text = |text: &str| text.trim().to_owned();
+    Message { title: text(&message.title), body: text(&message.body) }
+}
+
 impl Render for CommitBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Fields { title, body } = self.fields(window, cx);
@@ -306,7 +363,7 @@ impl Render for CommitBox {
             .enumerate()
             .map(|(index, person)| self.render_coauthor(index, person, cx))
             .collect();
-        let label = self.label();
+        let label = self.label(cx);
         v_flex()
             .id("commit-box")
             .flex_none()
@@ -345,6 +402,8 @@ impl Render for CommitBox {
                             })),
                     )
                     .child(div().flex_1())
+                    .child(self.render_types(cx))
+                    .child(self.render_templates(cx))
                     .child(self.render_people(cx)),
             )
             .children(warning)

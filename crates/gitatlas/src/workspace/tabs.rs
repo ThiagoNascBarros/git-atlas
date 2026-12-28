@@ -125,6 +125,7 @@ impl Workspace {
         let session = cx.new(|cx| RepositorySession::new(engine, status, layout, window, cx));
         let view = session.read(cx).view().clone();
         cx.subscribe_in(&view, window, Self::on_repository).detach();
+        self.read_templates(&view, repository.root(), cx);
         cx.subscribe(&session, |this, session, event, cx| match event {
             SessionEvent::Problem(problem) => this.report(problem.clone(), cx),
             SessionEvent::Done { text, entry } => {

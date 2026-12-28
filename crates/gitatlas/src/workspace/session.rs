@@ -188,6 +188,10 @@ impl RepositorySession {
         this
     }
 
+    pub fn root(&self) -> &std::path::Path {
+        self.repository.root()
+    }
+
     pub fn view(&self) -> &Entity<RepositoryView> {
         &self.view
     }
@@ -544,6 +548,7 @@ impl RepositorySession {
                     }
                 });
                 this.show_people(cx);
+                this.read_git_template(cx);
             });
             if shown.is_err() {
                 return;

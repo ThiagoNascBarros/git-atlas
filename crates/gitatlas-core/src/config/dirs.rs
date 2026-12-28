@@ -63,9 +63,12 @@ impl AppDirs {
 
     /// Where the journal of the repository with these files is. It has copies of what was discarded.
     pub fn journal_folder(&self, root: &Path) -> PathBuf {
-        let hash = Sha256::digest(root.as_os_str().as_bytes());
-        let hash: String = hash.iter().take(16).map(|byte| format!("{byte:02x}")).collect();
-        self.state.join("repositories").join(hash)
+        self.state.join("repositories").join(key(root))
+    }
+
+    /// The messages to start from in this repository.
+    pub fn templates_file(&self, root: &Path) -> PathBuf {
+        self.config.join("templates").join(key(root)).with_extension("json")
     }
 
     pub fn photos_folder(&self) -> PathBuf {
@@ -75,6 +78,12 @@ impl AppDirs {
     pub fn recent_file(&self) -> PathBuf {
         self.state.join("recent.json")
     }
+}
+
+/// The name of a repository in the folders of the app.
+fn key(root: &Path) -> String {
+    let hash = Sha256::digest(root.as_os_str().as_bytes());
+    hash.iter().take(16).map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]

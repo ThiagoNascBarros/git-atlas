@@ -86,3 +86,21 @@ fn edits_the_whole_file() {
     ui.wait_until("o editor fechar", |ui| !ui.shows("Salvar o .gitignore"));
     assert_eq!(sandbox.read(".gitignore"), "*.log\r\n/a");
 }
+
+#[test]
+fn the_keyboard_saves_and_the_window_waits_for_it() {
+    let (mut ui, sandbox) = open();
+    ui.click("Editar o .gitignore");
+    ui.wait_until("o editor abrir", |ui| ui.shows("Salvar o .gitignore"));
+    ui.type_text("*.log");
+    sandbox.write(".gitignore", "*.o\n");
+    ui.press("ctrl-enter");
+    ui.wait_until("o aviso aparecer", |ui| {
+        ui.shows(".gitignore mudou enquanto você editava. Copie o que escreveu e abra outra vez.")
+    });
+    assert!(ui.shows("Salvar o .gitignore"));
+    std::fs::remove_file(sandbox.path().join(".gitignore")).unwrap();
+    ui.press("ctrl-enter");
+    ui.wait_until("o editor fechar", |ui| !ui.shows("Salvar o .gitignore"));
+    assert_eq!(sandbox.read(".gitignore"), "*.log");
+}

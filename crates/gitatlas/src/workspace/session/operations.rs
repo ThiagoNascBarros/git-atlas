@@ -260,6 +260,8 @@ impl RepositorySession {
                     cx,
                 );
             }
+            // For who has the window.
+            CommitEvent::Templates => {}
             CommitEvent::ReadLast => {
                 let repository = self.repository.clone();
                 let last = cx.background_spawn(async move { repository.last_message() });
@@ -271,6 +273,18 @@ impl RepositorySession {
                 .detach();
             }
         }
+    }
+
+    /// The configuration may have changed since the last time.
+    pub(super) fn read_git_template(&self, cx: &mut Context<Self>) {
+        let repository = self.repository.clone();
+        let commit_box = self.view.read(cx).commit_box().clone();
+        let template = cx.background_spawn(async move { repository.commit_template() });
+        cx.spawn(async move |_, cx| {
+            let template = template.await;
+            commit_box.update(cx, |it, cx| it.set_git_template(template, cx));
+        })
+        .detach();
     }
 
     /// Who made the last commits may help with the next one, except who is making it.

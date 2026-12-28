@@ -9,4 +9,5 @@ pub mod settings;
 pub mod start;
 pub mod stash_form;
 pub mod tabs;
+pub mod templates_form;
 pub mod widgets;

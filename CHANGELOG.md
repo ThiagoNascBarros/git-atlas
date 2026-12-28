@@ -38,3 +38,4 @@
 - Puts changes away with a message, all of them or only the selected files, and brings them back, with the stashes in
   the panel and in the graph (Atlas-019)
 - Ignores files, extensions or folders, stops tracking what should not be there, and edits the `.gitignore` (Atlas-020)
+- Starts messages from the `commit.template`, from templates that each repository keeps and with the types of Conventional Commits (Atlas-021)
