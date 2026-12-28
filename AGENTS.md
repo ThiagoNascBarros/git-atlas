@@ -3,7 +3,7 @@
 Cliente Git para desktop em Rust e GPUI. Leia a [constituição](CONSTITUTION.md) antes de mudar qualquer coisa
 e siga o [CONTRIBUTING.md](CONTRIBUTING.md).
 
-- **Um épico por PR**, na branch `feature/GITATLAS-<número>`, com base em `develop`.
+- **Um épico por PR**, na branch `feature/Atlas-<número>`, com base em `develop`.
 - **Camadas:** `gitatlas-core` não depende da interface; `views` só mostra dados e emite eventos; `workspace` liga as duas.
 - **Idiomas:** código, comentários e commits em inglês; textos da interface em português.
 - **Bloqueios:** disco, rede e processos nunca na thread da interface; use `cx.background_spawn`.

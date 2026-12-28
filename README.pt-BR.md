@@ -76,7 +76,7 @@ Os testes em `crates/gitatlas/tests` abrem a janela inteira sem precisar de tela
 imagem de cada passo:
 
 ```bash
-GITATLAS_SHOTS=/tmp/gitatlas cargo test -p gitatlas --test start
+GITATLAS_SHOTS=/tmp/gitatlas cargo test -p gitatlas --test window
 ```
 
 As regras do projeto estão na [constituição](CONSTITUTION.md). Branches, versões e como enviar uma

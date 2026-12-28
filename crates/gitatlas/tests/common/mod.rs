@@ -2,27 +2,53 @@
 //!
 //! With `GITATLAS_SHOTS=folder`, each `shot` saves a PNG drawn by the real renderer.
 #![expect(clippy::unwrap_used, reason = "test helpers")]
+#![allow(dead_code, reason = "each test file uses some of the helpers")]
 
-use std::{fs, path::PathBuf, sync::Arc, time::Duration};
-
-use gitatlas::{assets::Assets, workspace::Workspace};
-use gitatlas_core::vcs::git::Git;
-use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, Window,
-    component::{Root, Theme, ThemeMode},
-    px, size,
-    test::TestWindowExt as _,
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
 };
 
+use gitatlas::{assets::Assets, workspace::Workspace};
+use gitatlas_core::{
+    config::{AppDirs, Startup},
+    vcs::git::Git,
+};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Bounds, Entity, HeadlessAppContext, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, Window,
+    component::{Root, Theme, ThemeMode},
+    point, px, size,
+    test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _},
+};
+
+const WIDTH: f32 = 1440.;
+
 pub struct Ui {
-    cx: HeadlessAppContext,
+    pub cx: HeadlessAppContext,
     window: AnyWindowHandle,
     pub workspace: Entity<Workspace>,
+    pub dirs: AppDirs,
     shots: Option<PathBuf>,
+    dir: tempfile::TempDir,
 }
 
 impl Ui {
-    pub fn open(git: Git) -> Self {
+    pub fn new() -> Self {
+        Self::open(tempfile::tempdir().unwrap(), Git::default(), WIDTH)
+    }
+
+    /// Closes the window and opens another, as if the app had been closed and opened again.
+    pub fn reopen(mut self) -> Self {
+        self.settle();
+        let Self { cx, dir, .. } = self;
+        drop(cx);
+        Self::open(dir, Git::default(), WIDTH)
+    }
+
+    pub fn open(dir: tempfile::TempDir, git: Git, width: f32) -> Self {
         let shots = std::env::var_os("GITATLAS_SHOTS").map(PathBuf::from);
         let draws = shots.is_some();
         let mut cx = HeadlessAppContext::with_platform(
@@ -35,17 +61,123 @@ impl Ui {
         );
         cx.allow_parking();
         cx.update(gitatlas::init).unwrap();
+        let dirs = AppDirs::inside(dir.path());
+        let startup = Startup::load(dirs.clone());
         let mut workspace = None;
         let window = cx
-            .open_window(size(px(1440.), px(900.)), |window, cx| {
-                let view = cx.new(|cx| Workspace::new(git, window, cx));
+            .open_window(size(px(width), px(900.)), |window, cx| {
+                let view = cx.new(|cx| Workspace::new(startup, git, window, cx));
                 workspace = Some(view.clone());
                 cx.new(|cx| Root::new(view, window, cx))
             })
             .unwrap();
-        let mut ui = Self { cx, window: window.into(), workspace: workspace.unwrap(), shots };
+        let mut ui =
+            Self { cx, window: window.into(), workspace: workspace.unwrap(), dirs, shots, dir };
         ui.settle();
         ui
+    }
+
+    /// The temporary folder everything of this window is in.
+    pub fn folder(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// Clicks the element with this accessible name.
+    pub fn click(&mut self, label: &str) {
+        self.click_times(label, 1);
+    }
+
+    pub fn double_click(&mut self, label: &str) {
+        self.click_times(label, 2);
+    }
+
+    fn click_times(&mut self, label: &str, times: usize) {
+        let position = self.bounds(label).center();
+        self.with(|window, cx| {
+            let button = MouseButton::Left;
+            window.pointer_move(position, None, cx);
+            for click_count in 1..=times {
+                let down = MouseDownEvent { button, position, click_count, ..Default::default() };
+                let up = MouseUpEvent { button, position, click_count, ..Default::default() };
+                window.dispatch_event(PlatformInput::MouseDown(down), cx);
+                window.dispatch_event(PlatformInput::MouseUp(up), cx);
+            }
+        });
+        self.settle();
+    }
+
+    pub fn right_click(&mut self, label: &str) {
+        let position = self.bounds(label).center();
+        self.with(|window, cx| {
+            let button = MouseButton::Right;
+            window.pointer_move(position, None, cx);
+            let down = MouseDownEvent { button, position, click_count: 1, ..Default::default() };
+            let up = MouseUpEvent { button, position, click_count: 1, ..Default::default() };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        });
+        self.settle();
+    }
+
+    /// Presses, moves and lets go, like someone dragging the edge of a panel.
+    pub fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
+        let button = MouseButton::Left;
+        self.with(|window, cx| {
+            window.pointer_move(from, None, cx);
+            let down =
+                MouseDownEvent { button, position: from, click_count: 1, ..Default::default() };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        });
+        for step in 1..=4 {
+            let part = step as f32 / 4.;
+            let position = point(from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part);
+            self.with(|window, cx| {
+                window.pointer_move(position, Some(button), cx);
+                window.render_frame(cx);
+            });
+        }
+        self.with(|window, cx| {
+            let up = MouseUpEvent { button, position: to, click_count: 1, ..Default::default() };
+            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        });
+        self.settle();
+    }
+
+    /// Presses keys; a space separates the keys of a chord.
+    pub fn press(&mut self, keys: &str) {
+        self.with(|window, cx| keys.split(' ').for_each(|key| window.press(key, cx)));
+        self.settle();
+    }
+
+    /// Replaces all of the field's text.
+    pub fn fill(&mut self, id: &'static str, text: &str) {
+        self.with(|window, cx| {
+            window.click(id, cx);
+            window.press("ctrl-a", cx);
+            window.input(text, cx);
+        });
+        self.settle();
+    }
+
+    pub fn shows(&mut self, label: &str) -> bool {
+        self.with(|window, _| !window.find_all_by_label(label).is_empty())
+    }
+
+    pub fn bounds(&mut self, label: &str) -> Bounds<Pixels> {
+        self.with(|window, _| window.find_by_label(label).bounds())
+    }
+
+    /// Waits for something that depends on another process. Fails after half a minute.
+    pub fn wait_until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
+        for _ in 0..300 {
+            self.settle();
+            if done(self) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        self.shot("falhou");
+        panic!("não aconteceu a tempo: {what}");
     }
 
     /// Lets tasks finish and draws the result.

@@ -63,7 +63,7 @@ assets ou valores extraídos do aplicativo.
 
 - Toda ação funciona pelo teclado, com foco visível.
 - Contraste WCAG 2.2 AA nos dois temas. Cor nunca é o único sinal.
-- A interface nasce em português, como a da Olaria. O inglês chega na versão 0.9 (GITATLAS-061).
+- A interface nasce em português, como a da Olaria. O inglês chega na versão 0.9 (Atlas-061).
 
 ### VII. Simples de manter
 
@@ -92,10 +92,10 @@ Trocar uma linha destas tabelas exige emenda a este documento.
 
 ## Como trabalhamos
 
-- O **[quadro](https://claude.ai/artifact/E1vyoJvFEHUeo9NqQ5uJii)** (acesso restrito) é a fonte do que fazer. Cada cartão é um épico `GITATLAS-<número>`, escrito como
+- O **[quadro](https://claude.ai/artifact/E1vyoJvFEHUeo9NqQ5uJii)** (acesso restrito) é a fonte do que fazer. Cada cartão é um épico `Atlas-<número>`, escrito como
   história de usuário, com critérios de aceite, prioridade e versão.
 - **P0** é obrigatório na 1.0.0, **P1** é desejável e **P2** fica para depois.
-- Um épico por vez para cada pessoa, um PR por épico, na branch `feature/GITATLAS-<número>`.
+- Um épico por vez para cada pessoa, um PR por épico, na branch `feature/Atlas-<número>`.
 - O épico só vai para Concluída com os critérios atendidos, o CI verde e o PR mesclado.
 - O **[design system](https://claude.ai/artifact/T31St76dD93bEFKfXSyEMX)** (acesso restrito) é a fonte das cores, medidas e componentes. O valor muda lá
   antes de mudar no código.
@@ -127,4 +127,4 @@ Uma versão sai quando todos os seus P0 estão concluídos.
 Uma emenda é um PR que muda este arquivo, explica o motivo e atualiza a versão abaixo: maior quando
 remove ou inverte um princípio, menor quando acrescenta, correção quando só esclarece.
 
-**Versão 1.0.0**, de 28 de dezembro de 2026.
+**Versão 1.0.1**, de 28 de dezembro de 2026. A 1.0.1 troca o prefixo dos épicos e das branches para `Atlas-<número>`.
