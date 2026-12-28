@@ -1,4 +1,7 @@
-use std::{io, path::Path};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +22,8 @@ pub enum ThemeChoice {
 #[serde(default)]
 pub struct Settings {
     pub theme: ThemeChoice,
+    /// `None` is the one the system finds.
+    pub git_program: Option<PathBuf>,
 }
 
 impl Settings {
@@ -40,7 +45,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
         assert_eq!(Settings::load(&file).unwrap(), Settings::default());
-        let settings = Settings { theme: ThemeChoice::Dark };
+        let settings = Settings { theme: ThemeChoice::Dark, git_program: Some("/opt/git".into()) };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file).unwrap(), settings);
         std::fs::write(&file, r#"{"from_the_future": 1, "theme": "light"}"#).unwrap();

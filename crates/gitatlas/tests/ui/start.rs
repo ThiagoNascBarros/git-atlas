@@ -77,7 +77,7 @@ fn the_command_line_opens_a_repository() {
 }
 
 /// A `git` that says it is another version.
-fn git_with_version(folder: &Path, version: &str) -> Git {
+pub fn git_with_version(folder: &Path, version: &str) -> Git {
     let program = folder.join("git-antigo");
     let script = format!(
         "#!/bin/sh\n[ \"$1\" = version ] && echo git version {version} && exit\nexec git \"$@\"\n"

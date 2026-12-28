@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, Axis, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, Axis, Context, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
     ParentElement, Role, SharedString, StatefulInteractiveElement as _, Styled,
     TestSupportExt as _,
     base::{ResizeHandleRenderer, ResizeHandleState},
@@ -147,4 +147,52 @@ pub fn toast(kind: NotificationType, text: impl Into<SharedString>) -> Notificat
             .test_support()
             .into_any_element()
     })
+}
+
+/// One of a few options, all of them in sight. Changing takes effect at once.
+pub fn choice<V: 'static, T: Copy + PartialEq + 'static>(
+    label: &'static str,
+    options: &[(T, &'static str)],
+    chosen: T,
+    cx: &mut Context<V>,
+    pick: impl Fn(T, &mut Context<V>) + Copy + 'static,
+) -> AnyElement {
+    let colors = colors(cx);
+    let options: Vec<_> = options
+        .iter()
+        .map(|&(value, name)| {
+            let is_chosen = value == chosen;
+            div()
+                .id(name)
+                .role(Role::RadioButton)
+                .aria_label(name)
+                .aria_selected(is_chosen)
+                .tab_index(0)
+                .px(ui(9.))
+                .py(ui(1.))
+                .rounded(px(3.))
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
+                .cursor_pointer()
+                .focus_visible(|it| it.border_color(colors.focus))
+                .map(|it| match is_chosen {
+                    true => it.bg(colors.selected),
+                    false => it.text_color(colors.secondary).hover(|it| it.text_color(colors.text)),
+                })
+                .on_click(cx.listener(move |_, _, _, cx| pick(value, cx)))
+                .child(name)
+                .test_support()
+        })
+        .collect();
+    h_flex()
+        .id(label)
+        .role(Role::RadioGroup)
+        .aria_label(label)
+        .p(px(1.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.editor)
+        .children(options)
+        .into_any_element()
 }

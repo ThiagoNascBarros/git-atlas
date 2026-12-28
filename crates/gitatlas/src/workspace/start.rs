@@ -49,6 +49,7 @@ impl Workspace {
     ) {
         match event.clone() {
             StartEvent::OpenFolder => self.choose_folder(window, cx),
+            StartEvent::Settings => self.open_settings(window, cx),
             StartEvent::Open(path) => self.open(path, window, cx),
             StartEvent::SetPinned(path, pinned) => {
                 self.change_recents(move |recents| recents.set_pinned(&path, pinned), cx);
@@ -69,6 +70,7 @@ impl Workspace {
                 this.start.update(cx, |start, cx| start.set_problem(problem, cx));
                 this.git_version = version.ok();
                 this.update_read_only(cx);
+                this.settings_changed(cx);
             })
             .ok();
         })

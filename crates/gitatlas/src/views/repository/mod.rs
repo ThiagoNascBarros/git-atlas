@@ -32,6 +32,7 @@ pub enum RepositoryEvent {
     /// The user changed the size of a panel.
     Layout(Layout),
     Theme(ThemeChoice),
+    Settings,
 }
 
 pub struct RepositoryView {

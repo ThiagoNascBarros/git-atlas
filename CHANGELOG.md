@@ -9,3 +9,4 @@
   their branch and what changed, and can be searched, pinned and removed (Atlas-003)
 - One tab for each open repository, with the last session back on start. A repository that is gone does not
   stop the others (Atlas-004)
+- Settings screen: theme, which Git to use, and what a problem report needs (Atlas-074)
