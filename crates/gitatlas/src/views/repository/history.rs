@@ -133,21 +133,71 @@ impl HistoryView {
         self.selected.as_ref()
     }
 
-    /// Starts the list over. The next pages go through [`Self::add_page`].
+    pub fn has_local_changes(&self) -> bool {
+        self.local.is_some()
+    }
+
+    /// Updates the names beside the commits, which stay the same.
+    pub fn set_references(&mut self, references: &References, cx: &mut Context<Self>) {
+        self.labels = labels(references);
+        cx.notify();
+    }
+
+    /// Updates how many files the row of local changes tells, if there is one.
+    pub fn set_local_files(&mut self, files: usize, cx: &mut Context<Self>) {
+        if let Some((shown, _)) = &mut self.local
+            && *shown != files
+        {
+            *shown = files;
+            cx.notify();
+        }
+    }
+
+    /// Starts the list over. The next pages go through [`Self::add_page`]. Who had scrolled goes on
+    /// seeing the same commits, as long as they are in this page.
     pub fn set(
         &mut self,
         local: Option<(usize, GraphRow)>,
         page: HistoryPage,
-        references: &References,
         cx: &mut Context<Self>,
     ) {
+        let top = self.top_row();
+        let place = match self.at(top) {
+            Some(Selection::Commit(hash)) if top > 0 => Some((hash, top, self.row_height())),
+            _ => None,
+        };
         self.lanes = local.as_ref().map_or(0, |(_, row)| row.width());
         self.local = local;
-        self.labels = labels(references);
         self.commits.clear();
         self.rows.clear();
         self.is_loading = false;
         self.add_page(page, cx);
+        if let Some((hash, before, height)) = place
+            && let Some(index) = self.commits.iter().position(|commit| commit.hash == hash)
+        {
+            let handle = self.scroll.0.borrow().base_handle.clone();
+            let mut offset = handle.offset();
+            offset.y -= height * ((index + self.before()) as f32 - before as f32);
+            handle.set_offset(offset);
+        }
+    }
+
+    fn row_height(&self) -> Pixels {
+        let count = self.commits.len() + self.before();
+        let size = self.scroll.0.borrow().last_item_size;
+        size.map_or(px(0.), |size| size.contents.height / count.max(1) as f32)
+    }
+
+    /// The first row in sight.
+    pub fn top_row(&self) -> usize {
+        let height = self.row_height();
+        let offset = self.scroll.0.borrow().base_handle.offset().y;
+        if height > px(0.) { (-offset / height).max(0.) as usize } else { 0 }
+    }
+
+    /// What is selected is in the list.
+    pub fn has_selected(&self) -> bool {
+        self.selected_row().is_some()
     }
 
     pub fn add_page(&mut self, page: HistoryPage, cx: &mut Context<Self>) {

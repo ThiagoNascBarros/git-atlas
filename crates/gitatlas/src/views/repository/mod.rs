@@ -131,6 +131,10 @@ impl RepositoryView {
         cx.notify();
     }
 
+    pub fn status(&self) -> &Status {
+        &self.status
+    }
+
     pub fn files(&self) -> &Entity<FilesView> {
         &self.files
     }
