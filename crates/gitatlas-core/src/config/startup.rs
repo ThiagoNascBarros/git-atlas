@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{AppDirs, Layout, Settings};
+use super::{AppDirs, Layout, Session, Settings};
 
 /// Everything the first window needs from the disk, read before there is an interface to block.
 #[derive(Debug, Clone, PartialEq)]
@@ -11,6 +11,7 @@ pub struct Startup {
     pub dirs: AppDirs,
     pub settings: Settings,
     pub layout: Layout,
+    pub session: Session,
     /// The folder asked for in the command line.
     pub open: Option<PathBuf>,
     /// What could not be read. The defaults took its place.
@@ -22,7 +23,8 @@ impl Startup {
         let mut problems = Vec::new();
         let settings = or_default(Settings::load, &dirs.settings_file(), &mut problems);
         let layout = or_default(Layout::load, &dirs.layout_file(), &mut problems);
-        Self { dirs, settings, layout, open: None, problems }
+        let session = or_default(Session::load, &dirs.session_file(), &mut problems);
+        Self { dirs, settings, layout, session, open: None, problems }
     }
 }
 

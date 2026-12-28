@@ -2,6 +2,7 @@
 
 mod saver;
 mod start;
+mod tabs;
 
 use gitatlas_core::{
     config::{AppDirs, Layout, RecentStore, Settings, Startup, ThemeChoice},
@@ -12,23 +13,20 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window,
     component::{TitleBar, WindowExt as _, notification::NotificationType, v_flex},
     div,
+    prelude::FluentBuilder as _,
 };
 
+use self::tabs::{Content, Tab};
 use crate::{
-    actions::{OpenFolder, Quit},
+    actions::{CloseTab, NewTab, NextTab, OpenFolder, PreviousTab, Quit},
     theme::{self, colors, ui},
     views::{
         repository::{RepositoryEvent, RepositoryView},
         start::StartView,
+        tabs::TabsView,
         widgets::toast,
     },
 };
-
-#[derive(Debug, Clone)]
-pub enum Screen {
-    Start,
-    Repository(Entity<RepositoryView>),
-}
 
 pub struct Workspace {
     dirs: AppDirs,
@@ -38,12 +36,14 @@ pub struct Workspace {
     git: Git,
     /// `None` until it answers.
     git_version: Option<GitVersion>,
-    screen: Screen,
+    tabs: Vec<Tab>,
+    /// The tab in front. `None` is the start screen.
+    active: Option<usize>,
+    strip: Entity<TabsView>,
     start: Entity<StartView>,
     focus_handle: FocusHandle,
     opening: Task<()>,
     reading_recents: Task<()>,
-    watching: Option<Subscription>,
     /// Problems waiting for the window to show them.
     problems: Vec<SharedString>,
     saving: Task<()>,
@@ -52,10 +52,12 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(startup: Startup, git: Git, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let Startup { dirs, settings, layout, open, problems } = startup;
+        let Startup { dirs, settings, layout, session, open, problems } = startup;
         theme::apply(settings.theme, window, cx);
         let start = cx.new(|cx| StartView::new(dirs.home.clone(), window, cx));
+        let strip = cx.new(|_| TabsView::default());
         let subscriptions = vec![
+            cx.subscribe_in(&strip, window, Self::on_tabs),
             cx.subscribe_in(&start, window, Self::on_start),
             cx.observe_window_appearance(window, |this, window, cx| {
                 if this.settings.theme == ThemeChoice::System {
@@ -71,18 +73,19 @@ impl Workspace {
             layout,
             git,
             git_version: None,
-            screen: Screen::Start,
+            tabs: Vec::new(),
+            active: None,
+            strip,
             start,
             focus_handle: cx.focus_handle(),
             opening: Task::ready(()),
             reading_recents: Task::ready(()),
-            watching: None,
             problems: problems.into_iter().map(Into::into).collect(),
             saving: Task::ready(()),
             _subscriptions: subscriptions,
         };
         this.check_git(cx);
-        this.read_recents(cx);
+        this.restore(session, window, cx);
         if let Some(path) = open {
             this.open(path, window, cx);
         }
@@ -93,8 +96,8 @@ impl Workspace {
         &self.settings
     }
 
-    pub fn screen(&self) -> &Screen {
-        &self.screen
+    pub fn strip(&self) -> &Entity<TabsView> {
+        &self.strip
     }
 
     pub fn start(&self) -> &Entity<StartView> {
@@ -103,17 +106,19 @@ impl Workspace {
 
     /// The repository on screen.
     pub fn repository(&self) -> Option<&Entity<RepositoryView>> {
-        match &self.screen {
-            Screen::Start => None,
-            Screen::Repository(view) => Some(view),
+        match &self.active_tab()?.content {
+            Content::Ready(view) => Some(view),
+            _ => None,
         }
     }
 
     /// An old Git can only read.
     fn update_read_only(&mut self, cx: &mut Context<Self>) {
         let old = self.git_version.filter(|version| !version.can_write());
-        if let Screen::Repository(view) = &self.screen {
-            view.update(cx, |view, cx| view.set_read_only(old, cx));
+        for tab in &self.tabs {
+            if let Content::Ready(view) = &tab.content {
+                view.update(cx, |view, cx| view.set_read_only(old, cx));
+            }
         }
     }
 
@@ -123,10 +128,10 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The start screen has the name of the app in it, so its title bar is empty.
+    /// The tabs are in the title bar. With none open, it only moves the window.
     fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let name = self.repository().map(|view| view.read(cx).name());
-        TitleBar::new().children(name)
+        let bar = TitleBar::new().h(ui(40.)).pl(ui(14.)).border_0().bg(colors(cx).window);
+        bar.when(!self.tabs.is_empty(), |bar| bar.child(self.strip.clone()))
     }
 
     fn on_repository(
@@ -139,6 +144,11 @@ impl Workspace {
         match *event {
             RepositoryEvent::Layout(layout) => {
                 self.layout = layout;
+                for tab in &self.tabs {
+                    if let Content::Ready(view) = &tab.content {
+                        view.update(cx, |view, cx| view.set_layout(layout, cx));
+                    }
+                }
                 let file = self.dirs.layout_file();
                 self.save(move || layout.save(&file), cx);
             }
@@ -171,15 +181,21 @@ impl Render for Workspace {
             self.focus_handle.focus(window, cx);
         }
         let colors = colors(cx);
-        let screen = match &self.screen {
-            Screen::Start => self.start.clone().into_any_element(),
-            Screen::Repository(view) => view.clone().into_any_element(),
-        };
         v_flex()
             .id("workspace")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &OpenFolder, window, cx| {
                 this.choose_folder(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewTab, window, cx| this.show(None, window, cx)))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                if let Some(active) = this.active {
+                    this.close_tab(active, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
+                this.step_tab(-1, window, cx);
             }))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .size_full()
@@ -188,6 +204,6 @@ impl Render for Workspace {
             .text_size(ui(13.))
             .line_height(ui(20.))
             .child(self.render_title_bar(cx))
-            .child(div().flex_1().min_h_0().child(screen))
+            .child(div().flex_1().min_h_0().child(self.render_content(cx)))
     }
 }

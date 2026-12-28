@@ -14,27 +14,15 @@ fn recents(ui: &mut Ui) -> Vec<String> {
     })
 }
 
-/// A repository with this name inside the home of the window.
-fn repository(ui: &Ui, name: &str) -> std::path::PathBuf {
-    let folder = ui.dirs.home.join("Projetos").join(name);
-    fs::create_dir_all(&folder).unwrap();
-    let made = std::process::Command::new("git")
-        .args(["init", "-q", "-b", "main"])
-        .arg(&folder)
-        .status()
-        .unwrap();
-    assert!(made.success());
-    folder
-}
-
 #[test]
 fn opens_a_folder_and_remembers_it() {
     let mut ui = Ui::new();
-    let folder = repository(&ui, "loja");
+    let folder = ui.repository_folder("loja");
     fs::create_dir(folder.join("src")).unwrap();
     // A folder inside it opens the whole repository.
     ui.open_folder(&folder.join("src"));
     assert!(ui.shows("Branch atual: main"));
+    ui.press("ctrl-w");
     let mut ui = ui.reopen();
     assert_eq!(recents(&mut ui), ["loja"]);
     assert!(ui.shows("Abrir loja"));
@@ -46,9 +34,10 @@ fn opens_a_folder_and_remembers_it() {
 fn recents_can_be_filtered_pinned_and_removed() {
     let mut ui = Ui::new();
     for name in ["loja", "site", "notas"] {
-        let folder = repository(&ui, name);
+        let folder = ui.repository_folder(name);
         fs::write(folder.join("novo.txt"), "um\n").unwrap();
         ui.open_folder(&folder);
+        ui.press("ctrl-w");
     }
     let mut ui = ui.reopen();
     assert_eq!(recents(&mut ui), ["notas", "site", "loja"]);

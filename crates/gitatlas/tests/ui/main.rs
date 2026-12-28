@@ -4,4 +4,5 @@
 
 mod common;
 mod start;
+mod tabs;
 mod window;

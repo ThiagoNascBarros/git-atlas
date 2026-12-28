@@ -4,24 +4,14 @@ use std::path::{Path, PathBuf};
 
 use gitatlas_core::{
     config::RecentStore,
-    vcs::git::{Git, GitError, GitVersion, Repository, Status},
+    vcs::git::{Git, GitError, GitVersion, Repository},
 };
 use gpui_kit::{AppContext as _, Context, Entity, PathPromptOptions, SharedString, Window};
-use jiff::Timestamp;
 
-use super::{Screen, Workspace};
-use crate::views::{
-    repository::RepositoryView,
-    start::{Situation, StartEvent, StartView},
-};
+use super::{Workspace, tabs::Opened};
+use crate::views::start::{Situation, StartEvent, StartView};
 
-/// What was read of a repository to show it.
-struct Opened {
-    repository: Repository,
-    status: Status,
-}
-
-fn open(git: &Git, path: &Path) -> Result<Opened, String> {
+pub(super) fn open(git: &Git, path: &Path) -> Result<Opened, String> {
     let name = path.display();
     if !path.exists() {
         return Err(format!("{name} não existe."));
@@ -123,18 +113,7 @@ impl Workspace {
         });
     }
 
-    fn show_opened(&mut self, opened: Opened, window: &mut Window, cx: &mut Context<Self>) {
-        let Opened { repository, status } = opened;
-        let root = repository.root().to_path_buf();
-        let view = cx.new(|cx| RepositoryView::new(repository, status, self.layout, cx));
-        self.watching = Some(cx.subscribe_in(&view, window, Self::on_repository));
-        self.screen = Screen::Repository(view);
-        self.update_read_only(cx);
-        self.change_recents(move |recents| recents.touch(&root, Timestamp::now()), cx);
-        cx.notify();
-    }
-
-    fn change_recents(
+    pub(super) fn change_recents(
         &mut self,
         change: impl FnOnce(&RecentStore) -> std::io::Result<()> + Send + 'static,
         cx: &mut Context<Self>,

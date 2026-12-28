@@ -2,4 +2,5 @@
 
 pub mod repository;
 pub mod start;
+pub mod tabs;
 pub mod widgets;

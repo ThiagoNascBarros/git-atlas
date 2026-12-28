@@ -80,6 +80,17 @@ impl RepositoryView {
         self.layout
     }
 
+    /// The sizes another tab left. Every repository shares them.
+    pub fn set_layout(&mut self, layout: Layout, cx: &mut Context<Self>) {
+        if layout != self.layout {
+            self.layout = layout;
+            // Forgets the sizes of now, so that the new ones are used.
+            self.columns = cx.new(|_| ResizableState::default());
+            self.rows = cx.new(|_| ResizableState::default());
+            cx.notify();
+        }
+    }
+
     fn is_narrow(window: &Window, cx: &gpui_kit::App) -> bool {
         window.viewport_size().width < ui_px(NARROW, cx)
     }
