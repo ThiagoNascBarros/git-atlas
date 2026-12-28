@@ -5,6 +5,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    process::Stdio,
     sync::Arc,
     time::Duration,
 };
@@ -104,6 +105,16 @@ impl Ui {
         let (workspace, folder) = (self.workspace.clone(), folder.to_path_buf());
         self.with(|window, cx| workspace.update(cx, |it, cx| it.open(folder, window, cx)));
         self.settle();
+    }
+
+    /// A repository with this name inside the home of the window, made the first time.
+    pub fn repository_folder(&self, name: &str) -> PathBuf {
+        let folder = self.dirs.home.join("Projetos").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        let mut git = std::process::Command::new("git");
+        let made = git.args(["init", "-q", "-b", "main"]).arg(&folder).stderr(Stdio::null());
+        assert!(made.status().unwrap().success());
+        folder
     }
 
     pub fn repository(&mut self) -> Option<Entity<RepositoryView>> {
