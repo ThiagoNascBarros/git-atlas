@@ -11,6 +11,7 @@ mod references;
 mod refresh;
 mod search;
 mod settings;
+mod stage;
 mod start;
 mod tabs;
 mod window;
