@@ -33,3 +33,4 @@
   files without a line break at the end (Atlas-015)
 - Makes commits, with a title, a description and who helped, and corrects the last one. The message stays while looking
   at other things (Atlas-016)
+- Discards files, blocks or lines without asking, with a copy kept first and a way to bring them back (Atlas-017)

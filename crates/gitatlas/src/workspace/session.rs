@@ -1,5 +1,7 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
+mod operations;
+
 use std::{
     collections::BTreeSet,
     path::PathBuf,
@@ -12,7 +14,7 @@ use gitatlas_core::{
     vcs::{
         engine::Engine,
         git::{
-            Canceller, Change, Changed, DiffSource, GitError, HistoryReader, Person, References,
+            Canceller, Change, Changed, DiffSource, GitError, HistoryReader, References,
             Repository, SearchQuery, Status, Watcher,
         },
     },
@@ -21,7 +23,6 @@ use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString
 
 use crate::views::repository::{
     RepositoryView, SideTab,
-    commit_box::{CommitBox, CommitEvent},
     details::{DetailsEvent, DetailsView},
     diff::{DiffContent, DiffPanelEvent, DiffView},
     files::{FilesEvent, FilesView, SectionKind},
@@ -43,6 +44,8 @@ const SETTLING: Duration = Duration::from_millis(200);
 pub enum SessionEvent {
     /// Something the user should know went wrong.
     Problem(SharedString),
+    /// Something was done that the user may want to take back, by its place in the journal.
+    Done { text: SharedString, entry: u64 },
 }
 
 pub struct RepositorySession {
@@ -145,14 +148,9 @@ impl RepositorySession {
         for files in Self::file_lists(&view, cx) {
             cx.subscribe(&files, |this, files, event, cx| match event {
                 FilesEvent::Open(kind, change) => this.open_file(&files, *kind, change, cx),
-                FilesEvent::Stage(files) => {
-                    let paths = paths(files);
-                    this.operate(move |engine| engine.stage(&paths).map(|_| ()), cx);
-                }
-                FilesEvent::Unstage(files) => {
-                    let paths = paths(files);
-                    this.operate(move |engine| engine.unstage(&paths).map(|_| ()), cx);
-                }
+                FilesEvent::Stage(files) => this.stage(files, cx),
+                FilesEvent::Unstage(files) => this.unstage(files, cx),
+                FilesEvent::Discard(files) => this.discard(files.clone(), cx),
             })
             .detach();
         }
@@ -266,12 +264,7 @@ impl RepositorySession {
                 view.change_layout(|layout| layout.diff_split = *split, cx);
             }),
             DiffPanelEvent::Apply { source, action, shown, lines } => {
-                let (source, action) = (source.clone(), *action);
-                let (shown, lines) = (shown.clone(), lines.clone());
-                let act = move |engine: &Engine| {
-                    engine.apply_lines(&source, action, &shown, &lines).map(|_| ())
-                };
-                self.operate(act, cx);
+                self.apply_lines(source.clone(), *action, shown.clone(), lines.clone(), cx);
             }
             DiffPanelEvent::IgnoreSpaces(ignore) => {
                 let source = self.diff.update(cx, |diff, cx| {
@@ -486,82 +479,6 @@ impl RepositorySession {
             self.history_of = Some(history_of.clone());
             self.read_history(history_of, cx);
         }
-    }
-
-    /// Changes the repository in the background and shows how it was left.
-    fn operate(
-        &mut self,
-        act: impl FnOnce(&Engine) -> Result<(), GitError> + Send + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        self.operate_and(act, |_, _, _| {}, cx);
-    }
-
-    /// The same, and then tells whether it worked.
-    fn operate_and(
-        &mut self,
-        act: impl FnOnce(&Engine) -> Result<(), GitError> + Send + 'static,
-        then: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        let engine = self.engine.clone();
-        let done = cx.background_spawn(async move { act(&engine) });
-        cx.spawn(async move |this, cx| {
-            let done = done.await;
-            this.update(cx, |this, cx| {
-                if let Err(error) = &done {
-                    report(error, cx);
-                }
-                then(this, done.is_ok(), cx);
-                // The watcher would also tell, but later.
-                this.refresh(Changed::everything(), cx).detach();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn on_commit_event(
-        &mut self,
-        commit_box: Entity<CommitBox>,
-        event: &CommitEvent,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            CommitEvent::Commit { message, amend } => {
-                let (message, amend) = (message.clone(), *amend);
-                self.operate_and(
-                    move |engine| engine.commit(&message, amend).map(|_| ()),
-                    move |_, is_done, cx| commit_box.update(cx, |it, cx| it.finished(is_done, cx)),
-                    cx,
-                );
-            }
-            CommitEvent::ReadLast => {
-                let repository = self.repository.clone();
-                let last = cx.background_spawn(async move { repository.last_message() });
-                cx.spawn(async move |_, cx| {
-                    if let Ok(last) = last.await {
-                        commit_box.update(cx, |it, cx| it.set_last(&last, cx));
-                    }
-                })
-                .detach();
-            }
-        }
-    }
-
-    /// Who made the last commits may help with the next one, except who is making it.
-    fn show_people(&mut self, cx: &mut Context<Self>) {
-        let repository = self.repository.clone();
-        let people = self.history.read(cx).people();
-        let commit_box = self.view.read(cx).commit_box().clone();
-        let me = cx.background_spawn(async move { repository.identity() });
-        cx.spawn(async move |_, cx| {
-            let me = me.await;
-            let is_other = |person: &Person| me.as_ref().is_none_or(|me| me.email != person.email);
-            let people = people.into_iter().filter(is_other).collect();
-            commit_box.update(cx, |it, cx| it.set_people(people, cx));
-        })
-        .detach();
     }
 
     /// The open file may have other changes now, or none.

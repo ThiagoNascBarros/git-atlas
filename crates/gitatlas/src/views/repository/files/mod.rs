@@ -74,6 +74,8 @@ pub enum FilesEvent {
     Stage(Vec<Change>),
     /// Take these out of it.
     Unstage(Vec<Change>),
+    /// Leave these as they are staged.
+    Discard(Vec<Change>),
 }
 
 pub struct FilesView {
@@ -178,11 +180,23 @@ impl FilesView {
         });
     }
 
-    fn move_selection(&self, cx: &mut Context<Self>) {
-        let Some((kind, _)) = self.selection.lead() else { return };
-        let Some(section) = self.sections.iter().find(|it| it.kind == *kind) else { return };
+    /// Only what is not staged: of what is, there would be nothing left to go back to.
+    fn can_discard(&self, kind: SectionKind) -> bool {
+        kind == SectionKind::Unstaged && !self.is_read_only
+    }
+
+    fn discard(&self, kind: SectionKind, files: Vec<Change>, cx: &mut Context<Self>) {
+        if !files.is_empty() && self.can_discard(kind) {
+            cx.emit(FilesEvent::Discard(files));
+        }
+    }
+
+    /// The selected files and where they are.
+    fn selected_files(&self) -> Option<(SectionKind, Vec<Change>)> {
+        let (kind, _) = self.selection.lead()?;
+        let section = self.sections.iter().find(|it| it.kind == *kind)?;
         let files = section.files.iter().filter(|it| self.selection.has(*kind, &it.path));
-        self.move_files(*kind, files.cloned().collect(), cx);
+        Some((*kind, files.cloned().collect()))
     }
 
     fn toggle(&mut self, section: usize, folder: &Path, cx: &mut Context<Self>) {
@@ -203,9 +217,13 @@ impl FilesView {
         let goes_down = match event.keystroke.key.as_str() {
             "up" => false,
             "down" => true,
-            "space" => {
+            key @ ("space" | "delete") => {
                 cx.stop_propagation();
-                return self.move_selection(cx);
+                let Some((kind, files)) = self.selected_files() else { return };
+                return match key {
+                    "space" => self.move_files(kind, files, cx),
+                    _ => self.discard(kind, files, cx),
+                };
             }
             _ => return,
         };
@@ -275,6 +293,15 @@ impl FilesView {
                     this.move_files(kind, files.unwrap_or_default(), cx);
                 }))
         });
+        let discard = (self.can_discard(kind) && !section.files.is_empty()).then(|| {
+            icon_button("discard-all", AppIcon::Undo, "Descartar tudo").on_click(cx.listener(
+                move |this, _, _, cx| {
+                    let content = this.sections.iter().find(|section| section.kind == kind);
+                    let files = content.map(|content| content.files.clone());
+                    this.discard(kind, files.unwrap_or_default(), cx);
+                },
+            ))
+        });
         h_flex()
             .h(ui(ROW))
             .w_full()
@@ -290,7 +317,7 @@ impl FilesView {
                     .font_weight(gpui_kit::FontWeight::NORMAL)
                     .child(section.files.len().to_string()),
             )
-            .children(button)
+            .child(h_flex().flex_none().gap(ui(2.)).children(discard).children(button))
             .into_any_element()
     }
 
@@ -372,7 +399,26 @@ impl FilesView {
                 },
             ))
         });
-        self.row(at, depth, self.is_selected(kind, &change.path), cx)
+        let is_selected = self.is_selected(kind, &change.path);
+        let group = SharedString::from(format!("file-{at}"));
+        let discard = self.can_discard(kind).then(|| {
+            let button =
+                icon_button(("discard", at), AppIcon::Undo, format!("Descartar {name}{others}"));
+            let button = button.on_click(cx.listener(move |this, _, _, cx| {
+                let Some(content) = this.sections.get(section) else { return };
+                let Some(change) = content.files.get(index) else { return };
+                this.discard(content.kind, this.selection.with(content, change), cx);
+            }));
+            // Only with the pointer or the selection there, or else the list would be all buttons.
+            div()
+                .flex_none()
+                .when(!is_selected, |it| {
+                    it.opacity(0.).group_hover(group.clone(), |it| it.opacity(1.))
+                })
+                .child(button)
+        });
+        self.row(at, depth, is_selected, cx)
+            .group(group)
             .aria_label(format!("{} {name}", kind_name(change.kind)))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus_handle.focus(window, cx);
@@ -392,6 +438,7 @@ impl FilesView {
             )
             .child(div().flex_none().max_w_full().truncate().child(name))
             .child(div().flex_1().min_w_0().truncate().text_color(secondary).children(folder))
+            .children(discard)
             .children(button)
             .test_support()
             .into_any_element()
