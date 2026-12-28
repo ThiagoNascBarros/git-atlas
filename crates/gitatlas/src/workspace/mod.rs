@@ -23,7 +23,8 @@ use gpui_kit::{
 use self::tabs::{Content, Tab};
 use crate::{
     actions::{
-        CloseSettings, CloseTab, NewTab, NextTab, OpenFolder, OpenSettings, PreviousTab, Quit,
+        CloseSettings, CloseTab, FindCommit, NewTab, NextTab, OpenFolder, OpenSettings,
+        PreviousTab, Quit,
     },
     assets::AppIcon,
     theme::{self, colors, ui},
@@ -240,6 +241,14 @@ impl Render for Workspace {
                 this.open_settings(window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseSettings, _, cx| this.close_settings(cx)))
+            .on_action(cx.listener(|this, _: &FindCommit, window, cx| {
+                if this.settings_view.is_none()
+                    && let Some(repository) = this.repository(cx)
+                {
+                    let search = repository.read(cx).search().clone();
+                    search.update(cx, |search, cx| search.focus(window, cx));
+                }
+            }))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .size_full()
             .bg(colors.window)

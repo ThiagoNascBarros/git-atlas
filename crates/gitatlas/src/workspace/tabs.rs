@@ -115,7 +115,7 @@ impl Workspace {
     fn ready(&mut self, opened: Opened, window: &mut Window, cx: &mut Context<Self>) -> Content {
         let Opened { repository, status } = opened;
         let layout = self.layout;
-        let session = cx.new(|cx| RepositorySession::new(repository, status, layout, cx));
+        let session = cx.new(|cx| RepositorySession::new(repository, status, layout, window, cx));
         let view = session.read(cx).view().clone();
         cx.subscribe_in(&view, window, Self::on_repository).detach();
         cx.subscribe(&session, |this, _, event, cx| match event {

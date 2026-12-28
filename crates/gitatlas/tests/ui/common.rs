@@ -204,6 +204,12 @@ impl Ui {
         self.settle();
     }
 
+    /// Types where the focus is.
+    pub fn type_text(&mut self, text: &str) {
+        self.with(|window, cx| window.input(text, cx));
+        self.settle();
+    }
+
     /// Replaces all of the field's text.
     pub fn fill(&mut self, id: &'static str, text: &str) {
         self.with(|window, cx| {
