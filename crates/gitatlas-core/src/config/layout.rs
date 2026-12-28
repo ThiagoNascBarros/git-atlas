@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::support::fs::{read_json, write_json};
 
-/// Sizes of the panels, in pixels.
+/// Sizes of the panels, in pixels, and how their lists show.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
@@ -12,11 +12,13 @@ pub struct Layout {
     pub changes: f32,
     /// Height of the panel with the differences.
     pub diff: f32,
+    /// Files by folder, and not one after the other.
+    pub files_as_tree: bool,
 }
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { references: 256., changes: 352., diff: 240. }
+        Self { references: 256., changes: 352., diff: 240., files_as_tree: false }
     }
 }
 
@@ -36,6 +38,7 @@ impl Layout {
             references: clamp(self.references, Self::REFERENCES, default.references),
             changes: clamp(self.changes, Self::CHANGES, default.changes),
             diff: clamp(self.diff, Self::DIFF, default.diff),
+            files_as_tree: self.files_as_tree,
         }
     }
 

@@ -1,6 +1,9 @@
 //! A repository: what can be done, its references, its history and its changes.
 
+pub mod details;
+pub mod files;
 pub mod history;
+mod side;
 mod status_bar;
 mod toolbar;
 
@@ -20,7 +23,12 @@ use gpui_kit::{
     px,
 };
 
-use self::history::HistoryView;
+pub use self::side::SideTab;
+use self::{
+    details::DetailsView,
+    files::{FilesView, Section, SectionKind},
+    history::HistoryView,
+};
 use super::widgets::{card, empty, gap_handle};
 use crate::theme::{colors, ui, ui_px};
 
@@ -41,6 +49,10 @@ pub struct RepositoryView {
     name: String,
     status: Status,
     history: Entity<HistoryView>,
+    side: SideTab,
+    /// What no commit has yet.
+    files: Entity<FilesView>,
+    details: Entity<DetailsView>,
     /// The version of a Git that is too old to write with.
     read_only: Option<GitVersion>,
     layout: Layout,
@@ -52,15 +64,46 @@ impl EventEmitter<RepositoryEvent> for RepositoryView {}
 
 impl RepositoryView {
     pub fn new(name: String, status: Status, layout: Layout, cx: &mut Context<Self>) -> Self {
-        Self {
+        let as_tree = layout.files_as_tree;
+        let mut this = Self {
             name,
-            status,
+            status: Status::default(),
             history: cx.new(HistoryView::new),
+            side: SideTab::default(),
+            files: cx.new(|cx| FilesView::new(as_tree, cx)),
+            details: cx.new(|cx| DetailsView::new(as_tree, cx)),
             read_only: None,
             layout,
             columns: cx.new(|_| ResizableState::default()),
             rows: cx.new(|_| ResizableState::default()),
-        }
+        };
+        this.set_status(status, cx);
+        this
+    }
+
+    pub fn set_status(&mut self, status: Status, cx: &mut Context<Self>) {
+        let sections = [
+            (SectionKind::Conflicts, &status.conflicts),
+            (SectionKind::Unstaged, &status.changes),
+            (SectionKind::Staged, &status.staged),
+        ];
+        // The two that files move between are always there. A conflict is an exception.
+        let sections = sections
+            .into_iter()
+            .filter(|(kind, files)| *kind != SectionKind::Conflicts || !files.is_empty())
+            .map(|(kind, files)| Section { kind, files: files.clone() });
+        let sections = sections.collect();
+        self.files.update(cx, |files, cx| files.set(sections, cx));
+        self.status = status;
+        cx.notify();
+    }
+
+    pub fn files(&self) -> &Entity<FilesView> {
+        &self.files
+    }
+
+    pub fn details(&self) -> &Entity<DetailsView> {
+        &self.details
     }
 
     pub fn name(&self) -> &str {
@@ -83,6 +126,13 @@ impl RepositoryView {
     /// The sizes another tab left. Every repository shares them.
     pub fn set_layout(&mut self, layout: Layout, cx: &mut Context<Self>) {
         if layout != self.layout {
+            let as_tree = layout.files_as_tree;
+            if as_tree != self.layout.files_as_tree {
+                let of_commit = self.details.read(cx).files().clone();
+                for files in [&self.files, &of_commit] {
+                    files.update(cx, |files, cx| files.set_as_tree(as_tree, cx));
+                }
+            }
             self.layout = layout;
             // Forgets the sizes of now, so that the new ones are used.
             self.columns = cx.new(|_| ResizableState::default());
@@ -144,12 +194,8 @@ impl RepositoryView {
             .child(diff);
         let center = resizable_panel()
             .child(div().size_full().when(!narrow, |it| it.pl(gap)).pr(gap).child(center));
-        let changes = sized(self.layout.changes, Layout::CHANGES, cx).child(
-            div()
-                .size_full()
-                .pl(gap)
-                .child(card("changes", "Alterações", cx).child(empty("Nenhuma alteração.", cx))),
-        );
+        let changes = sized(self.layout.changes, Layout::CHANGES, cx)
+            .child(div().size_full().pl(gap).child(self.render_side(cx)));
         h_resizable("columns")
             .with_state(&self.columns)
             .with_handle_appearance(gap_handle())

@@ -13,3 +13,5 @@
 - The icon of each button moves the way of what it does. Settings can turn it off (Atlas-075)
 - `.deb` package for Ubuntu and Debian, with the icon and the menu entry, published for each version (Atlas-005)
 - The history as a graph with every branch, remote branch and tag, and the local changes on top (Atlas-006)
+- Side panel with the local changes and the selected commit: message, author, date, hash to copy, parents to go
+  to and the files, as a list or by folder (Atlas-007)

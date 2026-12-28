@@ -151,6 +151,18 @@ impl HistoryView {
         cx.notify();
     }
 
+    /// The local changes or, without any, what is checked out.
+    pub fn select_first(&mut self, cx: &mut Context<Self>) {
+        if self.local.is_some() {
+            return self.select(Selection::Local, cx);
+        }
+        let is_head = |labels: &Vec<Label>| labels.iter().any(|it| it.kind == LabelKind::Current);
+        let head = self.labels.iter().find(|(_, labels)| is_head(labels));
+        if let Some(hash) = head.map(|(hash, _)| hash.clone()) {
+            self.go_to(&hash, cx);
+        }
+    }
+
     /// Selects a commit and brings it into sight. `false` when it is not in the list.
     pub fn go_to(&mut self, hash: &str, cx: &mut Context<Self>) -> bool {
         let Some(index) = self.commits.iter().position(|commit| commit.hash == hash) else {
