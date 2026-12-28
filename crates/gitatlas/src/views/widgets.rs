@@ -8,8 +8,8 @@ use gpui_kit::{
     TestSupportExt as _,
     base::{ResizeHandleRenderer, ResizeHandleState},
     component::{
-        Icon, Sizable as _,
-        button::{Button, ButtonVariants as _},
+        Sizable as _,
+        button::ButtonVariants as _,
         h_flex,
         notification::{Notification, NotificationType},
         v_flex,
@@ -19,6 +19,7 @@ use gpui_kit::{
     px,
 };
 
+use super::motion::IconButton;
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
@@ -50,20 +51,14 @@ pub fn tool(
     icon: AppIcon,
     label: impl Into<SharedString>,
     shows_label: bool,
-) -> Button {
+) -> IconButton {
     let label = label.into();
-    Button::new(id)
-        .ghost()
-        .h(ui(28.))
-        .px(ui(8.))
-        .rounded(px(6.))
-        .accessibility_label(label.clone())
-        .child(
-            h_flex()
-                .gap(ui(6.))
-                .child(Icon::new(icon).size(ui(16.)))
-                .when(shows_label, |row| row.child(label)),
-        )
+    let button = IconButton::new(id, icon).style(|button| {
+        let button = button.ghost().h(ui(28.)).px(ui(8.)).rounded(px(6.));
+        let button = button.accessibility_label(label.clone());
+        if shows_label { button } else { button.tooltip(label.clone()) }
+    });
+    if shows_label { button.content(6., label) } else { button }
 }
 
 /// A button that is only an icon.
@@ -71,17 +66,12 @@ pub fn icon_button(
     id: impl Into<ElementId>,
     icon: AppIcon,
     label: impl Into<SharedString>,
-) -> Button {
+) -> IconButton {
     let label = label.into();
-    Button::new(id)
-        .ghost()
-        .small()
-        .size(ui(24.))
-        .p_0()
-        .rounded(px(4.))
-        .accessibility_label(label.clone())
-        .tooltip(label)
-        .child(Icon::new(icon).size(ui(16.)))
+    IconButton::new(id, icon).style(|button| {
+        let button = button.ghost().small().size(ui(24.)).p_0().rounded(px(4.));
+        button.accessibility_label(label.clone()).tooltip(label)
+    })
 }
 
 /// Text for when a panel has nothing to show.

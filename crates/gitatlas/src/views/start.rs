@@ -12,7 +12,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Icon, StyledExt as _,
-        button::{Button, ButtonVariants as _},
+        button::ButtonVariants as _,
         h_flex,
         input::{Input, InputEvent, InputState},
         scroll::ScrollableElement as _,
@@ -23,7 +23,10 @@ use gpui_kit::{
     px,
 };
 
-use super::widgets::{icon_button, keys};
+use super::{
+    motion::IconButton,
+    widgets::{icon_button, keys},
+};
 use crate::{
     assets::{AppIcon, SYMBOL},
     text::{branch, short_path, situation},
@@ -132,39 +135,39 @@ impl StartView {
                     .child("GitAtlas"),
             )
             .child(
-                Button::new("open-folder")
-                    .primary()
-                    .w_full()
-                    .h(ui(44.))
-                    .px(ui(16.))
-                    .accessibility_label("Abrir pasta")
-                    .on_click(emit(cx, StartEvent::OpenFolder))
-                    .child(
-                        h_flex()
+                IconButton::new("open-folder", AppIcon::FolderOpen)
+                    .style(|button| {
+                        button
+                            .primary()
                             .w_full()
-                            .gap(ui(8.))
+                            .h(ui(44.))
+                            .px(ui(16.))
+                            .accessibility_label("Abrir pasta")
+                    })
+                    .on_click(emit(cx, StartEvent::OpenFolder))
+                    .content(
+                        8.,
+                        h_flex()
+                            .flex_1()
+                            .justify_between()
                             .font_semibold()
-                            .child(Icon::new(AppIcon::FolderOpen).size(ui(16.)))
-                            .child(div().flex_1().child("Abrir pasta"))
+                            .child("Abrir pasta")
                             .child(keys(&["Ctrl", "O"], colors(cx).on_fill)),
                     ),
             )
             .child(
-                Button::new("settings")
-                    .ghost()
-                    .w_full()
-                    .h(ui(44.))
-                    .mt(ui(8.))
-                    .px(ui(16.))
-                    .accessibility_label("Configurações")
-                    .on_click(emit(cx, StartEvent::Settings))
-                    .child(
-                        h_flex()
+                IconButton::new("settings", AppIcon::Settings)
+                    .style(|button| {
+                        button
+                            .ghost()
                             .w_full()
-                            .gap(ui(8.))
-                            .child(Icon::new(AppIcon::Settings).size(ui(16.)))
-                            .child("Configurações"),
-                    ),
+                            .h(ui(44.))
+                            .mt(ui(8.))
+                            .px(ui(16.))
+                            .accessibility_label("Configurações")
+                    })
+                    .on_click(emit(cx, StartEvent::Settings))
+                    .content(8., "Configurações"),
             )
     }
 

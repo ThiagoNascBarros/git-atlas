@@ -59,6 +59,12 @@ impl Workspace {
     ) {
         match *event {
             SettingsEvent::Theme(choice) => self.set_theme(choice, window, cx),
+            SettingsEvent::ReduceMotion(reduce) => {
+                self.settings.reduce_motion = reduce;
+                cx.set_reduce_motion(reduce);
+                self.settings_changed(cx);
+                self.save_settings(cx);
+            }
             SettingsEvent::ChooseGit => self.choose_git(window, cx),
             SettingsEvent::CopyReport => self.copy_report(window, cx),
         }

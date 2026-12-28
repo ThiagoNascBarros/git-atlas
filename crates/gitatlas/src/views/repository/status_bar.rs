@@ -4,11 +4,7 @@ use gitatlas_core::config::ThemeChoice;
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    component::{
-        Icon,
-        button::{Button, ButtonVariants as _},
-        h_flex,
-    },
+    component::{Icon, button::ButtonVariants as _, h_flex},
     div,
 };
 
@@ -17,6 +13,7 @@ use crate::{
     assets::AppIcon,
     text::{branch, count},
     theme::{colors, is_dark, ui},
+    views::motion::IconButton,
 };
 
 impl RepositoryView {
@@ -68,16 +65,20 @@ impl RepositoryView {
             .children(read_only)
             .child(div().flex_1())
             .child(
-                Button::new("theme")
-                    .ghost()
-                    .h(ui(20.))
-                    .px(ui(6.))
-                    .accessibility_label(format!("Tema: {name}"))
-                    .tooltip("Trocar entre claro e escuro")
+                IconButton::new("theme", icon)
+                    .icon_size(14.)
+                    .style(|button| {
+                        button
+                            .ghost()
+                            .h(ui(20.))
+                            .px(ui(6.))
+                            .accessibility_label(format!("Tema: {name}"))
+                            .tooltip("Trocar entre claro e escuro")
+                    })
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(RepositoryEvent::Theme(other));
                     }))
-                    .child(h_flex().gap(ui(6.)).child(Icon::new(icon).size(ui(14.))).child(name)),
+                    .content(6., name),
             )
     }
 }

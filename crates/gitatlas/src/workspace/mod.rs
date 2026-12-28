@@ -63,6 +63,7 @@ impl Workspace {
     pub fn new(startup: Startup, git: Git, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let Startup { dirs, settings, layout, session, open, problems } = startup;
         theme::apply(settings.theme, window, cx);
+        cx.set_reduce_motion(settings.reduce_motion);
         let git = settings.git_program.as_ref().map_or(git, Git::new);
         let start = cx.new(|cx| StartView::new(dirs.home.clone(), window, cx));
         let strip = cx.new(|_| TabsView::default());

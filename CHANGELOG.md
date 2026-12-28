@@ -10,3 +10,4 @@
 - One tab for each open repository, with the last session back on start. A repository that is gone does not
   stop the others (Atlas-004)
 - Settings screen: theme, which Git to use, and what a problem report needs (Atlas-074)
+- The icon of each button moves the way of what it does. Settings can turn it off (Atlas-075)

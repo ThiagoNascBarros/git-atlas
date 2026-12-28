@@ -22,6 +22,8 @@ pub enum ThemeChoice {
 #[serde(default)]
 pub struct Settings {
     pub theme: ThemeChoice,
+    /// The icons of the buttons stay still.
+    pub reduce_motion: bool,
     /// `None` is the one the system finds.
     pub git_program: Option<PathBuf>,
 }
@@ -45,7 +47,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
         assert_eq!(Settings::load(&file).unwrap(), Settings::default());
-        let settings = Settings { theme: ThemeChoice::Dark, git_program: Some("/opt/git".into()) };
+        let settings = Settings {
+            theme: ThemeChoice::Dark,
+            reduce_motion: true,
+            git_program: Some("/opt/git".into()),
+        };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file).unwrap(), settings);
         std::fs::write(&file, r#"{"from_the_future": 1, "theme": "light"}"#).unwrap();

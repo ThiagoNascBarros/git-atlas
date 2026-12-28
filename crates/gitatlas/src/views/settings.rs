@@ -7,7 +7,7 @@ use gpui_kit::{
     TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Icon, StyledExt as _, button::Button, h_flex,
-        scroll::ScrollableElement as _, v_flex,
+        scroll::ScrollableElement as _, switch::Switch, v_flex,
     },
     div, img,
     prelude::FluentBuilder as _,
@@ -23,6 +23,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsEvent {
     Theme(ThemeChoice),
+    ReduceMotion(bool),
     /// The user wants to pick another `git` program.
     ChooseGit,
     /// Copy what a problem report needs.
@@ -115,7 +116,21 @@ impl SettingsView {
         let theme = choice("Tema", &themes, self.settings.theme, cx, |theme, cx| {
             cx.emit(SettingsEvent::Theme(theme));
         });
-        group(cx).child(row("Tema", "Vale para todas as janelas.", true, theme, cx))
+        let reduced = self.settings.reduce_motion;
+        let motion = Switch::new("reduce-motion")
+            .checked(reduced)
+            .accessibility_label("Reduzir movimento")
+            .on_click(cx.listener(|_, reduce: &bool, _, cx| {
+                cx.emit(SettingsEvent::ReduceMotion(*reduce));
+            }));
+        let note = "Os ícones dos botões param de se mover.";
+        group(cx).child(row("Tema", "Vale para todas as janelas.", false, theme, cx)).child(row(
+            "Reduzir movimento",
+            note,
+            true,
+            motion.into_any_element(),
+            cx,
+        ))
     }
 
     fn render_git(&self, cx: &mut Context<Self>) -> Div {
