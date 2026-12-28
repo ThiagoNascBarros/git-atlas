@@ -9,7 +9,7 @@ use gpui_kit::{
     px,
 };
 
-use super::{RepositoryEvent, RepositoryView};
+use super::RepositoryView;
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
@@ -43,10 +43,7 @@ impl RepositoryView {
     }
 
     fn set_as_tree(&mut self, as_tree: bool, cx: &mut Context<Self>) {
-        let mut layout = self.layout;
-        layout.files_as_tree = as_tree;
-        self.set_layout(layout, cx);
-        cx.emit(RepositoryEvent::Layout(layout));
+        self.change_layout(|layout| layout.files_as_tree = as_tree, cx);
     }
 
     fn render_side_tab(&self, tab: SideTab, cx: &mut Context<Self>) -> impl IntoElement + use<> {

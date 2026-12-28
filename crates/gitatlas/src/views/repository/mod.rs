@@ -1,6 +1,7 @@
 //! A repository: what can be done, its references, its history and its changes.
 
 pub mod details;
+pub mod diff;
 pub mod files;
 pub mod history;
 mod side;
@@ -12,8 +13,8 @@ use gitatlas_core::{
     vcs::git::{GitVersion, Status},
 };
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Pixels,
-    Render, Styled as _, Window,
+    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Pixels, Render, Styled as _, Window,
     component::{
         resizable::{ResizablePanel, ResizableState, h_resizable, resizable_panel, v_resizable},
         v_flex,
@@ -26,6 +27,7 @@ use gpui_kit::{
 pub use self::side::SideTab;
 use self::{
     details::DetailsView,
+    diff::DiffView,
     files::{FilesView, Section, SectionKind},
     history::HistoryView,
 };
@@ -53,6 +55,9 @@ pub struct RepositoryView {
     /// What no commit has yet.
     files: Entity<FilesView>,
     details: Entity<DetailsView>,
+    /// There is only a panel for it while a file is open.
+    diff: Entity<DiffView>,
+    shows_diff: bool,
     /// The version of a Git that is too old to write with.
     read_only: Option<GitVersion>,
     layout: Layout,
@@ -65,6 +70,17 @@ impl EventEmitter<RepositoryEvent> for RepositoryView {}
 impl RepositoryView {
     pub fn new(name: String, status: Status, layout: Layout, cx: &mut Context<Self>) -> Self {
         let as_tree = layout.files_as_tree;
+        let diff = cx.new(|cx| DiffView::new(layout.diff_split, cx));
+        cx.observe(&diff, |this, diff, cx| {
+            let is_open = diff.read(cx).source().is_some();
+            if is_open != this.shows_diff {
+                this.shows_diff = is_open;
+                // The state shares the height between the panels it knows: this is another set.
+                this.rows = cx.new(|_| ResizableState::default());
+                cx.notify();
+            }
+        })
+        .detach();
         let mut this = Self {
             name,
             status: Status::default(),
@@ -72,6 +88,8 @@ impl RepositoryView {
             side: SideTab::default(),
             files: cx.new(|cx| FilesView::new(as_tree, cx)),
             details: cx.new(|cx| DetailsView::new(as_tree, cx)),
+            diff,
+            shows_diff: false,
             read_only: None,
             layout,
             columns: cx.new(|_| ResizableState::default()),
@@ -106,6 +124,10 @@ impl RepositoryView {
         &self.details
     }
 
+    pub fn diff(&self) -> &Entity<DiffView> {
+        &self.diff
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -133,11 +155,32 @@ impl RepositoryView {
                     files.update(cx, |files, cx| files.set_as_tree(as_tree, cx));
                 }
             }
+            if layout.diff_split != self.layout.diff_split {
+                self.diff.update(cx, |diff, cx| diff.set_split(layout.diff_split, cx));
+            }
             self.layout = layout;
             // Forgets the sizes of now, so that the new ones are used.
             self.columns = cx.new(|_| ResizableState::default());
             self.rows = cx.new(|_| ResizableState::default());
             cx.notify();
+        }
+    }
+
+    /// A choice made in this repository that goes for all of them.
+    pub fn change_layout(&mut self, change: impl FnOnce(&mut Layout), cx: &mut Context<Self>) {
+        let mut layout = self.layout;
+        change(&mut layout);
+        self.set_layout(layout, cx);
+        cx.emit(RepositoryEvent::Layout(layout));
+    }
+
+    /// F8 and Shift+F8, as in Olaria.
+    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let is_step = keystroke.key == "f8" && !keystroke.modifiers.control;
+        if is_step && self.shows_diff {
+            self.diff.update(cx, |diff, cx| diff.step(!keystroke.modifiers.shift, cx));
+            cx.stop_propagation();
         }
     }
 
@@ -157,7 +200,9 @@ impl RepositoryView {
             layout.references = size(&self.columns, 0).unwrap_or(layout.references);
         }
         layout.changes = size(&self.columns, 2).unwrap_or(layout.changes);
-        layout.diff = size(&self.rows, 1).unwrap_or(layout.diff);
+        if self.shows_diff {
+            layout.diff = size(&self.rows, 1).unwrap_or(layout.diff);
+        }
         if layout != self.layout {
             self.layout = layout;
             cx.emit(RepositoryEvent::Layout(layout));
@@ -177,21 +222,23 @@ impl RepositoryView {
             .child(div().size_full().pr(gap).child(
                 card("references", "Referências", cx).child(empty("Nenhuma referência", cx)),
             ));
-        let graph = resizable_panel().child(div().size_full().pb(gap).child(
-            card("graph", "Histórico", cx).bg(colors(cx).editor).child(self.history.clone()),
-        ));
+        let is_open = self.shows_diff;
+        let graph =
+            resizable_panel().child(div().size_full().when(is_open, |it| it.pb(gap)).child(
+                card("graph", "Histórico", cx).bg(colors(cx).editor).child(self.history.clone()),
+            ));
         let diff = sized(self.layout.diff, Layout::DIFF, cx).child(
-            div().size_full().pt(gap).child(
-                card("diff", "Diferenças", cx)
-                    .child(empty("Escolha um arquivo para ver o que mudou.", cx)),
-            ),
+            div()
+                .size_full()
+                .pt(gap)
+                .child(card("diff", "Diferenças", cx).child(self.diff.clone())),
         );
         let center = v_resizable("center")
             .with_state(&self.rows)
             .with_handle_appearance(gap_handle())
             .on_resize(resized.clone())
             .child(graph)
-            .child(diff);
+            .when(is_open, |it| it.child(diff));
         let center = resizable_panel()
             .child(div().size_full().when(!narrow, |it| it.pl(gap)).pr(gap).child(center));
         let changes = sized(self.layout.changes, Layout::CHANGES, cx)
@@ -217,6 +264,7 @@ impl Render for RepositoryView {
         let narrow = Self::is_narrow(window, cx);
         v_flex()
             .size_full()
+            .on_key_down(cx.listener(Self::on_key))
             .child(self.render_toolbar(narrow, cx))
             .child(
                 div()

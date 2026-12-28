@@ -13,6 +13,22 @@ pub fn count(number: usize, one: &str, many: &str) -> String {
     }
 }
 
+/// `12 bytes`, `3,4 MB`.
+pub fn size(bytes: u64) -> String {
+    if bytes < 1000 {
+        return count(bytes as usize, "byte", "bytes");
+    }
+    let mut value = bytes as f64 / 1000.;
+    let mut units = ["KB", "MB", "GB"].into_iter().peekable();
+    // What would round to 1000 is already the next one.
+    while value >= 999.95 && units.len() > 1 {
+        value /= 1000.;
+        units.next();
+    }
+    let value = format!("{value:.1}").replace('.', ",");
+    format!("{} {}", value.trim_end_matches(",0"), units.next().unwrap_or_default())
+}
+
 /// How long ago, in a few letters: `2 h`, `ontem`, `3 dias`, `2 sem.` and then the date.
 pub fn ago(time: Timestamp, now: Timestamp) -> String {
     let minutes = now.duration_since(time).as_secs() / 60;

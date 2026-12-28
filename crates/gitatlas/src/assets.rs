@@ -64,12 +64,14 @@ app_icons! {
     Redo => "arrow-redo",
     Search => "search",
     Settings => "settings",
+    SplitHorizontal => "split-horizontal",
     SplitVertical => "split-vertical",
     Subtract => "subtract",
     Sun => "weather-sunny",
     Tag => "tag",
     Undo => "arrow-undo",
     Warning => "warning",
+    Whitespace => "text-paragraph",
 }
 
 /// GitAtlas's files and, where they are missing, the ones the kit's components use.

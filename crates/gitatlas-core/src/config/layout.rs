@@ -14,11 +14,19 @@ pub struct Layout {
     pub diff: f32,
     /// Files by folder, and not one after the other.
     pub files_as_tree: bool,
+    /// The two versions of a file side by side, and not one below the other.
+    pub diff_split: bool,
 }
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { references: 256., changes: 352., diff: 240., files_as_tree: false }
+        Self {
+            references: 256.,
+            changes: 352.,
+            diff: 240.,
+            files_as_tree: false,
+            diff_split: false,
+        }
     }
 }
 
@@ -39,6 +47,7 @@ impl Layout {
             changes: clamp(self.changes, Self::CHANGES, default.changes),
             diff: clamp(self.diff, Self::DIFF, default.diff),
             files_as_tree: self.files_as_tree,
+            diff_split: self.diff_split,
         }
     }
 

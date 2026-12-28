@@ -92,6 +92,9 @@ pub struct Colors {
     pub conflict: Hsla,
     /// Behind what a search found.
     pub found: Hsla,
+    /// Behind the words that came or left, inside a line that changed.
+    pub added_words: Hsla,
+    pub removed_words: Hsla,
 }
 
 fn hex(value: u32) -> Hsla {
@@ -121,6 +124,8 @@ static DARK: LazyLock<Colors> = LazyLock::new(|| Colors {
     danger: hex(0xF0716BFF),
     conflict: hex(0xEE8BC4FF),
     found: hex(0xE7B85047),
+    added_words: hex(0x4CC38A52),
+    removed_words: hex(0xF0716B52),
 });
 
 static LIGHT: LazyLock<Colors> = LazyLock::new(|| Colors {
@@ -146,6 +151,8 @@ static LIGHT: LazyLock<Colors> = LazyLock::new(|| Colors {
     danger: hex(0xBC2D28FF),
     conflict: hex(0xA02D7CFF),
     found: hex(0xC8910A42),
+    added_words: hex(0x1A744642),
+    removed_words: hex(0xBC2D2838),
 });
 
 /// The lines of the graph, in the order they get a color.

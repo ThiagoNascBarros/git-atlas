@@ -15,3 +15,5 @@
 - The history as a graph with every branch, remote branch and tag, and the local changes on top (Atlas-006)
 - Side panel with the local changes and the selected commit: message, author, date, hash to copy, parents to go
   to and the files, as a list or by folder (Atlas-007)
+- What changed in a file, in one column or side by side, with the changed words marked and syntax colors. Images,
+  binaries and huge files have their own way (Atlas-008)
