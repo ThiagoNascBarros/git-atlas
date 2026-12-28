@@ -1,11 +1,12 @@
 //! A repository: what can be done, its references, its history and its changes.
 
+pub mod history;
 mod status_bar;
 mod toolbar;
 
 use gitatlas_core::{
     config::{Layout, ThemeChoice},
-    vcs::git::{GitVersion, Repository, Status},
+    vcs::git::{GitVersion, Status},
 };
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Pixels,
@@ -19,6 +20,7 @@ use gpui_kit::{
     px,
 };
 
+use self::history::HistoryView;
 use super::widgets::{card, empty, gap_handle};
 use crate::theme::{colors, ui, ui_px};
 
@@ -36,8 +38,9 @@ pub enum RepositoryEvent {
 }
 
 pub struct RepositoryView {
-    repository: Repository,
+    name: String,
     status: Status,
+    history: Entity<HistoryView>,
     /// The version of a Git that is too old to write with.
     read_only: Option<GitVersion>,
     layout: Layout,
@@ -48,15 +51,11 @@ pub struct RepositoryView {
 impl EventEmitter<RepositoryEvent> for RepositoryView {}
 
 impl RepositoryView {
-    pub fn new(
-        repository: Repository,
-        status: Status,
-        layout: Layout,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(name: String, status: Status, layout: Layout, cx: &mut Context<Self>) -> Self {
         Self {
-            repository,
+            name,
             status,
+            history: cx.new(HistoryView::new),
             read_only: None,
             layout,
             columns: cx.new(|_| ResizableState::default()),
@@ -64,12 +63,12 @@ impl RepositoryView {
         }
     }
 
-    pub fn name(&self) -> String {
-        self.repository.name()
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
-    pub fn repository(&self) -> &Repository {
-        &self.repository
+    pub fn history(&self) -> &Entity<HistoryView> {
+        &self.history
     }
 
     pub fn set_read_only(&mut self, version: Option<GitVersion>, cx: &mut Context<Self>) {
@@ -128,9 +127,9 @@ impl RepositoryView {
             .child(div().size_full().pr(gap).child(
                 card("references", "Referências", cx).child(empty("Nenhuma referência", cx)),
             ));
-        let graph = resizable_panel().child(
-            div().size_full().pb(gap).child(card("graph", "Histórico", cx).bg(colors(cx).editor)),
-        );
+        let graph = resizable_panel().child(div().size_full().pb(gap).child(
+            card("graph", "Histórico", cx).bg(colors(cx).editor).child(self.history.clone()),
+        ));
         let diff = sized(self.layout.diff, Layout::DIFF, cx).child(
             div().size_full().pt(gap).child(
                 card("diff", "Diferenças", cx)

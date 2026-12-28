@@ -148,6 +148,20 @@ static LIGHT: LazyLock<Colors> = LazyLock::new(|| Colors {
     found: hex(0xC8910A42),
 });
 
+/// The lines of the graph, in the order they get a color.
+const LANES_DARK: [u32; 8] = [
+    0xA78BFAFF, 0x4FC3DCFF, 0xE7B850FF, 0xF082B4FF, 0x5CC98FFF, 0x7AA5FFFF, 0xF2935FFF, 0xB7CF5EFF,
+];
+const LANES_LIGHT: [u32; 8] = [
+    0x6D3FD1FF, 0x0E7690FF, 0x8C6200FF, 0xB52E77FF, 0x1C7A49FF, 0x2A5FC9FF, 0xB04A14FF, 0x5B6F10FF,
+];
+
+/// The color of a line of the graph. After the last one, it starts over.
+pub fn lane_color(lane: usize, cx: &App) -> Hsla {
+    let lanes = if is_dark(cx) { &LANES_DARK } else { &LANES_LIGHT };
+    hex(lanes[lane % lanes.len()])
+}
+
 pub fn is_dark(cx: &App) -> bool {
     cx.theme().mode.is_dark()
 }

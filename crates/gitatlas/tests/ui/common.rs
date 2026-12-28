@@ -10,7 +10,11 @@ use std::{
     time::Duration,
 };
 
-use gitatlas::{assets::Assets, views::repository::RepositoryView, workspace::Workspace};
+use gitatlas::{
+    assets::Assets,
+    views::repository::{RepositoryView, history::HistoryView},
+    workspace::Workspace,
+};
 use gitatlas_core::{
     config::{AppDirs, Startup},
     vcs::git::{Git, testing::Sandbox},
@@ -119,7 +123,12 @@ impl Ui {
 
     pub fn repository(&mut self) -> Option<Entity<RepositoryView>> {
         let workspace = self.workspace.clone();
-        self.with(|_, cx| workspace.read(cx).repository().cloned())
+        self.with(|_, cx| workspace.read(cx).repository(cx).cloned())
+    }
+
+    pub fn history(&mut self) -> Entity<HistoryView> {
+        let repository = self.repository().unwrap();
+        self.with(|_, cx| repository.read(cx).history().clone())
     }
 
     /// The temporary folder everything of this window is in.

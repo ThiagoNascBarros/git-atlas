@@ -2,17 +2,23 @@
 //! and configuration apply.
 
 mod error;
+mod graph;
+mod log;
 mod model;
 mod operation;
 mod parse;
+mod refs;
 mod repository;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 mod version;
 
 pub use error::GitError;
+pub use graph::{Edge, Graph, GraphRow};
+pub use log::{HistoryPage, HistoryReader};
 pub use model::*;
 pub use operation::{Operation, OperationKind};
+pub use refs::{LocalBranch, References, RemoteBranch, Tag};
 pub use repository::Repository;
 pub use version::{GitVersion, MIN_SUPPORTED};
 

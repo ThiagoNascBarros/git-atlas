@@ -10,7 +10,7 @@ fn is_dark(ui: &mut Ui) -> bool {
 
 fn layout(ui: &mut Ui) -> Layout {
     let workspace = ui.workspace.clone();
-    ui.with(|_, cx| workspace.read(cx).repository().unwrap().read(cx).layout())
+    ui.with(|_, cx| workspace.read(cx).repository(cx).unwrap().read(cx).layout())
 }
 
 #[test]
