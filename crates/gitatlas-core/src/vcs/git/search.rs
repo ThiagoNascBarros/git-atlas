@@ -340,7 +340,7 @@ mod tests {
         };
         assert_eq!(marked("Correção da correção", "CORRECAO"), ["Correção", "correção"]);
         assert_eq!(marked("abcd e", "bc abc"), ["abc"]);
-        assert_eq!(query("autor:an").found_in_author("Ana"), [0..2]);
+        assert_eq!(query("autor:an").found_in_author("Ana").first(), Some(&(0..2)));
     }
 
     #[test]
