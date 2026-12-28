@@ -17,3 +17,5 @@
   to and the files, as a list or by folder (Atlas-007)
 - What changed in a file, in one column or side by side, with the changed words marked and syntax colors. Images,
   binaries and huge files have their own way (Atlas-008)
+- Panel with every branch, remote branch and tag, in groups that close, with a filter and how far each branch is
+  from its server. A click goes to the commit (Atlas-009)

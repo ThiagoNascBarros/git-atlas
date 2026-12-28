@@ -8,7 +8,7 @@ mod settings;
 mod startup;
 
 pub use dirs::AppDirs;
-pub use layout::Layout;
+pub use layout::{ClosedGroups, Layout};
 pub use recent::{RecentEntry, RecentStore};
 pub use session::Session;
 pub use settings::{Settings, ThemeChoice};

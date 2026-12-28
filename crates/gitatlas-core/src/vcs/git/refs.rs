@@ -61,7 +61,9 @@ const FORMAT: &str = "--format=%(HEAD)%00%(refname)%00%(symref)%00%(objectname)%
 impl Repository {
     pub fn references(&self) -> Result<References, GitError> {
         let kinds = ["refs/heads", "refs/remotes", "refs/tags"];
-        let output = self.run(["for-each-ref", FORMAT].into_iter().chain(kinds))?;
+        // The last version first: it is the one people look for.
+        let arguments = ["for-each-ref", "--sort=-version:refname", FORMAT];
+        let output = self.run(arguments.into_iter().chain(kinds))?;
         // The name of a server may have a slash, so it does not end at the first one.
         let remotes = self.run(["remote"])?;
         let remotes = String::from_utf8_lossy(&remotes);
@@ -129,6 +131,9 @@ fn parse(text: &str, remotes: &str) -> References {
             }
         }
     }
+    // Only the tags have versions.
+    references.local.sort_by(|a, b| a.name.cmp(&b.name));
+    references.remote.sort_by(|a, b| (&a.remote, &a.name).cmp(&(&b.remote, &b.name)));
     references
 }
 
@@ -149,7 +154,8 @@ mod tests {
         assert_ne!(state, sandbox.repository.references_state().unwrap());
         sandbox.git(&["switch", "-q", "-c", "feature/x", "HEAD~1"]);
         sandbox.git(&["tag", "v1"]);
-        sandbox.git(&["tag", "-m", "Com mensagem", "v2"]);
+        sandbox.git(&["tag", "-m", "Com mensagem", "v10"]);
+        sandbox.git(&["tag", "v2"]);
 
         let references = sandbox.repository.references().unwrap();
         let names: Vec<_> = references.local.iter().map(|branch| branch.name.as_str()).collect();
@@ -159,6 +165,8 @@ mod tests {
         assert_eq!((main.ahead, main.behind, main.upstream_gone), (1, 0, false));
         assert_eq!(main.upstream.as_deref(), Some("origin/main"));
         assert_eq!(references.remote[0].full_name(), "origin/main");
+        let tags: Vec<_> = references.tags.iter().map(|tag| tag.name.as_str()).collect();
+        assert_eq!(tags, ["v10", "v2", "v1"]);
         // The tag with a message points to the same commit.
         assert_eq!(references.tags[0].hash, references.tags[1].hash);
         assert_eq!(references.head.as_ref(), Some(&references.local[0].hash));
