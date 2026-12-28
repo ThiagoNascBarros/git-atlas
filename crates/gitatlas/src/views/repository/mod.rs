@@ -1,5 +1,6 @@
 //! A repository: what can be done, its references, its history and its changes.
 
+pub mod commit_box;
 pub mod details;
 pub mod diff;
 pub mod files;
@@ -28,6 +29,7 @@ use gpui_kit::{
 
 pub use self::side::SideTab;
 use self::{
+    commit_box::CommitBox,
     details::DetailsView,
     diff::DiffView,
     files::{FilesView, Section, SectionKind},
@@ -60,6 +62,7 @@ pub struct RepositoryView {
     side: SideTab,
     /// What no commit has yet.
     files: Entity<FilesView>,
+    commit_box: Entity<CommitBox>,
     details: Entity<DetailsView>,
     /// There is only a panel for it while a file is open.
     diff: Entity<DiffView>,
@@ -102,6 +105,7 @@ impl RepositoryView {
             search: cx.new(|_| SearchView::default()),
             side: SideTab::default(),
             files: cx.new(|cx| FilesView::new(as_tree, cx)),
+            commit_box: cx.new(|_| CommitBox::default()),
             details: cx.new(|cx| DetailsView::new(as_tree, cx)),
             diff,
             shows_diff: false,
@@ -127,6 +131,7 @@ impl RepositoryView {
             .map(|(kind, files)| Section { kind, files: files.clone() });
         let sections = sections.collect();
         self.files.update(cx, |files, cx| files.set(sections, cx));
+        self.commit_box.update(cx, |it, cx| it.set_status(status.clone(), cx));
         self.status = status;
         cx.notify();
     }
@@ -137,6 +142,10 @@ impl RepositoryView {
 
     pub fn files(&self) -> &Entity<FilesView> {
         &self.files
+    }
+
+    pub fn commit_box(&self) -> &Entity<CommitBox> {
+        &self.commit_box
     }
 
     pub fn details(&self) -> &Entity<DetailsView> {

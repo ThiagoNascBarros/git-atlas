@@ -12,7 +12,7 @@ use gitatlas_core::{
     vcs::{
         engine::Engine,
         git::{
-            Canceller, Change, Changed, DiffSource, GitError, HistoryReader, References,
+            Canceller, Change, Changed, DiffSource, GitError, HistoryReader, Person, References,
             Repository, SearchQuery, Status, Watcher,
         },
     },
@@ -21,6 +21,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString
 
 use crate::views::repository::{
     RepositoryView, SideTab,
+    commit_box::{CommitBox, CommitEvent},
     details::{DetailsEvent, DetailsView},
     diff::{DiffContent, DiffPanelEvent, DiffView},
     files::{FilesEvent, FilesView, SectionKind},
@@ -155,6 +156,8 @@ impl RepositorySession {
             })
             .detach();
         }
+        let commit_box = view.read(cx).commit_box().clone();
+        cx.subscribe(&commit_box, Self::on_commit_event).detach();
         let diff = view.read(cx).diff().clone();
         cx.subscribe(&diff, Self::on_diff_event).detach();
         let search = view.read(cx).search().clone();
@@ -491,18 +494,72 @@ impl RepositorySession {
         act: impl FnOnce(&Engine) -> Result<(), GitError> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.operate_and(act, |_, _, _| {}, cx);
+    }
+
+    /// The same, and then tells whether it worked.
+    fn operate_and(
+        &mut self,
+        act: impl FnOnce(&Engine) -> Result<(), GitError> + Send + 'static,
+        then: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let engine = self.engine.clone();
         let done = cx.background_spawn(async move { act(&engine) });
         cx.spawn(async move |this, cx| {
             let done = done.await;
             this.update(cx, |this, cx| {
-                if let Err(error) = done {
-                    report(&error, cx);
+                if let Err(error) = &done {
+                    report(error, cx);
                 }
+                then(this, done.is_ok(), cx);
                 // The watcher would also tell, but later.
                 this.refresh(Changed::everything(), cx).detach();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    fn on_commit_event(
+        &mut self,
+        commit_box: Entity<CommitBox>,
+        event: &CommitEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            CommitEvent::Commit { message, amend } => {
+                let (message, amend) = (message.clone(), *amend);
+                self.operate_and(
+                    move |engine| engine.commit(&message, amend).map(|_| ()),
+                    move |_, is_done, cx| commit_box.update(cx, |it, cx| it.finished(is_done, cx)),
+                    cx,
+                );
+            }
+            CommitEvent::ReadLast => {
+                let repository = self.repository.clone();
+                let last = cx.background_spawn(async move { repository.last_message() });
+                cx.spawn(async move |_, cx| {
+                    if let Ok(last) = last.await {
+                        commit_box.update(cx, |it, cx| it.set_last(&last, cx));
+                    }
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// Who made the last commits may help with the next one, except who is making it.
+    fn show_people(&mut self, cx: &mut Context<Self>) {
+        let repository = self.repository.clone();
+        let people = self.history.read(cx).people();
+        let commit_box = self.view.read(cx).commit_box().clone();
+        let me = cx.background_spawn(async move { repository.identity() });
+        cx.spawn(async move |_, cx| {
+            let me = me.await;
+            let is_other = |person: &Person| me.as_ref().is_none_or(|me| me.email != person.email);
+            let people = people.into_iter().filter(is_other).collect();
+            commit_box.update(cx, |it, cx| it.set_people(people, cx));
         })
         .detach();
     }
@@ -557,6 +614,7 @@ impl RepositorySession {
                         it.select_first(cx);
                     }
                 });
+                this.show_people(cx);
             });
             if shown.is_err() {
                 return;
