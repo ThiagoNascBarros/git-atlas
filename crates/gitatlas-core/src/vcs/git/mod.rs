@@ -1,23 +1,30 @@
-//! Git, always through the `git` program installed on the system.
+//! Git, always through the `git` program installed on the system, so that the user's credentials
+//! and configuration apply.
 
+mod error;
+mod model;
+mod operation;
+mod parse;
+mod repository;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 mod version;
 
+pub use error::GitError;
+pub use model::*;
+pub use operation::{Operation, OperationKind};
+pub use repository::Repository;
 pub use version::{GitVersion, MIN_SUPPORTED};
 
-use std::{ffi::OsString, io, process::Command};
-
-#[derive(Debug, thiserror::Error)]
-pub enum GitError {
-    #[error("git was not found")]
-    NotFound,
-    #[error("git could not run: {0}")]
-    Io(io::Error),
-    #[error("git answered something unexpected: {0}")]
-    Unexpected(String),
-}
+use std::{
+    ffi::{OsStr, OsString},
+    io,
+    path::Path,
+    process::{Command, Output, Stdio},
+};
 
 /// The `git` program.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Git {
     program: OsString,
 }
@@ -33,17 +40,60 @@ impl Git {
         Self { program: program.into() }
     }
 
+    pub fn program(&self) -> &OsStr {
+        &self.program
+    }
+
     /// Runs `git version`. Blocks: never call it on the interface's thread.
     pub fn version(&self) -> Result<GitVersion, GitError> {
-        let output = Command::new(&self.program).arg("version").output().map_err(|error| {
-            match error.kind() {
-                io::ErrorKind::NotFound => GitError::NotFound,
-                _ => GitError::Io(error),
-            }
-        })?;
+        let output = Command::new(&self.program).arg("version").output().map_err(spawn_error)?;
         let text = String::from_utf8_lossy(&output.stdout);
         GitVersion::parse(&text).ok_or_else(|| GitError::Unexpected(text.trim().to_owned()))
     }
+
+    /// A command that asks nothing, runs no program the repository picked and takes paths as they
+    /// are written.
+    fn command(&self, folder: &Path) -> Command {
+        let mut command = Command::new(&self.program);
+        command
+            .current_dir(folder)
+            // A downloaded repository must not be able to pick a program to run just by being
+            // opened.
+            .args(["-c", "core.fsmonitor=false"])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            // Reading must not write in `.git`.
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            // Without this, a commit would open the terminal text editor in some cases.
+            .env("GIT_EDITOR", "true")
+            .stdin(Stdio::null());
+        // Left by who started the app, such as a hook, they would point to another repository.
+        for variable in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
+            command.env_remove(variable);
+        }
+        command
+    }
+}
+
+fn spawn_error(error: io::Error) -> GitError {
+    match error.kind() {
+        io::ErrorKind::NotFound => GitError::NotFound,
+        _ => GitError::Io(error),
+    }
+}
+
+fn check(output: io::Result<Output>) -> Result<Vec<u8>, GitError> {
+    let output = output.map_err(spawn_error)?;
+    match output.status.success() {
+        true => Ok(output.stdout),
+        false => Err(GitError::Failed(message(&output))),
+    }
+}
+
+fn message(output: &Output) -> String {
+    // Some errors, like "nothing to commit", go to standard output.
+    let text = if output.stderr.is_empty() { &output.stdout } else { &output.stderr };
+    String::from_utf8_lossy(text).trim().to_owned()
 }
 
 #[cfg(test)]

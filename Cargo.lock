@@ -2119,6 +2119,7 @@ dependencies = [
  "gpui-kit",
  "gpui_renderer_wgpu",
  "image",
+ "jiff 0.2.46",
  "tempfile",
 ]
 
@@ -2126,6 +2127,7 @@ dependencies = [
 name = "gitatlas-core"
 version = "0.1.0"
 dependencies = [
+ "jiff 0.2.46",
  "serde",
  "serde_json",
  "tempfile",

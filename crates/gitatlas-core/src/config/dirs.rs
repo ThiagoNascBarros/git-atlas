@@ -50,4 +50,8 @@ impl AppDirs {
     pub fn layout_file(&self) -> PathBuf {
         self.state.join("layout.json")
     }
+
+    pub fn recent_file(&self) -> PathBuf {
+        self.state.join("recent.json")
+    }
 }

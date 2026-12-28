@@ -78,7 +78,7 @@ The tests in `crates/gitatlas/tests` open the whole window without needing a scr
 screenshot of each step:
 
 ```bash
-GITATLAS_SHOTS=/tmp/gitatlas cargo test -p gitatlas --test window
+GITATLAS_SHOTS=/tmp/gitatlas cargo test -p gitatlas --test ui
 ```
 
 The project's rules are in the [constitution](CONSTITUTION.md). Branches, releases and how to send a

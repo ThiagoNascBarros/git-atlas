@@ -2,10 +2,12 @@
 
 mod dirs;
 mod layout;
+mod recent;
 mod settings;
 mod startup;
 
 pub use dirs::AppDirs;
 pub use layout::Layout;
+pub use recent::{RecentEntry, RecentStore};
 pub use settings::{Settings, ThemeChoice};
 pub use startup::Startup;

@@ -9,15 +9,25 @@ use gpui_kit::{
 };
 
 fn main() {
-    if std::env::args_os().nth(1).is_some_and(|argument| argument == "--version") {
-        println!("GitAtlas {}", env!("CARGO_PKG_VERSION"));
-        return;
+    let argument = std::env::args_os().nth(1);
+    match argument.as_ref().and_then(|argument| argument.to_str()) {
+        Some("--version" | "-V") => {
+            println!("GitAtlas {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Some("--help" | "-h") => {
+            println!("Uso: gitatlas [caminho]\n\nAbre o repositório que contém o caminho.");
+            return;
+        }
+        _ => {}
     }
     let Some(dirs) = AppDirs::from_env() else {
         eprintln!("O GitAtlas não encontrou a sua pasta pessoal: defina a variável HOME.");
         std::process::exit(1);
     };
-    let startup = Startup::load(dirs);
+    let mut startup = Startup::load(dirs);
+    // The app goes on after the terminal that started it changes folder.
+    startup.open = argument.map(|path| std::path::absolute(&path).unwrap_or(path.into()));
     gpui_kit::application().with_assets(Assets).run(move |cx| {
         if let Err(error) = gitatlas::init(cx) {
             eprintln!("O GitAtlas não conseguiu iniciar: {error:#}");

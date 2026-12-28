@@ -1,8 +1,6 @@
 //! GitAtlas's window without a screen.
 //!
 //! With `GITATLAS_SHOTS=folder`, each `shot` saves a PNG drawn by the real renderer.
-#![expect(clippy::unwrap_used, reason = "test helpers")]
-#![allow(dead_code, reason = "each test file uses some of the helpers")]
 
 use std::{
     fs,
@@ -11,10 +9,10 @@ use std::{
     time::Duration,
 };
 
-use gitatlas::{assets::Assets, workspace::Workspace};
+use gitatlas::{assets::Assets, views::repository::RepositoryView, workspace::Workspace};
 use gitatlas_core::{
     config::{AppDirs, Startup},
-    vcs::git::Git,
+    vcs::git::{Git, testing::Sandbox},
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Entity, HeadlessAppContext, MouseButton,
@@ -35,9 +33,23 @@ pub struct Ui {
     dir: tempfile::TempDir,
 }
 
+#[allow(dead_code, reason = "helpers for the tests to come")]
 impl Ui {
     pub fn new() -> Self {
         Self::open(tempfile::tempdir().unwrap(), Git::default(), WIDTH)
+    }
+
+    /// With a repository of one commit open.
+    pub fn with_repository() -> (Self, Sandbox) {
+        Self::with_repository_in(WIDTH)
+    }
+
+    pub fn with_repository_in(width: f32) -> (Self, Sandbox) {
+        let sandbox = Sandbox::new();
+        sandbox.commit("a.txt", "um\n", "Início");
+        let mut ui = Self::open(tempfile::tempdir().unwrap(), Git::default(), width);
+        ui.open_folder(sandbox.path());
+        (ui, sandbox)
     }
 
     /// Closes the window and opens another, as if the app had been closed and opened again.
@@ -49,6 +61,15 @@ impl Ui {
     }
 
     pub fn open(dir: tempfile::TempDir, git: Git, width: f32) -> Self {
+        Self::open_with(dir, git, width, None)
+    }
+
+    pub fn open_with(
+        dir: tempfile::TempDir,
+        git: Git,
+        width: f32,
+        folder: Option<PathBuf>,
+    ) -> Self {
         let shots = std::env::var_os("GITATLAS_SHOTS").map(PathBuf::from);
         let draws = shots.is_some();
         let mut cx = HeadlessAppContext::with_platform(
@@ -62,7 +83,8 @@ impl Ui {
         cx.allow_parking();
         cx.update(gitatlas::init).unwrap();
         let dirs = AppDirs::inside(dir.path());
-        let startup = Startup::load(dirs.clone());
+        let mut startup = Startup::load(dirs.clone());
+        startup.open = folder;
         let mut workspace = None;
         let window = cx
             .open_window(size(px(width), px(900.)), |window, cx| {
@@ -75,6 +97,18 @@ impl Ui {
             Self { cx, window: window.into(), workspace: workspace.unwrap(), dirs, shots, dir };
         ui.settle();
         ui
+    }
+
+    /// Opens this folder, as choosing it in the dialog does.
+    pub fn open_folder(&mut self, folder: &Path) {
+        let (workspace, folder) = (self.workspace.clone(), folder.to_path_buf());
+        self.with(|window, cx| workspace.update(cx, |it, cx| it.open(folder, window, cx)));
+        self.settle();
+    }
+
+    pub fn repository(&mut self) -> Option<Entity<RepositoryView>> {
+        let workspace = self.workspace.clone();
+        self.with(|_, cx| workspace.read(cx).repository().cloned())
     }
 
     /// The temporary folder everything of this window is in.
