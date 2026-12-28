@@ -10,7 +10,7 @@ use super::{HALF_GAP, RepositoryEvent, RepositoryView};
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
-    views::widgets::{icon_button, tool},
+    views::widgets::{changing_tool, icon_button},
 };
 
 impl RepositoryView {
@@ -19,14 +19,32 @@ impl RepositoryView {
         narrow: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let about = |verb: &str, next: &Option<String>| match next {
+            Some(label) => format!("{verb}: {label}"),
+            None => format!("Nada para {}", verb.to_lowercase()),
+        };
+        let undo = about("Desfazer", &self.next_undo);
+        let redo = about("Refazer", &self.next_redo);
         h_flex()
             .flex_none()
             .h(ui(40.))
             .px(ui(18.))
             .gap(ui(4.))
             .bg(colors(cx).panel)
-            .child(tool("undo", AppIcon::Undo, "Desfazer", !narrow).disabled(true))
-            .child(tool("redo", AppIcon::Redo, "Refazer", !narrow).disabled(true))
+            .child(
+                changing_tool("undo", AppIcon::Undo, "Desfazer", undo, "Ctrl+Z", !narrow)
+                    .disabled(self.next_undo.is_none())
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Undo))),
+            )
+            .child(
+                changing_tool("redo", AppIcon::Redo, "Refazer", redo, "Ctrl+Shift+Z", !narrow)
+                    .disabled(self.next_redo.is_none())
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Redo))),
+            )
+            .child(
+                icon_button("journal", AppIcon::History, "Diário de operações")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Journal))),
+            )
             .child(div().flex_1())
             .child(
                 h_flex()

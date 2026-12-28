@@ -72,6 +72,7 @@ pub struct RepositorySession {
     reading: Task<()>,
     reading_details: Task<()>,
     reading_diff: Task<()>,
+    reading_ways_back: Task<()>,
     /// Dropping it stops the search.
     searching: Task<()>,
     is_searching: bool,
@@ -178,6 +179,7 @@ impl RepositorySession {
             reading: Task::ready(()),
             reading_details: Task::ready(()),
             reading_diff: Task::ready(()),
+            reading_ways_back: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,
         };
@@ -437,6 +439,7 @@ impl RepositorySession {
 
     /// Looks at what may have changed and updates only what did.
     fn refresh(&mut self, changed: Changed, cx: &mut Context<Self>) -> Task<()> {
+        self.reading_ways_back = self.read_ways_back(cx);
         self.looks += 1;
         let look_number = self.looks;
         let (repository, known) = (self.repository.clone(), self.references_state.clone());

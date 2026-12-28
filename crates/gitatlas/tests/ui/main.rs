@@ -17,4 +17,5 @@ mod settings;
 mod stage;
 mod start;
 mod tabs;
+mod undo;
 mod window;
