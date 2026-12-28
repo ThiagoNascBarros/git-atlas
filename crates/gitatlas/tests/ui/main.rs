@@ -3,6 +3,7 @@
 #![expect(clippy::unwrap_used, reason = "tests")]
 
 mod avatars;
+mod blocks;
 mod common;
 mod details;
 mod diff;

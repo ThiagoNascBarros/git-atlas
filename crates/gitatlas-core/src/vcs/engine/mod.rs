@@ -21,7 +21,7 @@ use self::{
     journal::Journal,
     state::{Direction, State},
 };
-use super::git::{GitError, Repository};
+use super::git::{DiffSource, GitError, LineAction, Lines, Repository};
 
 pub use self::{
     journal::{Entry, EntryKind, Failure},
@@ -204,6 +204,39 @@ impl Engine {
                 let files = files.iter().map(PathBuf::as_path);
                 runner.run(arguments.into_iter().chain(files)).map(|_| ())
             })
+        })
+    }
+
+    /// Does it only to some lines of a file. `shown` is the patch they were chosen from: if the file
+    /// is not like that any more, nothing is done.
+    pub fn apply_lines(
+        &self,
+        source: &DiffSource,
+        action: LineAction,
+        shown: &str,
+        lines: &Lines,
+    ) -> Result<Entry, GitError> {
+        let path = source.change().path.clone();
+        let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+        let (verb, files) = match action {
+            LineAction::Stage => ("Preparar", vec![]),
+            LineAction::Unstage => ("Retirar", vec![]),
+            LineAction::Discard => ("Descartar", vec![path]),
+        };
+        self.perform(format!("{verb} parte de {name}"), &files, |runner| {
+            let reverse = action != LineAction::Stage;
+            let cut = runner.repository().cut_lines(source, shown, lines, reverse)?;
+            let Some(cut) = cut else { return Ok(()) };
+            // Whatever the configuration of the user, spaces count.
+            let mut arguments =
+                vec!["-c", "apply.ignoreWhitespace=no", "apply", "--whitespace=nowarn"];
+            if action != LineAction::Discard {
+                arguments.push("--cached");
+            }
+            if reverse {
+                arguments.push("--reverse");
+            }
+            runner.run_with(arguments, &cut).map(|_| ())
         })
     }
 

@@ -257,14 +257,22 @@ impl RepositorySession {
         event: &DiffPanelEvent,
         cx: &mut Context<Self>,
     ) {
-        match *event {
+        match event {
             DiffPanelEvent::Close => self.close_diff(cx),
             DiffPanelEvent::Split(split) => self.view.update(cx, |view, cx| {
-                view.change_layout(|layout| layout.diff_split = split, cx);
+                view.change_layout(|layout| layout.diff_split = *split, cx);
             }),
+            DiffPanelEvent::Apply { source, action, shown, lines } => {
+                let (source, action) = (source.clone(), *action);
+                let (shown, lines) = (shown.clone(), lines.clone());
+                let act = move |engine: &Engine| {
+                    engine.apply_lines(&source, action, &shown, &lines).map(|_| ())
+                };
+                self.operate(act, cx);
+            }
             DiffPanelEvent::IgnoreSpaces(ignore) => {
                 let source = self.diff.update(cx, |diff, cx| {
-                    diff.set_ignore_spaces(ignore, cx);
+                    diff.set_ignore_spaces(*ignore, cx);
                     diff.source().cloned()
                 });
                 if let Some(source) = source {

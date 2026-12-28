@@ -119,6 +119,14 @@ impl Repository {
         })
     }
 
+    /// The same patch that [`Self::file_diff`] gives with every space.
+    pub(super) fn whole_patch(&self, source: &DiffSource) -> Result<Vec<u8>, GitError> {
+        let (old, new) = self.sides(source)?;
+        let change = source.change();
+        let largest = self.size(&old, change).max(self.size(&new, change)).unwrap_or(0);
+        self.patch(source, false, largest <= WHOLE_FILE)
+    }
+
     fn patch(
         &self,
         source: &DiffSource,

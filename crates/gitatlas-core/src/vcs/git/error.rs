@@ -42,6 +42,8 @@ pub enum GitError {
     CopyGone,
     #[error("{0} não é um arquivo comum, então não há como guardar uma cópia dele.")]
     NotAFile(PathBuf),
+    #[error("{0} mudou. Confira as diferenças outra vez.")]
+    FileChanged(PathBuf),
     /// What Git said.
     #[error("{0}")]
     Failed(String),
@@ -64,6 +66,7 @@ impl GitError {
             Self::CannotUndo(_) => "cannot-undo",
             Self::CopyGone => "copy-gone",
             Self::NotAFile(_) => "not-a-file",
+            Self::FileChanged(_) => "file-changed",
             Self::Failed(_) => "git-failed",
         }
     }
