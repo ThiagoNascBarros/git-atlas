@@ -3,7 +3,10 @@
 mod status_bar;
 mod toolbar;
 
-use gitatlas_core::config::{Layout, ThemeChoice};
+use gitatlas_core::{
+    config::{Layout, ThemeChoice},
+    vcs::git::{GitVersion, Repository, Status},
+};
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Pixels,
     Render, Styled as _, Window,
@@ -32,6 +35,10 @@ pub enum RepositoryEvent {
 }
 
 pub struct RepositoryView {
+    repository: Repository,
+    status: Status,
+    /// The version of a Git that is too old to write with.
+    read_only: Option<GitVersion>,
     layout: Layout,
     columns: Entity<ResizableState>,
     rows: Entity<ResizableState>,
@@ -40,12 +47,33 @@ pub struct RepositoryView {
 impl EventEmitter<RepositoryEvent> for RepositoryView {}
 
 impl RepositoryView {
-    pub fn new(layout: Layout, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        repository: Repository,
+        status: Status,
+        layout: Layout,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
+            repository,
+            status,
+            read_only: None,
             layout,
             columns: cx.new(|_| ResizableState::default()),
             rows: cx.new(|_| ResizableState::default()),
         }
+    }
+
+    pub fn name(&self) -> String {
+        self.repository.name()
+    }
+
+    pub fn repository(&self) -> &Repository {
+        &self.repository
+    }
+
+    pub fn set_read_only(&mut self, version: Option<GitVersion>, cx: &mut Context<Self>) {
+        self.read_only = version;
+        cx.notify();
     }
 
     pub fn layout(&self) -> Layout {

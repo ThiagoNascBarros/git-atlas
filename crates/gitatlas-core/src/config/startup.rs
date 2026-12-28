@@ -1,4 +1,7 @@
-use std::{io, path::Path};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use super::{AppDirs, Layout, Settings};
 
@@ -8,6 +11,8 @@ pub struct Startup {
     pub dirs: AppDirs,
     pub settings: Settings,
     pub layout: Layout,
+    /// The folder asked for in the command line.
+    pub open: Option<PathBuf>,
     /// What could not be read. The defaults took its place.
     pub problems: Vec<String>,
 }
@@ -17,7 +22,7 @@ impl Startup {
         let mut problems = Vec::new();
         let settings = or_default(Settings::load, &dirs.settings_file(), &mut problems);
         let layout = or_default(Layout::load, &dirs.layout_file(), &mut problems);
-        Self { dirs, settings, layout, problems }
+        Self { dirs, settings, layout, open: None, problems }
     }
 }
 

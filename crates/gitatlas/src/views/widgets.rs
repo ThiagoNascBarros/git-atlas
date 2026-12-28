@@ -3,13 +3,16 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, Axis, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement,
-    Role, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
+    AnyElement, App, Axis, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement, Role, SharedString, StatefulInteractiveElement as _, Styled,
+    TestSupportExt as _,
     base::{ResizeHandleRenderer, ResizeHandleState},
     component::{
         Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
-        h_flex, v_flex,
+        h_flex,
+        notification::{Notification, NotificationType},
+        v_flex,
     },
     div,
     prelude::FluentBuilder as _,
@@ -109,5 +112,39 @@ pub fn gap_handle() -> ResizeHandleRenderer {
                 .into_any_element(),
         };
         Some(element)
+    })
+}
+
+/// The keys of a shortcut, each one in its little box.
+pub fn keys(names: &'static [&'static str], color: Hsla) -> Div {
+    h_flex().flex_none().gap(ui(3.)).children(names.iter().map(|name| {
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .min_w(ui(18.))
+            .h(ui(18.))
+            .px(ui(5.))
+            .rounded(px(4.))
+            .border_1()
+            .border_b_2()
+            .border_color(color.opacity(0.4))
+            .text_size(ui(10.))
+            .line_height(ui(10.))
+            .child(*name)
+    }))
+}
+
+/// A message over the window. Assistive technology reads it as it comes.
+pub fn toast(kind: NotificationType, text: impl Into<SharedString>) -> Notification {
+    let text = text.into();
+    Notification::new().with_type(kind).content(move |_, _, _| {
+        div()
+            .id("toast-text")
+            .role(Role::Status)
+            .aria_label(text.clone())
+            .child(text.clone())
+            .test_support()
+            .into_any_element()
     })
 }

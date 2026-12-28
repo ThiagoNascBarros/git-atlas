@@ -1,12 +1,7 @@
 //! The window: panels, theme and what it remembers (Atlas-002).
 
-mod common;
-
-use common::Ui;
-use gitatlas_core::{
-    config::{Layout, Settings, Startup, ThemeChoice},
-    vcs::git::Git,
-};
+use crate::common::Ui;
+use gitatlas_core::config::{Layout, Settings, Startup, ThemeChoice};
 use gpui_kit::{component::ActiveTheme as _, point, px};
 
 fn is_dark(ui: &mut Ui) -> bool {
@@ -15,12 +10,12 @@ fn is_dark(ui: &mut Ui) -> bool {
 
 fn layout(ui: &mut Ui) -> Layout {
     let workspace = ui.workspace.clone();
-    ui.with(|_, cx| workspace.read(cx).repository().read(cx).layout())
+    ui.with(|_, cx| workspace.read(cx).repository().unwrap().read(cx).layout())
 }
 
 #[test]
 fn panels_have_the_sizes_of_the_design() {
-    let mut ui = Ui::new();
+    let (mut ui, _sandbox) = Ui::with_repository();
     let references = ui.bounds("Referências");
     let graph = ui.bounds("Histórico");
     let changes = ui.bounds("Alterações");
@@ -33,7 +28,7 @@ fn panels_have_the_sizes_of_the_design() {
 
 #[test]
 fn a_panel_keeps_the_size_it_was_given() {
-    let mut ui = Ui::new();
+    let (mut ui, sandbox) = Ui::with_repository();
     let edge = ui.bounds("Referências").right() + px(3.);
     ui.drag(point(edge, px(400.)), point(edge + px(60.), px(400.)));
     assert_eq!(ui.bounds("Referências").size.width, px(316.));
@@ -43,15 +38,15 @@ fn a_panel_keeps_the_size_it_was_given() {
     assert_eq!((changed.references, changed.diff), (316., 340.));
 
     let mut ui = ui.reopen();
+    ui.open_folder(sandbox.path());
     assert_eq!(layout(&mut ui), changed);
     assert_eq!(ui.bounds("Referências").size.width, px(316.));
 }
 
 #[test]
 fn a_narrow_window_leaves_the_references_out() {
-    let open = |width| Ui::open(tempfile::tempdir().unwrap(), Git::default(), width);
-    assert!(open(1120.).shows("Referências"));
-    let mut ui = open(900.);
+    assert!(Ui::with_repository_in(1120.).0.shows("Referências"));
+    let (mut ui, _sandbox) = Ui::with_repository_in(900.);
     assert!(!ui.shows("Referências"));
     assert_eq!(ui.bounds("Histórico").left(), px(8.));
     assert_eq!(ui.bounds("Alterações").right(), px(892.));
@@ -61,7 +56,7 @@ fn a_narrow_window_leaves_the_references_out() {
 
 #[test]
 fn the_theme_follows_the_status_bar_and_is_remembered() {
-    let mut ui = Ui::new();
+    let (mut ui, sandbox) = Ui::with_repository();
     let settings = |ui: &Ui| Settings::load(&ui.dirs.settings_file()).unwrap();
     assert_eq!(settings(&ui).theme, ThemeChoice::System);
     let (before, after, choice) = match is_dark(&mut ui) {
@@ -72,6 +67,7 @@ fn the_theme_follows_the_status_bar_and_is_remembered() {
     assert!(ui.shows(after));
     assert_eq!(settings(&ui).theme, choice);
     let mut ui = ui.reopen();
+    ui.open_folder(sandbox.path());
     assert!(ui.shows(after));
 }
 
