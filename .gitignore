@@ -1,0 +1,12 @@
+# Internal documents, kept only on the local machine
+/specs/
+
+# Rust
+/target/
+
+# Personal editor and tool settings
+.vs/
+.vscode/
+.idea/
+.claude/settings.local.json
+.claude/worktrees/

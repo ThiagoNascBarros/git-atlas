@@ -1,0 +1,66 @@
+//! Icons, fonts and images embedded in the executable.
+
+use std::borrow::Cow;
+
+use gpui_kit::{App, AssetSource, Result, SharedString, component::IconNamed};
+
+/// The brand's symbol, a path for [`gpui_kit::img`].
+pub const SYMBOL: &str = "brand/icon.png";
+
+macro_rules! app_icons {
+    ($($name:ident => $file:literal,)*) => {
+        /// GitAtlas's Fluent icons. The color comes from the surrounding text.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum AppIcon { $($name,)* }
+
+        impl IconNamed for AppIcon {
+            fn path(self) -> SharedString {
+                match self { $(Self::$name => concat!("icons/fluent-", $file, ".svg").into(),)* }
+            }
+        }
+
+        const FILES: &[(&str, &[u8])] = &[
+            (SYMBOL, include_bytes!("../assets/icon.png")),
+            $((
+                concat!("icons/fluent-", $file, ".svg"),
+                include_bytes!(concat!("../assets/icons/fluent-", $file, ".svg")),
+            ),)*
+        ];
+    };
+}
+
+app_icons! {
+    Branch => "branch",
+    Checkmark => "checkmark-circle",
+    Error => "error-circle",
+    Warning => "warning",
+}
+
+/// GitAtlas's files and, where they are missing, the ones the kit's components use.
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match FILES.iter().find(|(name, _)| *name == path) {
+            Some((_, bytes)) => Ok(Some(Cow::Borrowed(bytes))),
+            None => gpui_kit::assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut names = gpui_kit::assets::Assets.list(path)?;
+        names.extend(
+            FILES.iter().filter(|(name, _)| name.starts_with(path)).map(|(name, _)| (*name).into()),
+        );
+        Ok(names)
+    }
+}
+
+pub fn load_fonts(cx: &App) -> Result<()> {
+    cx.text_system().add_fonts(vec![
+        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-SemiBold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/CascadiaCode-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/CascadiaCode-Bold.ttf")),
+    ])
+}
