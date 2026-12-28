@@ -9,6 +9,7 @@ mod operation;
 mod parse;
 mod refs;
 mod repository;
+mod show;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 mod version;
@@ -20,6 +21,7 @@ pub use model::*;
 pub use operation::{Operation, OperationKind};
 pub use refs::{LocalBranch, References, RemoteBranch, Tag};
 pub use repository::Repository;
+pub use show::CommitDetails;
 pub use version::{GitVersion, MIN_SUPPORTED};
 
 use std::{

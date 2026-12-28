@@ -1,0 +1,213 @@
+//! What the selected commit is: its message, who made it, where it came from and its files.
+
+use gitatlas_core::vcs::git::CommitDetails;
+use gpui_kit::{
+    AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window,
+    component::{
+        ActiveTheme as _, StyledExt as _, WindowExt as _,
+        button::{Button, ButtonVariants as _},
+        h_flex,
+        notification::NotificationType,
+        v_flex,
+    },
+    div,
+    prelude::FluentBuilder as _,
+    relative,
+};
+use jiff::{Timestamp, tz::TimeZone};
+
+use super::files::{FilesView, Section, SectionKind};
+use crate::{
+    assets::AppIcon,
+    text::ago,
+    theme::{colors, ui},
+    views::widgets::{empty, icon_button, toast},
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetailsEvent {
+    /// Go to another commit, by its hash.
+    GoTo(String),
+}
+
+pub struct DetailsView {
+    details: Option<CommitDetails>,
+    files: Entity<FilesView>,
+}
+
+impl EventEmitter<DetailsEvent> for DetailsView {}
+
+impl DetailsView {
+    pub fn new(as_tree: bool, cx: &mut Context<Self>) -> Self {
+        Self { details: None, files: cx.new(|cx| FilesView::new(as_tree, cx)) }
+    }
+
+    pub fn details(&self) -> Option<&CommitDetails> {
+        self.details.as_ref()
+    }
+
+    pub fn files(&self) -> &Entity<FilesView> {
+        &self.files
+    }
+
+    pub fn set(&mut self, details: Option<CommitDetails>, cx: &mut Context<Self>) {
+        let files = details
+            .as_ref()
+            .map(|details| Section { kind: SectionKind::Commit, files: details.files.clone() });
+        self.files.update(cx, |it, cx| {
+            it.unselect(cx);
+            it.set(files.into_iter().collect(), cx);
+        });
+        self.details = details;
+        cx.notify();
+    }
+
+    fn copy_hash(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(details) = &self.details {
+            cx.write_to_clipboard(ClipboardItem::new_string(details.commit.hash.clone()));
+            window.push_notification(toast(NotificationType::Success, "Hash copiado"), cx);
+        }
+    }
+
+    fn render_about(
+        &self,
+        details: &CommitDetails,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let secondary = colors(cx).secondary;
+        let commit = &details.commit;
+        let body = details.message.split_once('\n').map(|(_, body)| body.trim());
+        let body = body
+            .filter(|body| !body.is_empty())
+            .map(|body| div().text_color(secondary).child(SharedString::from(body.to_owned())));
+        let mono = cx.theme().mono_font_family.clone();
+        let when = commit.time.to_zoned(TimeZone::system()).strftime("%d/%m/%Y, %H:%M").to_string();
+        // Someone else may have put it where it is, as in a rebase or a merge on the server.
+        let committer = (details.committer != commit.author)
+            .then(|| field("Gravado por", details.committer.clone(), cx));
+        let parents: Vec<_> = commit
+            .parents
+            .iter()
+            .enumerate()
+            .map(|(index, parent)| {
+                let short = parent.get(..7).unwrap_or(parent).to_owned();
+                let parent = parent.clone();
+                Button::new(("parent", index))
+                    .link()
+                    .label(short.clone())
+                    .accessibility_label(format!("Ir para o pai {short}"))
+                    .tooltip("Ir para este commit")
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(DetailsEvent::GoTo(parent.clone()));
+                    }))
+            })
+            .collect();
+        v_flex()
+            .p(ui(12.))
+            .gap(ui(12.))
+            .child(
+                div()
+                    .id("commit-subject")
+                    .role(Role::Heading)
+                    .aria_label(commit.subject.clone())
+                    .text_size(ui(15.))
+                    .line_height(ui(20.))
+                    .font_semibold()
+                    .child(commit.subject.clone())
+                    .test_support(),
+            )
+            .children(body)
+            .child(
+                h_flex()
+                    .gap(ui(8.))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().child(commit.author.clone()))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(ui(12.))
+                                    .text_color(secondary)
+                                    .child(commit.email.clone()),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_none()
+                            .items_end()
+                            .text_color(secondary)
+                            .child(ago(commit.time, Timestamp::now()))
+                            .child(div().text_size(ui(12.)).child(when)),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap(ui(4.))
+                    .children(committer)
+                    .child(
+                        field("Hash", "", cx)
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .child(commit.short_hash().to_owned()),
+                            )
+                            .child(
+                                icon_button("copy-hash", AppIcon::Copy, "Copiar hash").on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.copy_hash(window, cx);
+                                    }),
+                                ),
+                            ),
+                    )
+                    .when(!parents.is_empty(), |list| {
+                        let name = if parents.len() == 1 { "Pai" } else { "Pais" };
+                        list.child(
+                            field(name, "", cx)
+                                .child(h_flex().gap(ui(10.)).font_family(mono).children(parents)),
+                        )
+                    }),
+            )
+    }
+}
+
+fn field(name: &'static str, value: impl Into<SharedString>, cx: &gpui_kit::App) -> gpui_kit::Div {
+    h_flex()
+        .min_h(ui(24.))
+        .gap(ui(8.))
+        .child(div().flex_none().w(ui(80.)).text_color(colors(cx).secondary).child(name))
+        .child(value.into())
+}
+
+impl Render for DetailsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(details) = &self.details else {
+            return empty("Escolha um commit no histórico.", cx).into_any_element();
+        };
+        let border = colors(cx).border;
+        v_flex()
+            .size_full()
+            .child(
+                // A long message scrolls, so that the files are always in sight.
+                div()
+                    .id("commit-about")
+                    .flex_none()
+                    .max_h(relative(0.6))
+                    .overflow_y_scroll()
+                    .child(self.render_about(details, cx)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .pt(ui(6.))
+                    .border_t_1()
+                    .border_color(border)
+                    .child(self.files.clone()),
+            )
+            .into_any_element()
+    }
+}

@@ -18,7 +18,7 @@ fn panels_have_the_sizes_of_the_design() {
     let (mut ui, _sandbox) = Ui::with_repository();
     let references = ui.bounds("Referências");
     let graph = ui.bounds("Histórico");
-    let changes = ui.bounds("Alterações");
+    let changes = ui.bounds("Painel do commit");
     assert_eq!((references.left(), references.size.width), (px(8.), px(256.)));
     assert_eq!(graph.left() - references.right(), px(6.));
     assert_eq!(changes.size.width, px(352.));
@@ -49,7 +49,7 @@ fn a_narrow_window_leaves_the_references_out() {
     let (mut ui, _sandbox) = Ui::with_repository_in(900.);
     assert!(!ui.shows("Referências"));
     assert_eq!(ui.bounds("Histórico").left(), px(8.));
-    assert_eq!(ui.bounds("Alterações").right(), px(892.));
+    assert_eq!(ui.bounds("Painel do commit").right(), px(892.));
     assert!(ui.bounds("Histórico").size.width > px(400.));
     ui.shot("janela-estreita");
 }
