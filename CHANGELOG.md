@@ -25,3 +25,5 @@
   list, and only what changed is read again (Atlas-011)
 - Each author has a circle with their initial and a color, in the graph and in the commit. Settings can allow photos
   from Gravatar and GitHub, which stay on the disk (Atlas-012)
+- Engine for what changes a repository: one write at a time, a journal of the exact commands, errors with a stable
+  code, and the way back from each action (Atlas-013)
