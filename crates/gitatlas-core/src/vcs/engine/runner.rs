@@ -40,7 +40,17 @@ impl<'a> Runner<'a> {
         &mut self,
         arguments: impl IntoIterator<Item = S>,
     ) -> Result<Vec<u8>, GitError> {
-        self.start(arguments, None)
+        self.start(self.repository.command(), arguments, None)
+    }
+
+    /// Runs a command that takes patterns in place of paths, as `git stash` does by itself.
+    pub fn run_with_patterns<S: AsRef<OsStr>>(
+        &mut self,
+        arguments: impl IntoIterator<Item = S>,
+    ) -> Result<Vec<u8>, GitError> {
+        let mut command = self.repository.command();
+        command.env("GIT_LITERAL_PATHSPECS", "0");
+        self.start(command, arguments, None)
     }
 
     /// Runs with this in the standard input.
@@ -49,15 +59,15 @@ impl<'a> Runner<'a> {
         arguments: impl IntoIterator<Item = S>,
         input: &[u8],
     ) -> Result<Vec<u8>, GitError> {
-        self.start(arguments, Some(input))
+        self.start(self.repository.command(), arguments, Some(input))
     }
 
     fn start<S: AsRef<OsStr>>(
         &mut self,
+        mut command: std::process::Command,
         arguments: impl IntoIterator<Item = S>,
         input: Option<&[u8]>,
     ) -> Result<Vec<u8>, GitError> {
-        let mut command = self.repository.command();
         command.args(arguments);
         let line = command.get_args().fold("git".to_owned(), |line, argument| {
             line + " " + &quoted(&argument.to_string_lossy())

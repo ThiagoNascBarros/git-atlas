@@ -8,6 +8,8 @@ mod settings;
 mod start;
 mod tabs;
 
+use std::cell::Cell;
+
 use gitatlas_core::{
     config::{AppDirs, Layout, RecentStore, Settings, Startup, ThemeChoice},
     vcs::{
@@ -40,6 +42,7 @@ use crate::{
         repository::{RepositoryEvent, RepositoryView},
         settings::SettingsView,
         start::StartView,
+        stash_form::{StashForm, StashFormEvent},
         tabs::TabsView,
         widgets::icon_button,
     },
@@ -203,6 +206,7 @@ impl Workspace {
             RepositoryEvent::Settings => self.open_settings(window, cx),
             RepositoryEvent::Undo => self.go(Direction::Back, cx),
             RepositoryEvent::Redo => self.go(Direction::Forward, cx),
+            RepositoryEvent::Stash => self.ask_stash(window, cx),
             RepositoryEvent::Journal => self.show_journal(window, cx),
             RepositoryEvent::Theme(choice) => self.set_theme(choice, window, cx),
         }
@@ -215,6 +219,25 @@ impl Workspace {
         {
             session.clone().update(cx, |it, cx| it.go(direction, cx));
         }
+    }
+
+    fn ask_stash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session().cloned() else { return };
+        let selected = session.read(cx).selected_files(cx);
+        let form = cx.new(|cx| StashForm::new(selected, window, cx));
+        cx.subscribe_in(&form, window, move |_, _, event, window, cx| {
+            let StashFormEvent::Stash { message, new_files, chosen } = event.clone();
+            session.update(cx, |it, cx| it.stash(message, new_files, chosen, cx));
+            window.close_dialog(cx);
+        })
+        .detach();
+        let is_first = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if is_first.replace(false) {
+                form.update(cx, |form, cx| form.focus(window, cx));
+            }
+            dialog.w(ui_px(440., cx)).title("Guardar alterações para depois").child(form.clone())
+        });
     }
 
     fn show_journal(&mut self, window: &mut Window, cx: &mut Context<Self>) {

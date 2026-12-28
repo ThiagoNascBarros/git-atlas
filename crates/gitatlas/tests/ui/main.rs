@@ -16,6 +16,7 @@ mod search;
 mod settings;
 mod stage;
 mod start;
+mod stash;
 mod tabs;
 mod undo;
 mod window;

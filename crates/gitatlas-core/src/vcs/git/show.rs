@@ -15,6 +15,9 @@ pub struct CommitDetails {
     pub message: String,
     /// Compared with the first parent.
     pub files: Vec<Change>,
+    pub is_stash: bool,
+    /// Of a stash, the commit with the files that Git did not know. They are in `files` too.
+    pub new_files: Option<String>,
 }
 
 impl Repository {
@@ -34,7 +37,30 @@ impl Repository {
             hash,
         ])?;
         details.files = parse_name_status(&files);
+        self.add_stashed(&mut details)?;
         Ok(details)
+    }
+
+    /// A stash has other commits inside, that only make sense with it.
+    fn add_stashed(&self, details: &mut CommitDetails) -> Result<(), GitError> {
+        let is_stash = details.commit.parents.len() > 1
+            && self.stashes()?.iter().any(|stash| stash.hash == details.commit.hash);
+        if !is_stash {
+            return Ok(());
+        }
+        details.is_stash = true;
+        let inner = details.commit.parents.split_off(1);
+        let message = super::stash::describe(&details.message).1;
+        details.commit.subject = message.clone();
+        details.message = message;
+        if let Some(new) = inner.get(1) {
+            let paths = self.paths(["ls-tree", "-r", "--name-only", "-z", new])?;
+            let change = |path| Change { path, original: None, kind: ChangeKind::Untracked };
+            details.files.extend(paths.into_iter().map(change));
+            details.files.sort_by(|a, b| a.path.cmp(&b.path));
+            details.new_files = Some(new.clone());
+        }
+        Ok(())
     }
 }
 
@@ -50,7 +76,22 @@ fn parse(text: &str) -> Option<CommitDetails> {
     let message = fields.next()?.trim().to_owned();
     let commit = Commit { hash, parents, author, email, time, subject };
     let files = Vec::new();
-    Some(CommitDetails { commit, committer, committed, message, files })
+    Some(CommitDetails {
+        commit,
+        committer,
+        committed,
+        message,
+        files,
+        is_stash: false,
+        new_files: None,
+    })
+}
+
+/// Paths that end with zeros.
+pub(super) fn parse_paths(output: &[u8]) -> Vec<PathBuf> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+    let paths = output.split(|byte| *byte == 0).filter(|path| !path.is_empty());
+    paths.map(|path| OsStr::from_bytes(path).into()).collect()
 }
 
 /// Reads `--name-status -z`: a letter, then one path, or two for a rename.

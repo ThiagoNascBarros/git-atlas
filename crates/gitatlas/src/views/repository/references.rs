@@ -2,7 +2,10 @@
 
 use std::ops::Range;
 
-use gitatlas_core::{config::ClosedGroups, vcs::git::References};
+use gitatlas_core::{
+    config::ClosedGroups,
+    vcs::git::{References, Stash},
+};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
@@ -11,6 +14,7 @@ use gpui_kit::{
     component::{
         Icon, StyledExt as _, h_flex,
         input::{Input, InputEvent, InputState},
+        menu::{ContextMenuExt as _, PopupMenuItem},
         scroll::ScrollableElement as _,
         tooltip::Tooltip,
         v_flex,
@@ -20,6 +24,7 @@ use gpui_kit::{
     px, uniform_list,
 };
 
+use super::StashAction;
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
@@ -33,16 +38,18 @@ pub enum Group {
     Local,
     Remote,
     Tags,
+    Stashes,
 }
 
 impl Group {
-    const ALL: [Self; 3] = [Self::Local, Self::Remote, Self::Tags];
+    const ALL: [Self; 4] = [Self::Local, Self::Remote, Self::Tags, Self::Stashes];
 
     fn title(self) -> &'static str {
         match self {
             Self::Local => "Locais",
             Self::Remote => "Remotos",
             Self::Tags => "Tags",
+            Self::Stashes => "Stashes",
         }
     }
 
@@ -51,6 +58,7 @@ impl Group {
             Self::Local => AppIcon::Desktop,
             Self::Remote => AppIcon::Globe,
             Self::Tags => AppIcon::Tag,
+            Self::Stashes => AppIcon::Archive,
         }
     }
 
@@ -59,6 +67,7 @@ impl Group {
             Self::Local => closed.local,
             Self::Remote => closed.remote,
             Self::Tags => closed.tags,
+            Self::Stashes => closed.stashes,
         }
     }
 
@@ -67,6 +76,7 @@ impl Group {
             Self::Local => &mut closed.local,
             Self::Remote => &mut closed.remote,
             Self::Tags => &mut closed.tags,
+            Self::Stashes => &mut closed.stashes,
         };
         *group = !*group;
     }
@@ -76,6 +86,8 @@ impl Group {
 pub enum ReferencesEvent {
     /// Show a commit, by its hash.
     GoTo(String),
+    /// Do this with a stash, by its hash.
+    Stash(StashAction, String),
     /// The user opened or closed a group.
     Closed(ClosedGroups),
 }
@@ -93,6 +105,11 @@ struct Item {
 }
 
 impl Item {
+    /// What tells it from the others of its group: two stashes may have the same message.
+    fn key(&self, group: Group) -> &str {
+        if group == Group::Stashes { &self.hash } else { &self.name }
+    }
+
     /// The folders, with the last slash, and what comes after them.
     fn parts(&self) -> (&str, &str) {
         self.name.split_at(self.name.rfind('/').map_or(0, |slash| slash + 1))
@@ -149,6 +166,14 @@ fn items(references: &References, group: Group) -> Vec<Item> {
             };
             references.tags.iter().map(|it| item(&it.name, &it.hash)).collect()
         }
+        Group::Stashes => {
+            let item = |stash: &Stash| Item {
+                name: stash.message.clone(),
+                hash: stash.hash.clone(),
+                ..Item::default()
+            };
+            references.stashes.iter().map(item).collect()
+        }
     }
 }
 
@@ -182,6 +207,7 @@ pub struct ReferencesView {
     references: References,
     closed: ClosedGroups,
     rows: Vec<Row>,
+    is_read_only: bool,
     /// The group and the name. Without a name, it is the title of the group.
     selected: Option<(Group, Option<String>)>,
     /// Made when it is first drawn, because it needs the window.
@@ -198,11 +224,17 @@ impl ReferencesView {
             references: References::default(),
             closed,
             rows: rows(&References::default(), closed, ""),
+            is_read_only: false,
             selected: None,
             query: None,
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
         }
+    }
+
+    pub fn set_read_only(&mut self, is_read_only: bool, cx: &mut Context<Self>) {
+        self.is_read_only = is_read_only;
+        cx.notify();
     }
 
     pub fn references(&self) -> &References {
@@ -239,7 +271,7 @@ impl ReferencesView {
         match self.rows.get(row) {
             Some(Row::Title(group, ..)) => self.selected = Some((*group, None)),
             Some(Row::Item(group, item)) => {
-                self.selected = Some((*group, Some(item.name.clone())));
+                self.selected = Some((*group, Some(item.key(*group).to_owned())));
                 cx.emit(ReferencesEvent::GoTo(item.hash.clone()));
             }
             None => return,
@@ -255,7 +287,7 @@ impl ReferencesView {
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let current = self.rows.iter().position(|row| match row {
             Row::Title(group, ..) => self.is_selected(*group, None),
-            Row::Item(group, item) => self.is_selected(*group, Some(&item.name)),
+            Row::Item(group, item) => self.is_selected(*group, Some(item.key(*group))),
         });
         let last = self.rows.len().saturating_sub(1);
         match (event.keystroke.key.as_str(), current) {
@@ -339,11 +371,15 @@ impl ReferencesView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = colors(cx);
-        let (folder, name) = item.parts();
+        let (folder, name) = match group {
+            Group::Stashes => ("", item.name.as_str()),
+            _ => item.parts(),
+        };
         let (folder, name) = (SharedString::from(folder.to_owned()), name.to_owned());
-        let is_selected = self.is_selected(group, Some(&item.name));
+        let is_selected = self.is_selected(group, Some(item.key(group)));
         let icon = match group {
             Group::Tags => AppIcon::Tag,
+            Group::Stashes => AppIcon::Archive,
             _ if item.is_current => AppIcon::Checkmark,
             _ => AppIcon::Branch,
         };
@@ -361,10 +397,13 @@ impl ReferencesView {
             Some(note) => format!("{}\n{note}", item.name),
             None => item.name.clone(),
         };
-        h_flex()
+        let row = h_flex()
             .id(("reference", at))
             .role(Role::TreeItem)
-            .aria_label(item.label())
+            .aria_label(match group {
+                Group::Stashes => format!("{}, stash", item.name),
+                _ => item.label(),
+            })
             .aria_selected(is_selected)
             .size_full()
             .pl(ui(20.))
@@ -381,7 +420,10 @@ impl ReferencesView {
                 this.focus_handle.focus(window, cx);
                 this.choose(at, cx);
             }))
-            .tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
+            // It would cover the menu, and choosing the stash tells more.
+            .when(group != Group::Stashes, |row| {
+                row.tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
+            })
             .child(Icon::new(icon).size(ui(16.)).text_color(match item.is_current {
                 true => colors.info_text,
                 false => colors.secondary,
@@ -410,8 +452,21 @@ impl ReferencesView {
                     .children(distance(AppIcon::ArrowUp, item.ahead))
                     .children(distance(AppIcon::ArrowDown, item.behind)),
             )
-            .test_support()
-            .into_any_element()
+            .test_support();
+        if group != Group::Stashes || self.is_read_only {
+            return row.into_any_element();
+        }
+        let (this, hash) = (cx.weak_entity(), item.hash.clone());
+        row.context_menu(move |menu, _, _| {
+            StashAction::ALL.into_iter().fold(menu, |menu, action| {
+                let (this, hash) = (this.clone(), hash.clone());
+                menu.item(PopupMenuItem::new(action.name()).on_click(move |_, _, cx| {
+                    let event = ReferencesEvent::Stash(action, hash.clone());
+                    this.update(cx, |_, cx| cx.emit(event)).ok();
+                }))
+            })
+        })
+        .into_any_element()
     }
 
     /// The field that filters, made the first time.
@@ -521,13 +576,13 @@ mod tests {
     #[test]
     fn a_closed_group_only_shows_how_many_it_has() {
         let closed = ClosedGroups { local: true, ..ClosedGroups::default() };
-        let expected = ["Locais 2 ...", "Remotos 1", "origin/develop", "Tags 1", "v1"];
+        let expected = ["Locais 2 ...", "Remotos 1", "origin/develop", "Tags 1", "v1", "Stashes 0"];
         assert_eq!(drawn(closed, ""), expected);
     }
 
     #[test]
     fn a_search_looks_inside_closed_groups_and_hides_the_rest() {
-        let closed = ClosedGroups { local: true, remote: true, tags: true };
+        let closed = ClosedGroups { local: true, remote: true, tags: true, stashes: true };
         assert_eq!(drawn(closed, " ATLAS "), ["Locais 1", "feature/Atlas-009"]);
         let expected = ["Locais 1", "develop", "Remotos 1", "origin/develop"];
         assert_eq!(drawn(closed, "dev"), expected);

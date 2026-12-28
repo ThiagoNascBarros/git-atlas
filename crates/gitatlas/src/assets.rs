@@ -32,6 +32,7 @@ macro_rules! app_icons {
 app_icons! {
     Add => "add",
     Archive => "archive",
+    ArchiveBack => "archive-arrow-back",
     ArrowDown => "arrow-down",
     ArrowLeft => "arrow-left",
     ArrowRight => "arrow-right",

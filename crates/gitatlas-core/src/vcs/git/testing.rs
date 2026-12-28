@@ -64,6 +64,12 @@ impl Sandbox {
     }
 
     /// A bare repository as `origin`, with `main` pushed.
+    /// The same, and tells the hash.
+    pub fn commit_hash(&self, name: &str, text: &str, message: &str) -> String {
+        self.commit(name, text, message);
+        self.git(&["rev-parse", "HEAD"]).trim().to_owned()
+    }
+
     pub fn with_server(&self) -> tempfile::TempDir {
         let server = tempfile::tempdir().unwrap();
         self.git(&[

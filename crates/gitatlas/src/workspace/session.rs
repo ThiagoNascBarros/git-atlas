@@ -14,8 +14,8 @@ use gitatlas_core::{
     vcs::{
         engine::Engine,
         git::{
-            Canceller, Change, Changed, DiffSource, GitError, HistoryReader, References,
-            Repository, SearchQuery, Status, Watcher,
+            Canceller, Change, ChangeKind, Changed, DiffSource, GitError, HistoryReader,
+            References, Repository, SearchQuery, Stash, Status, Watcher,
         },
     },
 };
@@ -86,6 +86,7 @@ struct HistoryOf {
     head: Option<String>,
     tips: BTreeSet<String>,
     has_local_changes: bool,
+    stashes: Vec<Stash>,
 }
 
 impl HistoryOf {
@@ -93,7 +94,12 @@ impl HistoryOf {
         let local = references.local.iter().map(|branch| &branch.hash);
         let remote = references.remote.iter().map(|branch| &branch.hash);
         let tips = local.chain(remote).chain(references.tags.iter().map(|tag| &tag.hash));
-        Self { head: references.head.clone(), tips: tips.cloned().collect(), has_local_changes }
+        Self {
+            head: references.head.clone(),
+            tips: tips.cloned().collect(),
+            has_local_changes,
+            stashes: references.stashes.clone(),
+        }
     }
 }
 
@@ -137,13 +143,14 @@ impl RepositorySession {
         .detach();
         cx.subscribe(&details, |this, _, event, cx| match event {
             DetailsEvent::GoTo(hash) => this.go_to(hash, cx),
+            DetailsEvent::Stash(action, hash) => this.on_stash(*action, hash.clone(), cx),
         })
         .detach();
         let references = view.read(cx).references().clone();
-        cx.subscribe(&references, |this, _, event, cx| {
-            if let ReferencesEvent::GoTo(hash) = event {
-                this.go_to(hash, cx);
-            }
+        cx.subscribe(&references, |this, _, event, cx| match event {
+            ReferencesEvent::GoTo(hash) => this.go_to(hash, cx),
+            ReferencesEvent::Stash(action, hash) => this.on_stash(*action, hash.clone(), cx),
+            ReferencesEvent::Closed(_) => {}
         })
         .detach();
         for files in Self::file_lists(&view, cx) {
@@ -220,7 +227,14 @@ impl RepositorySession {
             SectionKind::Unstaged | SectionKind::Conflicts => DiffSource::Unstaged(change),
             SectionKind::Commit => {
                 let Some(details) = self.details.read(cx).details() else { return };
-                DiffSource::Commit { hash: details.commit.hash.clone(), change }
+                match &details.new_files {
+                    // In the commit that has them, they came as any other.
+                    Some(hash) if change.kind == ChangeKind::Untracked => DiffSource::Commit {
+                        hash: hash.clone(),
+                        change: Change { kind: ChangeKind::Added, ..change },
+                    },
+                    _ => DiffSource::Commit { hash: details.commit.hash.clone(), change },
+                }
             }
         };
         self.read_diff(source, cx);
@@ -507,7 +521,8 @@ impl RepositorySession {
 
     /// The list on screen stays until the first page of the new one arrives.
     fn read_history(&mut self, history_of: HistoryOf, cx: &mut Context<Self>) {
-        let mut reader = HistoryReader::new(self.repository.clone(), history_of.head);
+        let mut reader =
+            HistoryReader::new(self.repository.clone(), history_of.head, history_of.stashes);
         // The commits in sight are in the first page, or else the list would jump.
         let first = self.history.read(cx).top_row() + FIRST_PAGE;
         let start = cx.background_spawn(async move {

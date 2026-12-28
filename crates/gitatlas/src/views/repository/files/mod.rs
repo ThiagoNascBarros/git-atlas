@@ -192,7 +192,7 @@ impl FilesView {
     }
 
     /// The selected files and where they are.
-    fn selected_files(&self) -> Option<(SectionKind, Vec<Change>)> {
+    pub fn selected_files(&self) -> Option<(SectionKind, Vec<Change>)> {
         let (kind, _) = self.selection.lead()?;
         let section = self.sections.iter().find(|it| it.kind == *kind)?;
         let files = section.files.iter().filter(|it| self.selection.has(*kind, &it.path));

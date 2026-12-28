@@ -36,6 +36,12 @@ pub enum GitError {
         "O repositório mudou fora do GitAtlas depois de \"{0}\". Para não perder nada, nada foi alterado."
     )]
     ChangedOutside(String),
+    #[error("Não há alterações para guardar.")]
+    NothingToStash,
+    #[error("{0} tem alterações que seriam perdidas. Prepare um commit, guarde ou descarte antes.")]
+    WouldOverwrite(PathBuf),
+    #[error("Este stash não está mais na lista.")]
+    StashGone,
     #[error("\"{0}\" não pode ser desfeito.")]
     CannotUndo(String),
     #[error("As cópias antigas já foram apagadas, então não dá para voltar.")]
@@ -63,6 +69,9 @@ impl GitError {
             Self::NothingToCommit => "nothing-to-commit",
             Self::IdentityMissing => "identity-missing",
             Self::ChangedOutside(_) => "changed-outside",
+            Self::NothingToStash => "nothing-to-stash",
+            Self::WouldOverwrite(_) => "would-overwrite",
+            Self::StashGone => "stash-gone",
             Self::CannotUndo(_) => "cannot-undo",
             Self::CopyGone => "copy-gone",
             Self::NotAFile(_) => "not-a-file",

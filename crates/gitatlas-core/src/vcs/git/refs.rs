@@ -1,6 +1,6 @@
 //! Branches, remote branches and tags, each with the commit it points to.
 
-use super::{GitError, Repository};
+use super::{GitError, Repository, Stash};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct References {
@@ -11,6 +11,8 @@ pub struct References {
     pub remotes: Vec<String>,
     /// The commit that is checked out; `None` before the first one.
     pub head: Option<String>,
+    /// What was put away, starting with the newest.
+    pub stashes: Vec<Stash>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -70,6 +72,7 @@ impl Repository {
         let mut references = parse(&String::from_utf8_lossy(&output), &remotes);
         references.remotes = remotes.lines().map(str::to_owned).collect();
         references.head = self.head()?;
+        references.stashes = self.stashes()?;
         Ok(references)
     }
 
@@ -83,14 +86,16 @@ impl Repository {
         }
     }
 
-    /// Changes whenever a branch, a tag or what is checked out does. Cheaper than reading them,
+    /// Changes whenever a branch, a tag, a stash or what is checked out does. Cheaper than reading them,
     /// because it does not compare each branch with its server.
     pub fn references_state(&self) -> Result<String, GitError> {
         let format = "--format=%(HEAD)%(objectname)%(refname)%(upstream)";
         let kinds = ["refs/heads", "refs/remotes", "refs/tags"];
         let output = self.run(["for-each-ref", format].into_iter().chain(kinds))?;
         let head = self.head()?.unwrap_or_default();
-        Ok(format!("{head}\n{}", String::from_utf8_lossy(&output)))
+        let stashes = self.run(["stash", "list", "--format=%H%gs"])?;
+        let text = |output: &[u8]| String::from_utf8_lossy(output).into_owned();
+        Ok(format!("{head}\n{}\n{}", text(&output), text(&stashes)))
     }
 }
 

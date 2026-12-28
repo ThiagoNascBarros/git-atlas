@@ -14,6 +14,7 @@ mod refs;
 mod repository;
 mod search;
 mod show;
+mod stash;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 mod version;
@@ -32,6 +33,7 @@ pub use refs::{LocalBranch, References, RemoteBranch, Tag};
 pub use repository::Repository;
 pub use search::{Canceller, NotADate, SearchQuery, filters};
 pub use show::CommitDetails;
+pub use stash::Stash;
 pub use version::{GitVersion, MIN_SUPPORTED};
 pub use watch::{Changed, Watcher};
 pub use words::{ChangedWords, changed_words};
