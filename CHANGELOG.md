@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The README starts with how to install the app, in three steps. Building it is now in CONTRIBUTING (Atlas-077)
+
 ## 0.3.0 - 2026-12-28
 
 - Engine for what changes a repository: one write at a time, a journal of the exact commands, errors with a stable

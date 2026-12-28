@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="CONSTITUTION.md">Constituição</a> ·
+  <a href="#instalar">Instalar</a> ·
   <a href="#versões">Versões</a> ·
-  <a href="#compilar">Compilar</a> ·
+  <a href="CONTRIBUTING.md">Contribuir</a> ·
   <a href="README.md">Read in English</a>
 </p>
 
@@ -27,6 +27,39 @@ instalado no sistema, com a sua configuração e os seus hooks.
 
 É irmão da [Olaria](https://github.com/ThiagoNascBarros/olaria), a IDE de C# e .NET para Linux, e
 divide com ela a stack, a organização e o processo.
+
+## Instalar
+
+É só isto para usar o GitAtlas. Não precisa compilar nada nem criar conta.
+
+Funciona no **Ubuntu 24.04 ou mais novo**, em computadores Intel ou AMD de 64 bits.
+
+1. [**Baixe o GitAtlas 0.3.0**](https://github.com/ThiagoNascBarros/git-atlas/releases/download/v0.3.0/gitatlas_0.3.0_amd64.deb) (18 MB). O arquivo vai para a sua pasta
+   Downloads.
+2. Abra o terminal com <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd>, cole esta linha e aperte <kbd>Enter</kbd>. Ele pede
+   a senha do seu computador:
+
+   ```bash
+   sudo apt install ~/Downloads/gitatlas_0.3.0_amd64.deb
+   ```
+
+3. Abra o **GitAtlas** no menu de aplicativos e escolha uma pasta que tenha um repositório Git.
+
+**Para atualizar**, faça o mesmo com o arquivo mais novo da [página de versões](https://github.com/ThiagoNascBarros/git-atlas/releases). Suas configurações continuam.
+**Para remover**, rode `sudo apt remove gitatlas`.
+
+<details>
+<summary>Algo deu errado?</summary>
+
+- **`Unsupported file` ou `Arquivo não suportado`**: o arquivo está em outra pasta. Troque `~/Downloads` pelo lugar
+  onde ele está.
+- **`Depends: libc6` ou `Depende: libc6`**: o seu Ubuntu é mais antigo que o 24.04.
+- **Instala, mas não abre**: o GitAtlas precisa de uma sessão Wayland, que é a padrão do Ubuntu, e de um driver de vídeo
+  com Vulkan. Na tela de login, clique na engrenagem e escolha "Ubuntu", não "Ubuntu em Xorg".
+- **Outro problema**: [abra uma issue](https://github.com/ThiagoNascBarros/git-atlas/issues/new) e conte o que
+  aconteceu.
+
+</details>
 
 ## Versões
 
@@ -44,43 +77,11 @@ divide com ela a stack, a organização e o processo.
 | 0.10 Qualidade | Desempenho, Flatpak, relatório de falhas | Planejada |
 | 1.0 | Lançamento | Planejada |
 
-## Compilar
+## Contribuir
 
-Precisa de uma sessão Wayland com driver Vulkan, do Git 2.20 ou mais novo, do
-[Rust](https://rustup.rs) e, no Ubuntu:
-
-```bash
-sudo apt install build-essential pkg-config libwayland-dev libxkbcommon-dev libfontconfig-dev
-```
-
-```bash
-cargo run --release
-```
-
-A primeira compilação demora, porque inclui o framework da interface. O `rustup` baixa sozinho a
-versão do Rust que o projeto usa.
-
-## Desenvolvimento
-
-| Pasta | Conteúdo |
-|---|---|
-| `crates/gitatlas-core` | Backend: tudo que o app sabe sobre Git. Não conhece a interface |
-| `crates/gitatlas/src/views` | Telas: mostram os dados que recebem e emitem eventos |
-| `crates/gitatlas/src/workspace` | Ligação: leva os eventos das telas ao backend |
-
-```bash
-cargo test --workspace
-```
-
-Os testes em `crates/gitatlas/tests` abrem a janela inteira sem precisar de tela. Para salvar uma
-imagem de cada passo:
-
-```bash
-GITATLAS_SHOTS=/tmp/gitatlas cargo test -p gitatlas --test ui
-```
-
-As regras do projeto estão na [constituição](CONSTITUTION.md). Branches, versões e como enviar uma
-mudança estão em [CONTRIBUTING.md](CONTRIBUTING.md).
+Quer mudar o GitAtlas ou compilar por conta própria? O [CONTRIBUTING.md](CONTRIBUTING.md), em inglês, traz as
+ferramentas, a organização do código e como enviar uma mudança. As regras do projeto estão na
+[constituição](CONSTITUTION.md).
 
 ## Origem
 
