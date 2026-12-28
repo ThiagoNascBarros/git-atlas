@@ -1,5 +1,8 @@
 use gitatlas::{assets::Assets, workspace::Workspace};
-use gitatlas_core::vcs::git::Git;
+use gitatlas_core::{
+    config::{AppDirs, Startup},
+    vcs::git::Git,
+};
 use gpui_kit::{
     AppContext as _, Bounds, TaskExt as _, WindowBounds, WindowDecorations, WindowOptions,
     component::TitleBar, px, size,
@@ -10,7 +13,12 @@ fn main() {
         println!("GitAtlas {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    gpui_kit::application().with_assets(Assets).run(|cx| {
+    let Some(dirs) = AppDirs::from_env() else {
+        eprintln!("O GitAtlas não encontrou a sua pasta pessoal: defina a variável HOME.");
+        std::process::exit(1);
+    };
+    let startup = Startup::load(dirs);
+    gpui_kit::application().with_assets(Assets).run(move |cx| {
         if let Err(error) = gitatlas::init(cx) {
             eprintln!("O GitAtlas não conseguiu iniciar: {error:#}");
             return cx.quit();
@@ -30,8 +38,8 @@ fn main() {
             app_id: Some("gitatlas".into()),
             ..TitleBar::window_options()
         };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| Workspace::new(Git::default(), window, cx))
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            cx.new(|cx| Workspace::new(startup, Git::default(), window, cx))
         })
         .detach_and_log_err(cx);
     });

@@ -41,7 +41,7 @@ The project follows git-flow:
 
 - `main`: released versions only, each marked with a tag
 - `develop`: integration, and the base for new work
-- `feature/GITATLAS-<number>`: one epic of the board; branches off `develop` and goes back to it
+- `feature/Atlas-<number>`: one epic of the board; branches off `develop` and goes back to it
 - `release/<version>`: branches off `develop` and goes to `main` and `develop`
 - `hotfix/<version>`: branches off `main` and goes to `main` and `develop`
 
@@ -53,7 +53,7 @@ Open pull requests against `develop`. Commit messages follow
 
 1. In `release/<version>`, update `version` in `Cargo.toml` and the `CHANGELOG.md`
 2. Merge into `main` and tag it `v<version>`
-3. GitHub Actions builds, tests the installation and publishes the `.deb` to Releases (from GITATLAS-005 on)
+3. GitHub Actions builds, tests the installation and publishes the `.deb` to Releases (from Atlas-005 on)
 4. Merge back into `develop`
 
 ## License

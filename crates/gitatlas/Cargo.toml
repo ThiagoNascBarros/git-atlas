@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 anyhow = "1"
+async-channel = "2"
 gitatlas-core = { path = "../gitatlas-core" }
 gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 
@@ -16,6 +17,7 @@ gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre"
 gpui-kit = { version = "1.0.0", default-features = false, features = ["test-support"] }
 gpui_renderer_wgpu = { version = "0.3", features = ["test-support"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+tempfile = "3"
 
 [lints]
 workspace = true
