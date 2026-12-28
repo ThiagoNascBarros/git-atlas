@@ -1,13 +1,16 @@
 //! The list of commits, with the graph beside it.
 
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
-use gitatlas_core::vcs::git::{Commit, Edge, GraphRow, HistoryPage, References};
+use gitatlas_core::vcs::git::{Commit, Edge, GraphRow, HistoryPage, References, SearchQuery};
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, PathBuilder, Pixels, Render, Role,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, UniformListScrollHandle, Window, canvas,
+    AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, HighlightStyle, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, PathBuilder, Pixels,
+    Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledText, TestSupportExt as _, UniformListScrollHandle, Window, canvas,
     component::{Icon, StyledExt as _, h_flex, scroll::ScrollableElement as _},
     div, point,
     prelude::FluentBuilder as _,
@@ -82,6 +85,14 @@ fn labels(references: &References) -> HashMap<String, Vec<Label>> {
     labels
 }
 
+/// What a search found, while it is on screen.
+struct Search {
+    query: SearchQuery,
+    /// In the order of the list.
+    found: Vec<String>,
+    known: HashSet<String>,
+}
+
 pub struct HistoryView {
     /// How many files changed since the last commit, and the row that shows them.
     local: Option<(usize, GraphRow)>,
@@ -90,6 +101,7 @@ pub struct HistoryView {
     lanes: usize,
     labels: HashMap<String, Vec<Label>>,
     selected: Option<Selection>,
+    search: Option<Search>,
     is_loading: bool,
     scroll: UniformListScrollHandle,
     focus_handle: FocusHandle,
@@ -106,6 +118,7 @@ impl HistoryView {
             lanes: 0,
             labels: HashMap::new(),
             selected: None,
+            search: None,
             is_loading: true,
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
@@ -171,6 +184,66 @@ impl HistoryView {
         self.select(Selection::Commit(hash.to_owned()), cx);
         self.scroll.scroll_to_item(index + self.before(), ScrollStrategy::Center);
         true
+    }
+
+    /// Starts to mark what a search finds. `None` ends it.
+    pub fn set_search(&mut self, query: Option<SearchQuery>, cx: &mut Context<Self>) {
+        self.search = query.map(|query| Search { query, found: Vec::new(), known: HashSet::new() });
+        cx.notify();
+    }
+
+    pub fn add_found(&mut self, hashes: Vec<String>, cx: &mut Context<Self>) {
+        let Some(search) = &mut self.search else { return };
+        let is_first = search.found.is_empty();
+        search.known.extend(hashes.iter().cloned());
+        search.found.extend(hashes);
+        if is_first
+            && let Some(first) = search.found.first()
+            && let Some(index) = self.commits.iter().position(|commit| commit.hash == *first)
+        {
+            self.scroll.scroll_to_item(index + self.before(), ScrollStrategy::Center);
+        }
+        cx.notify();
+    }
+
+    pub fn has_search(&self) -> bool {
+        self.search.is_some()
+    }
+
+    pub fn found(&self) -> &[String] {
+        self.search.as_ref().map(|search| search.found.as_slice()).unwrap_or_default()
+    }
+
+    /// Which of the commits found is selected.
+    pub fn current_found(&self) -> Option<usize> {
+        let Some(Selection::Commit(hash)) = &self.selected else { return None };
+        let search = self.search.as_ref().filter(|search| search.known.contains(hash))?;
+        search.found.iter().position(|it| it == hash)
+    }
+
+    /// Selects the next commit found after the selected row, or the previous one. After the last one
+    /// comes the first.
+    pub fn step_found(&mut self, next: bool, cx: &mut Context<Self>) {
+        let Some(search) = &self.search else { return };
+        let is_found = |commit: &&Commit| search.known.contains(&commit.hash);
+        let from = self.selected_row().and_then(|row| row.checked_sub(self.before()));
+        let hash = match (next, from) {
+            (true, from) => {
+                let (before, after) = self.commits.split_at(from.map_or(0, |from| from + 1));
+                after.iter().chain(before).find(is_found)
+            }
+            (false, from) => {
+                let (before, after) = self.commits.split_at(from.unwrap_or(0));
+                before.iter().rev().chain(after.iter().rev()).find(is_found)
+            }
+        };
+        if let Some(hash) = hash.map(|commit| commit.hash.clone()) {
+            self.go_to(&hash, cx);
+        }
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_handle.focus(window, cx);
     }
 
     /// How many rows come before the first commit.
@@ -263,7 +336,26 @@ impl HistoryView {
             .take(MAX_LABELS)
             .map(|label| render_label(label, lane_color(place.color, cx), cx).into_any_element())
             .collect();
-        row.aria_label(format!("Commit: {}", commit.subject))
+        let search = self.search.as_ref();
+        let is_found = search.is_some_and(|search| search.known.contains(&commit.hash));
+        let marked = |text: &String, ranges: Vec<Range<usize>>| {
+            let style =
+                HighlightStyle { background_color: Some(colors.found), ..Default::default() };
+            StyledText::new(text.clone())
+                .with_highlights(ranges.into_iter().map(|range| (range, style)))
+        };
+        let query = search.filter(|_| is_found).map(|search| &search.query);
+        let subject = query.map(|it| it.found_in(&commit.subject)).unwrap_or_default();
+        let author = query.map(|it| it.found_in_author(&commit.author)).unwrap_or_default();
+        let found = if is_found { ", encontrado" } else { "" };
+        row.aria_label(format!("Commit: {}{found}", commit.subject))
+            .relative()
+            .when(search.is_some() && !is_found, |row| row.text_color(colors.faint))
+            .when(is_found, |row| {
+                // What was found may be in the rest of the message, where no word can be marked.
+                let mark = div().absolute().left_0().top_0().bottom_0().w(px(3.));
+                row.child(mark.bg(colors.warning))
+            })
             .child(graph(place, false))
             .children(labels)
             .when(hidden > 0, |row| {
@@ -271,14 +363,14 @@ impl HistoryView {
                     div().flex_none().text_color(colors.secondary).child(format!("+{hidden}")),
                 )
             })
-            .child(div().flex_1().min_w(ui(80.)).truncate().child(commit.subject.clone()))
+            .child(div().flex_1().min_w(ui(80.)).truncate().child(marked(&commit.subject, subject)))
             .child(
                 div()
                     .flex_none()
                     .w(ui(110.))
                     .truncate()
                     .text_color(colors.secondary)
-                    .child(commit.author.clone()),
+                    .child(marked(&commit.author, author)),
             )
             .child(
                 div()

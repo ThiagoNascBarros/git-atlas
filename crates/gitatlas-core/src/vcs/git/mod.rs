@@ -10,6 +10,7 @@ mod operation;
 mod parse;
 mod refs;
 mod repository;
+mod search;
 mod show;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
@@ -24,6 +25,7 @@ pub use model::*;
 pub use operation::{Operation, OperationKind};
 pub use refs::{LocalBranch, References, RemoteBranch, Tag};
 pub use repository::Repository;
+pub use search::{Canceller, NotADate, SearchQuery, filters};
 pub use show::CommitDetails;
 pub use version::{GitVersion, MIN_SUPPORTED};
 pub use words::{ChangedWords, changed_words};

@@ -5,6 +5,7 @@ pub mod diff;
 pub mod files;
 pub mod history;
 pub mod references;
+pub mod search;
 mod side;
 mod status_bar;
 mod toolbar;
@@ -32,6 +33,7 @@ use self::{
     files::{FilesView, Section, SectionKind},
     history::HistoryView,
     references::{ReferencesEvent, ReferencesView},
+    search::SearchView,
 };
 use super::widgets::{card, gap_handle};
 use crate::theme::{colors, ui, ui_px};
@@ -54,6 +56,7 @@ pub struct RepositoryView {
     status: Status,
     references: Entity<ReferencesView>,
     history: Entity<HistoryView>,
+    search: Entity<SearchView>,
     side: SideTab,
     /// What no commit has yet.
     files: Entity<FilesView>,
@@ -96,6 +99,7 @@ impl RepositoryView {
             status: Status::default(),
             references,
             history: cx.new(HistoryView::new),
+            search: cx.new(|_| SearchView::default()),
             side: SideTab::default(),
             files: cx.new(|cx| FilesView::new(as_tree, cx)),
             details: cx.new(|cx| DetailsView::new(as_tree, cx)),
@@ -133,6 +137,10 @@ impl RepositoryView {
 
     pub fn details(&self) -> &Entity<DetailsView> {
         &self.details
+    }
+
+    pub fn search(&self) -> &Entity<SearchView> {
+        &self.search
     }
 
     pub fn diff(&self) -> &Entity<DiffView> {

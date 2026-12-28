@@ -19,3 +19,5 @@
   binaries and huge files have their own way (Atlas-008)
 - Panel with every branch, remote branch and tag, in groups that close, with a filter and how far each branch is
   from its server. A click goes to the commit (Atlas-009)
+- Commit search by message, author, hash, file and date, with what it finds marked in the graph, from the field on
+  the toolbar or with Ctrl+K (Atlas-010)
