@@ -18,8 +18,8 @@
 
 ---
 
-> **O GitAtlas está no começo** e ainda não serve para o dia a dia. Hoje ele abre a janela e reconhece
-> o Git instalado.
+> **O GitAtlas está no começo** e ainda não serve para o dia a dia. Hoje ele mostra o histórico e faz commits, com
+> preparo por linha, stash e desfazer. Branches e remotos vêm a seguir.
 
 O GitAtlas vai mostrar a história do repositório num grafo, montar commits por linha, resolver
 conflitos, rebasear e trabalhar com pull requests, com desfazer em tudo que é local. Ele usa o Git
@@ -32,9 +32,9 @@ divide com ela a stack, a organização e o processo.
 
 | Versão | O que entrega | Situação |
 |---|---|---|
-| 0.1 Base | Janela, abrir repositórios, abas, `.deb` | Em andamento |
-| 0.2 Histórico | Grafo, detalhes, diffs, busca | Planejada |
-| 0.3 Alterações | Preparar, commit, stash, desfazer | Planejada |
+| 0.1 Base | Janela, abrir repositórios, abas, `.deb` | [Lançada](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.1.0) |
+| 0.2 Histórico | Grafo, detalhes, diffs, busca | [Lançada](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.2.0) |
+| 0.3 Alterações | Preparar, commit, stash, desfazer | [Lançada](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.3.0) |
 | 0.4 Branches | Criar, mesclar, arrastar, tags, Git Flow | Planejada |
 | 0.5 Remotos | Clonar, buscar, puxar, enviar | Planejada |
 | 0.6 Conflitos e rebase | Editor de três vias, rebase interativo | Planejada |

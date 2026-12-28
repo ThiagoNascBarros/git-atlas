@@ -2,29 +2,8 @@
 
 ## Unreleased
 
-- The window opens in the light or dark theme of the system and says which Git is installed
-- Three columns with panels that can be resized and remember their size, a toolbar, a status bar and a
-  switch between the light and dark themes (Atlas-002)
-- Opens a repository from a folder, from the recent ones or with `gitatlas <path>`. The recent ones show
-  their branch and what changed, and can be searched, pinned and removed (Atlas-003)
-- One tab for each open repository, with the last session back on start. A repository that is gone does not
-  stop the others (Atlas-004)
-- Settings screen: theme, which Git to use, and what a problem report needs (Atlas-074)
-- The icon of each button moves the way of what it does. Settings can turn it off (Atlas-075)
-- `.deb` package for Ubuntu and Debian, with the icon and the menu entry, published for each version (Atlas-005)
-- The history as a graph with every branch, remote branch and tag, and the local changes on top (Atlas-006)
-- Side panel with the local changes and the selected commit: message, author, date, hash to copy, parents to go
-  to and the files, as a list or by folder (Atlas-007)
-- What changed in a file, in one column or side by side, with the changed words marked and syntax colors. Images,
-  binaries and huge files have their own way (Atlas-008)
-- Panel with every branch, remote branch and tag, in groups that close, with a filter and how far each branch is
-  from its server. A click goes to the commit (Atlas-009)
-- Commit search by message, author, hash, file and date, with what it finds marked in the graph, from the field on
-  the toolbar or with Ctrl+K (Atlas-010)
-- What another program does to the repository shows up by itself, without losing the selection or the place in the
-  list, and only what changed is read again (Atlas-011)
-- Each author has a circle with their initial and a color, in the graph and in the commit. Settings can allow photos
-  from Gravatar and GitHub, which stay on the disk (Atlas-012)
+## 0.3.0 - 2026-12-28
+
 - Engine for what changes a repository: one write at a time, a journal of the exact commands, errors with a stable
   code, and the way back from each action (Atlas-013)
 - Puts files in the next commit and takes them out: one, several with Ctrl, Shift or Space, a folder or all of them.
@@ -39,3 +18,32 @@
   the panel and in the graph (Atlas-019)
 - Ignores files, extensions or folders, stops tracking what should not be there, and edits the `.gitignore` (Atlas-020)
 - Starts messages from the `commit.template`, from templates that each repository keeps and with the types of Conventional Commits (Atlas-021)
+
+## 0.2.0 - 2026-12-28
+
+- The history as a graph with every branch, remote branch and tag, and the local changes on top (Atlas-006)
+- Side panel with the local changes and the selected commit: message, author, date, hash to copy, parents to go
+  to and the files, as a list or by folder (Atlas-007)
+- What changed in a file, in one column or side by side, with the changed words marked and syntax colors. Images,
+  binaries and huge files have their own way (Atlas-008)
+- Panel with every branch, remote branch and tag, in groups that close, with a filter and how far each branch is
+  from its server. A click goes to the commit (Atlas-009)
+- Commit search by message, author, hash, file and date, with what it finds marked in the graph, from the field on
+  the toolbar or with Ctrl+K (Atlas-010)
+- What another program does to the repository shows up by itself, without losing the selection or the place in the
+  list, and only what changed is read again (Atlas-011)
+- Each author has a circle with their initial and a color, in the graph and in the commit. Settings can allow photos
+  from Gravatar and GitHub, which stay on the disk (Atlas-012)
+
+## 0.1.0 - 2026-12-28
+
+- The window opens in the light or dark theme of the system and says which Git is installed
+- Three columns with panels that can be resized and remember their size, a toolbar, a status bar and a
+  switch between the light and dark themes (Atlas-002)
+- Opens a repository from a folder, from the recent ones or with `gitatlas <path>`. The recent ones show
+  their branch and what changed, and can be searched, pinned and removed (Atlas-003)
+- One tab for each open repository, with the last session back on start. A repository that is gone does not
+  stop the others (Atlas-004)
+- Settings screen: theme, which Git to use, and what a problem report needs (Atlas-074)
+- The icon of each button moves the way of what it does. Settings can turn it off (Atlas-075)
+- `.deb` package for Ubuntu and Debian, with the icon and the menu entry, published for each version (Atlas-005)
