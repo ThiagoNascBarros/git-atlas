@@ -236,11 +236,6 @@ impl RepositorySession {
         let view = self.view.read(cx);
         let current = view.status().branch.clone();
         let branch = what.branch();
-        let had_nothing = {
-            let references = view.references().read(cx).references();
-            let local = references.local.iter().find(|it| Some(it.name.as_str()) == branch);
-            local.is_some_and(|it| it.ahead == 0)
-        };
         match (outcome, branch) {
             // The user asked for it to stop, and a thread that broke has nothing to tell.
             (Some(Ok(Outcome::Fetched)) | Some(Err(GitError::Cancelled)) | None, _) => {}
@@ -257,8 +252,10 @@ impl RepositorySession {
             (Some(Ok(Outcome::Sent(sent))), Some(branch)) => {
                 let is_forced = matches!(what, Online::ForcePush(..));
                 let text = match sent {
-                    Sent { remote, is_new: true } => format!("{branch} agora está em {remote}."),
-                    Sent { remote, .. } if had_nothing && !is_forced => {
+                    Sent { remote, is_new: true, .. } => {
+                        format!("{branch} agora está em {remote}.")
+                    }
+                    Sent { remote, had_all: true, .. } if !is_forced => {
                         format!("{remote} já tem tudo de {branch}.")
                     }
                     Sent { remote, .. } => format!("{branch} foi enviada para {remote}."),
