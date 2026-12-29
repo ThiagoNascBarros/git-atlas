@@ -334,7 +334,10 @@ fn move_forward(runner: &mut Runner<'_>, branches: &[&Forward]) -> Result<(), Gi
 
 /// With conflicts, it stops for the user to solve them.
 fn merge(runner: &mut Runner<'_>, how: &str, target: &str) -> Result<(), GitError> {
-    let mut merge = vec!["-c", "merge.autoStash=false", "merge", "-q", "--no-edit", how];
+    // The message already has the list of commits, for who wants it.
+    let quiet = ["-c", "merge.autoStash=false", "-c", "merge.log=false"];
+    let mut merge = quiet.to_vec();
+    merge.extend(["merge", "-q", "--no-edit", how]);
     let message;
     // Only going forward makes no commit.
     if how != "--ff-only" {
