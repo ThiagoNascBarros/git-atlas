@@ -10,6 +10,7 @@ mod network;
 mod operations;
 mod reflog;
 mod search;
+mod worktrees;
 
 use std::{
     path::PathBuf,
@@ -106,6 +107,7 @@ pub struct RepositorySession {
     reading_lines: Task<()>,
     reading_reflog: Task<()>,
     reading_ways_back: Task<()>,
+    reading_worktrees: Task<()>,
     /// Dropping it stops the search.
     searching: Task<()>,
     is_searching: bool,
@@ -195,6 +197,7 @@ impl RepositorySession {
             reading_lines: Task::ready(()),
             reading_reflog: Task::ready(()),
             reading_ways_back: Task::ready(()),
+            reading_worktrees: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,
             committing: None,
@@ -432,6 +435,9 @@ impl RepositorySession {
         // another look when it ends.
         if self.committing.is_none() {
             self.reading_ways_back = self.read_ways_back(cx);
+        }
+        if changed.references {
+            self.read_worktrees(cx);
         }
         self.looks += 1;
         let look_number = self.looks;

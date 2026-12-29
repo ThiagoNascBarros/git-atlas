@@ -4,17 +4,18 @@ use std::collections::BTreeSet;
 
 use gitatlas_core::{
     config::{ClosedGroups, STASHES, TAGS},
-    vcs::git::{LocalBranch, References, Stash},
+    vcs::git::{LocalBranch, References, Stash, Worktree},
 };
 
 use super::super::{menu::Target, seen::Seen};
-use crate::assets::AppIcon;
+use crate::{assets::AppIcon, text::count};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     Local,
     /// One for each server. They open and close together.
     Remote,
+    Worktrees,
     Tags,
     Stashes,
 }
@@ -24,6 +25,7 @@ impl Group {
         match self {
             Self::Local => "Locais",
             Self::Remote => "Remotos",
+            Self::Worktrees => "Worktrees",
             Self::Tags => "Tags",
             Self::Stashes => "Stashes",
         }
@@ -33,16 +35,17 @@ impl Group {
         match self {
             Self::Local => AppIcon::Desktop,
             Self::Remote => AppIcon::Globe,
+            Self::Worktrees => AppIcon::FolderOpen,
             Self::Tags => AppIcon::Tag,
             Self::Stashes => AppIcon::Archive,
         }
     }
 
     /// The start of the name of all that is in it. What is in the first group is only hidden one by
-    /// one.
+    /// one, and folders are not in the graph.
     pub fn reference(self, name: &str) -> Option<String> {
         match self {
-            Self::Local => None,
+            Self::Local | Self::Worktrees => None,
             Self::Remote => Some(format!("refs/remotes/{name}/")),
             Self::Tags => Some(TAGS.into()),
             Self::Stashes => Some(STASHES.into()),
@@ -53,6 +56,7 @@ impl Group {
         match self {
             Self::Local => closed.local,
             Self::Remote => closed.remote,
+            Self::Worktrees => closed.worktrees,
             Self::Tags => closed.tags,
             Self::Stashes => closed.stashes,
         }
@@ -62,6 +66,7 @@ impl Group {
         let group = match self {
             Self::Local => &mut closed.local,
             Self::Remote => &mut closed.remote,
+            Self::Worktrees => &mut closed.worktrees,
             Self::Tags => &mut closed.tags,
             Self::Stashes => &mut closed.stashes,
         };
@@ -116,7 +121,7 @@ impl Sign {
     }
 }
 
-/// A branch, a tag or a stash, as the panel shows it.
+/// A branch, a folder, a tag or a stash, as the panel shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     /// What tells it from the others of its group: two stashes may have the same message.
@@ -125,6 +130,10 @@ pub struct Item {
     pub hash: String,
     pub is_current: bool,
     pub sign: Sign,
+    /// The branch of another folder.
+    pub branch: Option<String>,
+    /// How many files changed in it.
+    pub changed: usize,
     pub is_pinned: bool,
     /// One of the few that the graph has.
     pub is_alone: bool,
@@ -144,6 +153,8 @@ impl Item {
             hash: hash.to_owned(),
             is_current: false,
             sign: Sign::None,
+            branch: None,
+            changed: 0,
             is_pinned: false,
             is_alone: false,
             is_hidden: false,
@@ -155,7 +166,7 @@ impl Item {
     /// The folders, with the last slash, and what comes after them.
     pub fn parts(&self) -> (&str, &str) {
         match self.target {
-            Target::Stash(_) => ("", &self.name),
+            Target::Stash(_) | Target::Worktree { .. } => ("", &self.name),
             _ => self.name.split_at(self.name.rfind('/').map_or(0, |slash| slash + 1)),
         }
     }
@@ -166,9 +177,16 @@ impl Item {
         }
         let current = self.is_current.then(|| "atual".to_owned());
         let mark = |is: bool, text: &str| is.then(|| text.to_owned());
+        let name = match self.target {
+            Target::Worktree { .. } => &self.name,
+            _ => &self.key,
+        };
+        let changed = || count(self.changed, "arquivo alterado", "arquivos alterados");
         let parts = [
-            Some(self.key.clone()),
+            Some(name.clone()),
             current,
+            self.branch.clone(),
+            (self.changed > 0).then(changed),
             self.sign.words(),
             mark(self.is_pinned, "no topo"),
             mark(self.is_alone, "escolhida para o grafo"),
@@ -236,6 +254,33 @@ fn remote(references: &References, remote: &str) -> Vec<Item> {
     branches.map(|it| item(&it.name, &it.hash)).collect()
 }
 
+/// The folder of the repository on screen, and the others.
+fn folders(worktrees: &[Worktree]) -> Vec<Item> {
+    let item = |it: &Worktree| {
+        let target = Target::Worktree {
+            path: it.path.clone(),
+            is_here: it.is_here,
+            is_main: it.is_main,
+            is_missing: it.is_missing,
+        };
+        let branch = it.branch.clone().unwrap_or_else(|| "fora de uma branch".into());
+        Item {
+            name: it.name(),
+            is_current: it.is_here,
+            sign: match () {
+                () if it.is_here => Sign::Note("aqui"),
+                () if it.is_missing => Sign::Note("pasta sumiu"),
+                () => Sign::None,
+            },
+            note: Some(branch.clone()),
+            branch: (!it.is_here).then_some(branch),
+            changed: it.changed,
+            ..Item::new(it.path.to_string_lossy(), it.head.as_deref().unwrap_or_default(), target)
+        }
+    };
+    worktrees.iter().map(item).collect()
+}
+
 fn tags(references: &References) -> Vec<Item> {
     let item = |name: &String, hash: &String| {
         let target = Target::Tag { name: name.clone(), hash: hash.clone() };
@@ -253,13 +298,17 @@ fn stashes(references: &References) -> Vec<Item> {
 }
 
 /// The groups in order, each with its title.
-fn groups(references: &References) -> Vec<(Group, String, Vec<Item>)> {
+fn groups(references: &References, worktrees: &[Worktree]) -> Vec<(Group, String, Vec<Item>)> {
     let title = |group: Group, items| (group, group.title().to_owned(), items);
     let mut groups = vec![title(Group::Local, local(references))];
     let read = references.remote.iter().map(|branch| &branch.remote);
     let remotes: BTreeSet<_> = references.remotes.iter().chain(read).collect();
     let of_server = |name: &String| (Group::Remote, name.clone(), remote(references, name));
     groups.extend(remotes.into_iter().map(of_server));
+    // Almost every repository is in a single folder, and then there is nothing to tell.
+    if worktrees.len() > 1 {
+        groups.push(title(Group::Worktrees, folders(worktrees)));
+    }
     groups.push(title(Group::Tags, tags(references)));
     groups.push(title(Group::Stashes, stashes(references)));
     groups
@@ -300,12 +349,24 @@ fn mark(items: &mut [Item], seen: &Seen) {
     items.sort_by_key(|item| !is_first(item));
 }
 
-pub fn rows(references: &References, closed: ClosedGroups, query: &str, seen: &Seen) -> Vec<Row> {
+pub fn rows(
+    references: &References,
+    worktrees: &[Worktree],
+    closed: ClosedGroups,
+    query: &str,
+    seen: &Seen,
+) -> Vec<Row> {
     let query = query.trim().to_lowercase();
     let mut rows = Vec::new();
-    for (group, name, mut items) in groups(references) {
+    for (group, name, mut items) in groups(references, worktrees) {
         items.retain(|item| {
-            let text = if group == Group::Stashes { &item.name } else { &item.key };
+            let text = match (group, &item.branch) {
+                (Group::Stashes, _) => item.name.clone(),
+                (Group::Worktrees, branch) => {
+                    format!("{} {}", item.name, branch.as_deref().unwrap_or_default())
+                }
+                _ => item.key.clone(),
+            };
             text.to_lowercase().contains(&query)
         });
         // A search is for what is there, wherever it is.
@@ -351,7 +412,7 @@ mod tests {
     }
 
     fn drawn(closed: ClosedGroups, query: &str) -> Vec<String> {
-        rows(&references(), closed, query, &Seen::default())
+        rows(&references(), &[], closed, query, &Seen::default())
             .into_iter()
             .map(|row| match row {
                 Row::Title { name, count, is_open, .. } => {
@@ -371,7 +432,8 @@ mod tests {
 
     #[test]
     fn a_search_looks_inside_closed_groups_and_hides_the_rest() {
-        let closed = ClosedGroups { local: true, remote: true, tags: true, stashes: true };
+        let closed =
+            ClosedGroups { local: true, remote: true, tags: true, stashes: true, worktrees: true };
         assert_eq!(drawn(closed, " ATLAS "), ["Locais 1", "feature/Atlas-009"]);
         let expected = ["Locais 1", "develop", "origin 1", "origin/develop"];
         assert_eq!(drawn(closed, "dev"), expected);
@@ -385,7 +447,7 @@ mod tests {
         filter.change(GraphChange::Hide("refs/remotes/origin/".into()));
         filter.change(GraphChange::Hide("refs/heads/develop".into()));
         let seen = Seen::new(&filter, &references());
-        let rows = rows(&references(), ClosedGroups::default(), "", &seen);
+        let rows = rows(&references(), &[], ClosedGroups::default(), "", &seen);
         let told = rows.iter().map(|row| match row {
             Row::Title { name, is_hidden, .. } => format!("{name} {is_hidden}"),
             Row::Item(_, item) => item.label(),
@@ -408,7 +470,7 @@ mod tests {
         let mut references = references();
         references.remotes = vec!["ana".into(), "origin".into()];
         references.remote.push(on_server("ana", "x"));
-        let groups = groups(&references);
+        let groups = groups(&references, &[]);
         let names = groups.iter().map(|(_, name, items)| (name.as_str(), items.len()));
         let names: Vec<_> = names.collect();
         assert_eq!(names, [("Locais", 2), ("ana", 1), ("origin", 1), ("Tags", 1), ("Stashes", 0)]);

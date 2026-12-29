@@ -1,6 +1,9 @@
 //! One tab for each open repository, and the session that brings them back.
 
-use std::{io, path::PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use gitatlas_core::{
     config::{GraphFilter, Session},
@@ -86,6 +89,10 @@ impl Workspace {
         match active {
             None => self.read_recents(cx),
             Some(index) => self.read_tab(index, window, cx),
+        }
+        if let Some(session) = self.session().cloned() {
+            // What was done in the tab of another folder is news here.
+            session.update(cx, |it, cx| it.read_worktrees(cx));
         }
         self.tabs_changed(cx);
     }
@@ -210,6 +217,18 @@ impl Workspace {
         self.tabs.clear();
         self.active = None;
         cx.notify();
+    }
+
+    /// For a folder that is not there any more.
+    pub(super) fn close_tab_of(
+        &mut self,
+        folder: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.path == folder) {
+            self.close_tab(index, window, cx);
+        }
     }
 
     /// Goes around the tabs.

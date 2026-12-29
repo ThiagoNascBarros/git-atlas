@@ -20,6 +20,8 @@ pub struct Worktree {
     pub is_missing: bool,
     /// Why nobody may remove it, when someone asked for that. The reason may be empty.
     pub lock: Option<String>,
+    /// How many files changed there, when someone asked to count them.
+    pub changed: usize,
 }
 
 /// What nobody would find any more without a worktree.
@@ -90,9 +92,14 @@ impl Repository {
         Ok(other.map(|it| it.path))
     }
 
-    /// How many files changed in one of its folders.
-    pub fn changed_files_in(&self, folder: &Path) -> Result<usize, GitError> {
-        Ok(self.at(folder).status()?.changed_files())
+    /// The same, with how many files changed in each of the others. That may take a while.
+    pub fn worktrees_with_changes(&self) -> Result<Vec<Worktree>, GitError> {
+        let mut all = self.worktrees()?;
+        for other in all.iter_mut().filter(|it| !it.is_here && !it.is_missing) {
+            // One that cannot be read, such as in a disk that just left, is still in the list.
+            other.changed = self.at(&other.path).status().map_or(0, |it| it.changed_files());
+        }
+        Ok(all)
     }
 
     /// What goes away with one of its folders.
@@ -214,7 +221,8 @@ mod tests {
         sandbox.git(&["worktree", "add", "-q", there.to_str().unwrap(), "fix/abas"]);
         let find = || sandbox.repository.worktrees().unwrap().pop().unwrap();
         assert_eq!(sandbox.repository.leaving(&find()).unwrap(), Leaving::default());
-        assert_eq!(sandbox.repository.changed_files_in(&there).unwrap(), 0);
+        let count = || sandbox.repository.worktrees_with_changes().unwrap().pop().unwrap().changed;
+        assert_eq!(count(), 0);
         // One of them is staged and then changed again.
         fs::write(there.join("a.txt"), "dois\n").unwrap();
         let git = |arguments: &[&str]| {
@@ -228,7 +236,7 @@ mod tests {
             lost.files.iter().map(|it| (it.path.to_str().unwrap(), it.kind)).collect();
         assert_eq!(files, [("a.txt", ChangeKind::Modified), ("novo.txt", ChangeKind::Untracked)]);
         assert_eq!(lost.lonely, 0);
-        assert_eq!(sandbox.repository.changed_files_in(&there).unwrap(), 2);
+        assert_eq!(count(), 2);
         // A commit outside a branch would have no name.
         git(&["checkout", "-q", "--detach"]);
         git(&["commit", "-q", "-a", "-m", "Solto"]);

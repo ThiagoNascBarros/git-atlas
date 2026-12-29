@@ -30,3 +30,4 @@ mod tabs;
 mod templates;
 mod undo;
 mod window;
+mod worktrees;

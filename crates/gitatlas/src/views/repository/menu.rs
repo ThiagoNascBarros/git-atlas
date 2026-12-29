@@ -1,6 +1,8 @@
 //! What a right click offers on a branch, a tag, a commit or the local changes. The shortcuts of the
 //! lists come from here too, so that both always do the same.
 
+use std::path::PathBuf;
+
 use gitatlas_core::{
     config::GraphChange,
     vcs::{
@@ -35,6 +37,13 @@ pub enum Target {
     },
     Commit(String),
     Stash(String),
+    /// A folder where the repository is open.
+    Worktree {
+        path: PathBuf,
+        is_here: bool,
+        is_main: bool,
+        is_missing: bool,
+    },
     /// All that is under a name, as in `refs/remotes/origin/`.
     Group(String),
     /// What no commit has yet.
@@ -57,7 +66,7 @@ impl Target {
             Self::Remote { remote, name } => Some(format!("refs/remotes/{remote}/{name}")),
             Self::Tag { name, .. } => Some(format!("refs/tags/{name}")),
             Self::Group(name) => Some(name.clone()),
-            Self::Commit(_) | Self::Stash(_) | Self::Changes => None,
+            Self::Commit(_) | Self::Stash(_) | Self::Worktree { .. } | Self::Changes => None,
         }
     }
 }
@@ -85,6 +94,13 @@ pub enum Request {
     /// Show more or less in the graph.
     Graph(GraphChange),
     Bisect(BisectStep),
+    /// Ask where to work at the same time, with this branch if there is one.
+    CreateWorktree(Option<String>),
+    RemoveWorktree(PathBuf),
+    /// The repository of this folder, in a tab.
+    OpenTab(PathBuf),
+    /// With the file manager of the system.
+    OpenFolder(PathBuf),
     Copied(&'static str),
 }
 
@@ -180,6 +196,14 @@ impl Item {
         Self { is_danger: true, ..self }
     }
 
+    /// It changes nothing in the repository.
+    fn only_reads(&self) -> bool {
+        matches!(
+            self.does,
+            Does::Copy(..) | Does::Ask(Request::OpenTab(_) | Request::OpenFolder(_))
+        )
+    }
+
     /// What there is to ask for, once what this module does by itself is done.
     fn act(&self, cx: &mut App) -> Request {
         match &self.does {
@@ -253,9 +277,11 @@ pub fn items(target: &Target, is_read_only: bool, seen: &Seen) -> Vec<Vec<Item>>
             let pull = item(AppIcon::ArrowDown, "Puxar", Request::Pull(name.clone()));
             let push = item(AppIcon::ArrowUp, "Enviar", Request::Push(name.clone()));
             let server = can_pull.then_some(pull).into_iter().chain([push]).collect();
+            let request = Request::CreateWorktree(Some(name.clone()));
+            let elsewhere = item(AppIcon::FolderOpen, "Abrir em outra pasta", request);
             let others = |items: Vec<Item>| if *is_current { Vec::new() } else { items };
             vec![
-                others(vec![go.on(Shortcut::Switch)]),
+                others(vec![go.on(Shortcut::Switch), elsewhere]),
                 server,
                 vec![
                     create("Criar branch daqui", format!("refs/heads/{name}"), name.clone()),
@@ -319,6 +345,21 @@ pub fn items(target: &Target, is_read_only: bool, seen: &Seen) -> Vec<Vec<Item>>
                 vec![of(StashAction::Drop).on(Shortcut::Delete).danger()],
             ]
         }
+        Target::Worktree { path, is_here, is_main, is_missing } => {
+            let open = item(AppIcon::Add, "Abrir em nova aba", Request::OpenTab(path.clone()));
+            let folder =
+                item(AppIcon::FolderOpen, "Abrir a pasta", Request::OpenFolder(path.clone()));
+            let remove = Request::RemoveWorktree(path.clone());
+            let remove = item(AppIcon::Delete, "Remover worktree", remove);
+            let when = |is: bool, item: Item| is.then_some(item);
+            let there = [
+                when(!is_here && !is_missing, open.on(Shortcut::Switch)),
+                when(!is_missing, folder),
+                Some(copy("Copiar caminho", &path.to_string_lossy(), "Caminho copiado")),
+            ];
+            let leaves = when(!is_here && !is_main, remove.on(Shortcut::Delete).danger());
+            vec![there.into_iter().flatten().collect(), leaves.into_iter().collect()]
+        }
         Target::Group(_) => Vec::new(),
         Target::Changes => vec![
             vec![
@@ -330,7 +371,7 @@ pub fn items(target: &Target, is_read_only: bool, seen: &Seen) -> Vec<Vec<Item>>
     };
     if is_read_only {
         groups.iter_mut().for_each(|items| {
-            items.retain(|item| matches!(item.does, Does::Copy(..)));
+            items.retain(Item::only_reads);
         });
     }
     groups.retain(|items| !items.is_empty());
@@ -437,7 +478,13 @@ mod tests {
             |is_current| Target::Branch { name: "x".into(), is_current, can_pull: !is_current };
         let common = "Criar branch daqui, Renomear, Copiar nome";
         let graph = "Ver só esta no grafo, Ocultar do grafo, Fixar no topo";
-        let other = ["Mudar para esta branch", "Puxar, Enviar", graph, common, "Excluir branch"];
+        let other = [
+            "Mudar para esta branch, Abrir em outra pasta",
+            "Puxar, Enviar",
+            graph,
+            common,
+            "Excluir branch",
+        ];
         assert_eq!(labels(&branch(false), false), other);
         assert_eq!(
             labels(&branch(true), false),

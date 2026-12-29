@@ -26,6 +26,7 @@ impl RepositoryView {
         const NAME: &str = "Ferramentas";
         let can_search =
             self.status.has_commits && self.status.bisect.is_none() && self.read_only.is_none();
+        let can_add = self.status.has_commits && self.read_only.is_none();
         let this = cx.weak_entity();
         Button::new("tools")
             .ghost()
@@ -49,7 +50,10 @@ impl RepositoryView {
                 let menu = menu.item(item(AppIcon::History, "Reflog", RepositoryEvent::Reflog));
                 let start = RepositoryEvent::Ask(Request::Bisect(BisectStep::Start));
                 let search = item(AppIcon::Beaker, "Procurar o commit com erro", start);
+                let worktree = RepositoryEvent::Ask(Request::CreateWorktree(None));
+                let worktree = item(AppIcon::FolderOpen, "Criar worktree", worktree);
                 menu.when(can_search, |menu| menu.item(search))
+                    .when(can_add, |menu| menu.separator().item(worktree))
             })
     }
 }

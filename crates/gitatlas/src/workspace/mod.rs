@@ -11,6 +11,7 @@ mod settings;
 mod start;
 mod tabs;
 mod templates;
+mod worktrees;
 
 use std::cell::Cell;
 

@@ -4,7 +4,10 @@ mod rows;
 
 use std::ops::Range;
 
-use gitatlas_core::{config::ClosedGroups, vcs::git::References};
+use gitatlas_core::{
+    config::ClosedGroups,
+    vcs::git::{References, Worktree},
+};
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -21,7 +24,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, uniform_list,
+    px, relative, uniform_list,
 };
 
 use self::rows::{Group, Item, Key, Row, Sign, rows};
@@ -48,6 +51,8 @@ pub enum ReferencesEvent {
 
 pub struct ReferencesView {
     references: References,
+    /// Every folder of the repository, with this one.
+    worktrees: Vec<Worktree>,
     seen: Seen,
     closed: ClosedGroups,
     rows: Vec<Row>,
@@ -67,9 +72,10 @@ impl ReferencesView {
     pub fn new(closed: ClosedGroups, cx: &mut Context<Self>) -> Self {
         Self {
             references: References::default(),
+            worktrees: Vec::new(),
             seen: Seen::default(),
             closed,
-            rows: rows(&References::default(), closed, "", &Seen::default()),
+            rows: rows(&References::default(), &[], closed, "", &Seen::default()),
             is_read_only: false,
             selected: None,
             has_menu: false,
@@ -88,6 +94,17 @@ impl ReferencesView {
         &self.references
     }
 
+    pub fn worktrees(&self) -> &[Worktree] {
+        &self.worktrees
+    }
+
+    pub fn set_worktrees(&mut self, worktrees: Vec<Worktree>, cx: &mut Context<Self>) {
+        if worktrees != self.worktrees {
+            self.worktrees = worktrees;
+            self.update_rows(cx);
+        }
+    }
+
     pub fn set(&mut self, references: References, seen: Seen, cx: &mut Context<Self>) {
         if references != self.references || seen != self.seen {
             (self.references, self.seen) = (references, seen);
@@ -104,7 +121,8 @@ impl ReferencesView {
 
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         let query = self.query.as_ref().map(|query| query.read(cx).value());
-        self.rows = rows(&self.references, self.closed, &query.unwrap_or_default(), &self.seen);
+        let query = query.unwrap_or_default();
+        self.rows = rows(&self.references, &self.worktrees, self.closed, &query, &self.seen);
         cx.notify();
     }
 
@@ -117,7 +135,10 @@ impl ReferencesView {
     fn choose(&mut self, at: usize, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get(at) else { return };
         self.selected = Some(row.key());
-        if let Row::Item(_, item) = row {
+        // Another folder may have no commit yet.
+        if let Row::Item(_, item) = row
+            && !item.hash.is_empty()
+        {
             cx.emit(ReferencesEvent::GoTo(item.hash.clone()));
         }
         self.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
@@ -256,10 +277,15 @@ impl ReferencesView {
         let (folder, name) = item.parts();
         let (folder, name) = (SharedString::from(folder.to_owned()), name.to_owned());
         let icon = match group {
-            Group::Local if item.is_current => AppIcon::Checkmark,
+            Group::Local | Group::Worktrees if item.is_current => AppIcon::Checkmark,
             Group::Local => AppIcon::Branch,
+            Group::Worktrees => AppIcon::Folder,
             _ => group.icon(),
         };
+        let changed = (item.changed > 0).then(|| {
+            let icon = sign_icon(AppIcon::Edit);
+            h_flex().gap(ui(2.)).child(icon).child(item.changed.to_string())
+        });
         let about = item.about();
         let row = h_flex()
             .id(("reference", at))
@@ -318,9 +344,14 @@ impl ReferencesView {
             .child(
                 h_flex()
                     .flex_none()
+                    .max_w(relative(0.5))
                     .gap(ui(6.))
                     .text_size(ui(12.))
                     .text_color(if item.is_current { colors.info_text } else { colors.secondary })
+                    .children(
+                        item.branch.clone().map(|it| div().flex_1().min_w_0().truncate().child(it)),
+                    )
+                    .children(changed)
                     .when(item.is_pinned, |signs| signs.child(sign_icon(AppIcon::Pin)))
                     .when(item.is_alone, |signs| {
                         signs.child(sign_icon(AppIcon::Filter).text_color(colors.accent))

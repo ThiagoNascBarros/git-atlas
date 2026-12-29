@@ -104,8 +104,11 @@ impl Watcher {
         let mut watched = Watched { system, folders: HashSet::new() };
         watched.add(own).map_err(watch_error)?;
         watched.add(common.clone()).map_err(watch_error)?;
-        for folder in folders_in(&common.join("refs")) {
-            watched.add(folder).map_err(watch_error)?;
+        // Where the branches are, and what each of the other folders has checked out.
+        for folder in ["refs", "worktrees"].map(|it| common.join(it)) {
+            for folder in folders_in(&folder) {
+                watched.add(folder).map_err(watch_error)?;
+            }
         }
         for folder in repository.folders()? {
             watched.add(folder).map_err(watch_error)?;
@@ -156,13 +159,15 @@ fn tell_apart(event: &Event, git: &[PathBuf; 2]) -> Changed {
         }
         let first = inside.iter().next().unwrap_or_default();
         match first.to_string_lossy().as_ref() {
-            "HEAD" | "refs" | "packed-refs" | "config" => changed.references = true,
+            "HEAD" | "refs" | "packed-refs" | "config" | "worktrees" => {
+                changed.references = true;
+            }
             // What a merge and the like leave while they do not end.
             "index" | "MERGE_HEAD" | "CHERRY_PICK_HEAD" | "REVERT_HEAD" | "rebase-merge"
             | "rebase-apply" | "BISECT_LOG" => changed.files = true,
             _ => continue,
         }
-        if first == "refs" && may_be_new && path.is_dir() {
+        if (first == "refs" || first == "worktrees") && may_be_new && path.is_dir() {
             changed.new_folders.push(path.clone());
         }
     }
@@ -307,6 +312,25 @@ mod tests {
         sandbox.write("nova/b.txt", "dois\n");
         assert!(told(&receiver).files);
         sandbox.git(&["branch", "pasta/outro"]);
+        assert!(told(&receiver).references);
+    }
+
+    #[test]
+    fn other_folders_of_the_repository_are_news() {
+        let sandbox = sandbox();
+        let place = tempfile::tempdir().unwrap();
+        let there = place.path().join("outra");
+        let (watcher, receiver) = watch(&sandbox);
+        sandbox.git(&["worktree", "add", "-q", "--detach", there.to_str().unwrap()]);
+        let changed = told(&receiver);
+        assert!(changed.references, "{changed:?}");
+        watcher.add(changed.new_folders).unwrap();
+        told(&receiver);
+        // What is staged there says that something changed.
+        fs::write(there.join("src/a.txt"), "dois\n").unwrap();
+        sandbox.git(&["-C", there.to_str().unwrap(), "add", "."]);
+        assert!(told(&receiver).references);
+        sandbox.git(&["worktree", "remove", "--force", there.to_str().unwrap()]);
         assert!(told(&receiver).references);
     }
 }

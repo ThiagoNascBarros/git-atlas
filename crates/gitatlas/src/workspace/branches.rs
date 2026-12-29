@@ -75,6 +75,10 @@ impl Workspace {
             Request::Graph(change) => {
                 session.update(cx, |it, cx| it.change_graph(change, cx));
             }
+            Request::CreateWorktree(branch) => self.ask_worktree(&session, branch, window, cx),
+            Request::RemoveWorktree(path) => self.ask_leave(session, path, window, cx),
+            Request::OpenTab(path) => self.open(path, window, cx),
+            Request::OpenFolder(path) => cx.open_with_system(&path),
             Request::Bisect(step) => session.update(cx, |it, cx| it.on_bisect(step, cx)),
             Request::Copied(text) => {
                 window.push_notification(toast(NotificationType::Success, text), cx);
@@ -233,10 +237,10 @@ impl Workspace {
 }
 
 /// Gets the problem, if there is one.
-type Then = dyn FnOnce(Option<String>, &mut App);
+pub(super) type Then = dyn FnOnce(Option<String>, &mut App);
 
 /// Closes the question once it is done. With a problem, the question stays and shows it.
-fn close_or(
+pub(super) fn close_or(
     window: AnyWindowHandle,
     failed: impl FnOnce(String, &mut App) + 'static,
 ) -> impl FnOnce(Option<String>, &mut App) + 'static {

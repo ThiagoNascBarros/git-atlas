@@ -1,6 +1,6 @@
 //! Portuguese texts that depend on a value.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gitatlas_core::vcs::git::Status;
 use jiff::{Timestamp, tz::TimeZone};
@@ -67,6 +67,15 @@ pub fn short_path(path: &Path, home: &Path) -> String {
         Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
         Ok(rest) => format!("~/{}", rest.display()),
         Err(_) => path.display().to_string(),
+    }
+}
+
+/// The way back from `short_path`, for what the user wrote.
+pub fn long_path(text: &str, home: &Path) -> PathBuf {
+    match text.strip_prefix('~') {
+        Some("") => home.to_path_buf(),
+        Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(text),
     }
 }
 

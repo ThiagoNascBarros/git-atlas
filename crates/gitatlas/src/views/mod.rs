@@ -17,3 +17,4 @@ pub mod switch_form;
 pub mod tabs;
 pub mod templates_form;
 pub mod widgets;
+pub mod worktree_form;

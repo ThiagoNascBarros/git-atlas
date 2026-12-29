@@ -511,7 +511,7 @@ fn move_icon(kind: SectionKind) -> AppIcon {
 }
 
 /// The letter of a change is short, so its name goes to who listens to the screen.
-fn kind_name(kind: ChangeKind) -> &'static str {
+pub fn kind_name(kind: ChangeKind) -> &'static str {
     match kind {
         ChangeKind::Modified => "Modificado",
         ChangeKind::Added | ChangeKind::Untracked => "Novo",
@@ -521,7 +521,7 @@ fn kind_name(kind: ChangeKind) -> &'static str {
     }
 }
 
-fn kind_color(kind: ChangeKind, cx: &App) -> Hsla {
+pub fn kind_color(kind: ChangeKind, cx: &App) -> Hsla {
     let colors = colors(cx);
     match kind {
         ChangeKind::Modified => colors.warning,
