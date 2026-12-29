@@ -128,16 +128,19 @@ impl Workspace {
         view.update(cx, |view, cx| view.set_pull(pull, cx));
         cx.subscribe_in(&view, window, Self::on_repository).detach();
         self.read_templates(&view, repository.root(), cx);
-        cx.subscribe(&session, |this, session, event, cx| {
-            let session = session.downgrade();
+        cx.subscribe_in(&session, window, |this, session, event, window, cx| {
+            let from = session.downgrade();
             this.notices.push(match event.clone() {
                 SessionEvent::Problem(problem) => Notice::Problem(problem),
                 SessionEvent::Told(text) => Notice::Told(text),
                 SessionEvent::Attention(text) => Notice::Attention(text),
-                SessionEvent::Done { text, entry } => Notice::Done { text, entry, session },
+                SessionEvent::Done { text, entry } => Notice::Done { text, entry, session: from },
                 SessionEvent::Rejected { branch, remote, commits } => {
                     let workspace = cx.weak_entity();
-                    Notice::Rejected { branch, remote, commits, session, workspace }
+                    Notice::Rejected { branch, remote, commits, session: from, workspace }
+                }
+                SessionEvent::InTheWay { trip, files } => {
+                    return Self::ask_carry(session, trip, files, window, cx);
                 }
             });
             cx.notify();

@@ -138,10 +138,13 @@ impl RepositoryView {
         let is_blocked = self.read_only.is_some() || running.is_some();
         let has_branch = status.branch.is_some() && status.has_commits;
         let tool = |id, icon, label: &'static str, number: usize, kind: WorkKind| {
-            let about = match number {
-                0 => label.to_owned(),
-                _ => format!("{label}, {}", count(number, "commit", "commits")),
-            };
+            // The menus of the other branches have buttons with the same names.
+            let branch = status.branch.as_ref().filter(|_| kind != WorkKind::Fetch);
+            let mut about = label.to_owned();
+            about.extend(branch.map(|branch| format!(" {branch}")));
+            if number > 0 {
+                about += &format!(", {}", count(number, "commit", "commits"));
+            }
             let secondary = colors(cx).secondary;
             let number =
                 (number > 0).then(|| div().text_color(secondary).child(number.to_string()));

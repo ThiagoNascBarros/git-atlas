@@ -40,19 +40,19 @@ fn fetching_shows_what_there_is_to_pull() {
     let World { mut ui, ana, bruno: _bruno, _server } =
         open(|_, bruno| send(bruno, "b.txt", "Do Bruno"));
     ui.click("Buscar");
-    ui.wait_until("a busca acabar", |ui| ui.shows("Puxar, 1 commit"));
+    ui.wait_until("a busca acabar", |ui| ui.shows("Puxar main, 1 commit"));
     assert!(ui.shows("Buscou agora"));
     ui.shot("buscar");
-    ui.click("Puxar, 1 commit");
+    ui.click("Puxar main, 1 commit");
     ui.wait_until("o commit chegar", |ui| ui.shows("main recebeu 1 commit."));
     assert_eq!(tip(&ana, "main"), tip(&ana, "origin/main"));
     assert_eq!(ana.read("b.txt"), "do bruno\n");
     ui.click("Desfazer isto");
-    ui.wait_until("o commit sair", |ui| ui.shows("Puxar, 1 commit"));
+    ui.wait_until("o commit sair", |ui| ui.shows("Puxar main, 1 commit"));
     assert!(!ana.path().join("b.txt").exists());
-    ui.click("Puxar, 1 commit");
-    ui.wait_until("o commit voltar", |ui| ui.shows("Puxar"));
-    ui.click("Puxar");
+    ui.click("Puxar main, 1 commit");
+    ui.wait_until("o commit voltar", |ui| ui.shows("Puxar main"));
+    ui.click("Puxar main");
     ui.wait_until("a resposta", |ui| ui.shows("main já tem tudo o que está no servidor."));
 }
 
@@ -65,16 +65,16 @@ fn a_branch_is_pulled_from_another_one() {
         ana.git(&["branch", "-q", "fix/abas", "origin/fix/abas"]);
         send(bruno, "c.txt", "Outro");
     });
-    ui.right_click("fix/abas");
+    ui.right_click("fix/abas, igual ao remoto");
     ui.shot("puxar-outra-menu");
-    ui.click("Puxar fix/abas");
+    ui.click("Puxar");
     let told = "fix/abas recebeu 1 commit. Você continua em main.";
     ui.wait_until("o commit chegar", |ui| ui.shows(told));
     ui.shot("puxar-outra");
     assert_eq!(tip(&ana, "fix/abas"), tip(&ana, "origin/fix/abas"));
     assert_eq!(ana.git(&["branch", "--show-current"]), "main\n");
     ui.click("Desfazer isto");
-    ui.wait_until("voltar", |ui| ui.shows("fix/abas, 1 atrás"));
+    ui.wait_until("voltar", |ui| ui.shows("fix/abas, 1 para puxar"));
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn how_to_pull_is_a_choice_that_stays() {
     let workspace = ui.workspace.clone();
     let chosen = ui.with(|_, cx| workspace.read(cx).settings().pull);
     assert_eq!(chosen, Some(gitatlas_core::vcs::git::PullMode::Rebase));
-    ui.click("Puxar");
+    ui.click("Puxar main");
     ui.wait_until("o commit chegar", |ui| ui.shows("main recebeu 1 commit."));
     // Without a merge.
     assert_eq!(tip(&ana, "main~1"), tip(&ana, "origin/main"));
@@ -123,12 +123,12 @@ fn a_new_branch_is_sent_and_followed() {
         ana.git(&["switch", "-q", "-c", "feature/nova"]);
         ana.commit("a.txt", "novo\n", "Novo");
     });
-    ui.click("Enviar");
+    ui.click("Enviar feature/nova");
     ui.wait_until("a branch chegar", |ui| ui.shows("feature/nova agora está em origin."));
     assert_eq!(tip(&ana, "feature/nova"), tip(&ana, "origin/feature/nova"));
     ana.commit("a.txt", "mais\n", "Mais");
-    ui.wait_until("o commit aparecer", |ui| ui.shows("Enviar, 1 commit"));
-    ui.click("Enviar, 1 commit");
+    ui.wait_until("o commit aparecer", |ui| ui.shows("Enviar feature/nova, 1 commit"));
+    ui.click("Enviar feature/nova, 1 commit");
     ui.wait_until("o commit ir", |ui| ui.shows("feature/nova foi enviada para origin."));
     assert_eq!(tip(&ana, "feature/nova"), tip(&ana, "origin/feature/nova"));
 }
@@ -139,8 +139,8 @@ fn rejected() -> World {
         send(bruno, "b.txt", "Corrige o título");
         ana.commit("a.txt", "meu\n", "Meu");
     });
-    world.ui.wait_until("o commit aparecer", |ui| ui.shows("Enviar, 1 commit"));
-    world.ui.click("Enviar, 1 commit");
+    world.ui.wait_until("o commit aparecer", |ui| ui.shows("Enviar main, 1 commit"));
+    world.ui.click("Enviar main, 1 commit");
     let told = "O origin tem 1 commit que você ainda não tem.";
     world.ui.wait_until("a recusa", |ui| ui.shows(told));
     world
@@ -202,7 +202,7 @@ fn what_is_running_can_be_cancelled() {
     ui.click("Buscar");
     ui.wait_until("começar", |ui| ui.shows("Buscando"));
     // One at a time.
-    ui.click("Enviar");
+    ui.click("Enviar main");
     assert!(ui.shows("Buscando"));
     ui.shot("buscando");
     ui.click("Cancelar a operação");

@@ -1,9 +1,11 @@
 //! What can be done with the repository. A button only shows once it does something.
 
 use gpui_kit::{
-    Context, IntoElement, ParentElement as _, Styled as _,
-    component::{Disableable as _, h_flex},
-    div, px,
+    Anchor, Context, IntoElement, ParentElement as _, Styled as _,
+    component::{Disableable as _, h_flex, popover::Popover},
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
 
 use super::{HALF_GAP, RepositoryEvent, RepositoryView};
@@ -46,13 +48,10 @@ impl RepositoryView {
             .child(separator())
             .child(self.render_server_tools(narrow, cx))
             .child(separator())
+            .child(self.render_branch(narrow, cx))
             .child(
                 tool("stash", AppIcon::Archive, "Guardar", !narrow)
-                    .disabled(
-                        !self.status.has_commits
-                            || self.status.changed_files() == 0
-                            || self.read_only.is_some(),
-                    )
+                    .disabled(!self.can_put_away())
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Stash))),
             )
             .child(
@@ -72,5 +71,41 @@ impl RepositoryView {
                 icon_button("settings", AppIcon::Settings, "Configurações")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Settings))),
             )
+    }
+
+    /// The button and, while it is open, the form of a new branch.
+    fn render_branch(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.weak_entity();
+        Popover::new("new-branch")
+            .anchor(Anchor::TopLeft)
+            .open(self.branch_form.is_some())
+            // A click in the list of origins, that opens over it, is not a click outside.
+            .overlay_closable(false)
+            .on_open_change(move |open, window, cx| {
+                this.update(cx, |this, cx| match open {
+                    true => {
+                        this.ask_branch(None, window, cx);
+                        // It opened before there was a form. The other ways in leave the
+                        // focus to it, so that it knows where to give it back.
+                        if let Some(form) = &this.branch_form {
+                            form.read(cx).focus_handle(cx).focus(window, cx);
+                        }
+                    }
+                    false => {
+                        this.branch_form = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .trigger(
+                tool("branch", AppIcon::Branch, "Branch", !narrow)
+                    .disabled(self.read_only.is_some()),
+            )
+            .when_some(self.branch_form.clone(), |popover, form| {
+                popover
+                    .track_focus(&form.read(cx).focus_handle(cx))
+                    .child(div().w(ui(320.)).p(ui(4.)).child(form))
+            })
     }
 }

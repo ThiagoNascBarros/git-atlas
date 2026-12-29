@@ -15,6 +15,12 @@ actions!(
         FindCommit,
         Undo,
         Redo,
+        PutAway,
+        Switch,
+        CreateBranch,
+        Rename,
+        Delete,
+        Copy,
         Quit
     ]
 );
@@ -34,6 +40,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-z", Undo, Some("Workspace")),
         KeyBinding::new("ctrl-shift-z", Redo, Some("Workspace")),
         KeyBinding::new("ctrl-shift-z", input::Redo, Some("Input")),
+        KeyBinding::new("ctrl-shift-s", PutAway, Some("Workspace")),
+        // From what is checked out, unless the keyboard is on something else.
+        KeyBinding::new("ctrl-b", CreateBranch, Some("Workspace")),
+        KeyBinding::new("enter", Switch, Some("References")),
+        KeyBinding::new("f2", Rename, Some("References")),
+        KeyBinding::new("delete", Delete, Some("References")),
+        KeyBinding::new("ctrl-c", Copy, Some("References")),
+        KeyBinding::new("ctrl-c", Copy, Some("History")),
         KeyBinding::new("ctrl-q", Quit, None),
     ]);
 }

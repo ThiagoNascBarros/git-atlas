@@ -21,7 +21,7 @@ use crate::{
 /// A message over the window.
 pub enum Notice {
     Problem(SharedString),
-    /// Something that was done.
+    /// Something that was done, and has no way back.
     Told(SharedString),
     /// Something that was done and now waits for the user.
     Attention(SharedString),

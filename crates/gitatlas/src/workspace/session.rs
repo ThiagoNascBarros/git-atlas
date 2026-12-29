@@ -1,10 +1,11 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
+mod branches;
+mod look;
 mod network;
 mod operations;
 
 use std::{
-    collections::BTreeSet,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -15,15 +16,18 @@ use gitatlas_core::{
     vcs::{
         engine::Engine,
         git::{
-            Canceller, Change, ChangeKind, Changed, DiffSource, GitError, HistoryReader, PullMode,
-            References, Repository, SearchQuery, Stash, Status, Watcher,
+            Canceller, Change, ChangeKind, Changed, DiffSource, GitError, HistoryReader,
+            Repository, SearchQuery, Status, Watcher,
         },
     },
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, Window};
-use jiff::Timestamp;
 
-use self::network::{Running, read_server};
+pub use self::branches::Trip;
+use self::{
+    look::{HistoryOf, News, look},
+    network::Running,
+};
 use crate::views::repository::{
     RepositoryView, SideTab,
     details::{DetailsEvent, DetailsView},
@@ -56,6 +60,8 @@ pub enum SessionEvent {
     Attention(SharedString),
     /// The server has commits that are not here, and did not take the branch.
     Rejected { branch: String, remote: String, commits: usize },
+    /// These changes would be lost on the way: someone has to choose.
+    InTheWay { trip: Trip, files: Vec<PathBuf> },
 }
 
 pub struct RepositorySession {
@@ -94,60 +100,6 @@ pub struct RepositorySession {
 
 impl EventEmitter<SessionEvent> for RepositorySession {}
 
-/// What the list of commits depends on. While it is the same, so is the list.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct HistoryOf {
-    head: Option<String>,
-    tips: BTreeSet<String>,
-    has_local_changes: bool,
-    stashes: Vec<Stash>,
-}
-
-impl HistoryOf {
-    fn new(references: &References, has_local_changes: bool) -> Self {
-        let local = references.local.iter().map(|branch| &branch.hash);
-        let remote = references.remote.iter().map(|branch| &branch.hash);
-        let tips = local.chain(remote).chain(references.tags.iter().map(|tag| &tag.hash));
-        Self {
-            head: references.head.clone(),
-            tips: tips.cloned().collect(),
-            has_local_changes,
-            stashes: references.stashes.clone(),
-        }
-    }
-}
-
-/// What changed since the last look.
-#[derive(Default)]
-struct News {
-    status: Option<Status>,
-    references: Option<(String, References)>,
-    server: Option<(Option<Timestamp>, PullMode)>,
-}
-
-/// `branch` is the one that is checked out, as far as it is known.
-fn look(
-    repository: &Repository,
-    changed: &Changed,
-    known: &str,
-    branch: Option<&str>,
-) -> Result<News, GitError> {
-    let mut news = News::default();
-    if changed.files {
-        news.status = Some(repository.status()?);
-    }
-    if changed.references {
-        let branch = news.status.as_ref().map_or(branch, |status| status.branch.as_deref());
-        news.server = Some(read_server(repository, branch));
-        // Before the references: if they change in between, the next look sees it.
-        let state = repository.references_state()?;
-        if state != known {
-            news.references = Some((state, repository.references()?));
-        }
-    }
-    Ok(news)
-}
-
 impl RepositorySession {
     pub fn new(
         engine: Engine,
@@ -163,6 +115,8 @@ impl RepositorySession {
         let details = view.read(cx).details().clone();
         cx.subscribe(&history, |this, _, event, cx| match event {
             HistoryEvent::Select(selection) => this.show_selection(selection, cx),
+            // For who has the window.
+            HistoryEvent::Ask(_) => {}
         })
         .detach();
         cx.subscribe(&details, |this, _, event, cx| match event {
@@ -173,8 +127,8 @@ impl RepositorySession {
         let references = view.read(cx).references().clone();
         cx.subscribe(&references, |this, _, event, cx| match event {
             ReferencesEvent::GoTo(hash) => this.go_to(hash, cx),
-            ReferencesEvent::Stash(action, hash) => this.on_stash(*action, hash.clone(), cx),
-            ReferencesEvent::Closed(_) => {}
+            // For who has the window.
+            ReferencesEvent::Ask(_) | ReferencesEvent::Closed(_) => {}
         })
         .detach();
         for files in Self::file_lists(&view, cx) {

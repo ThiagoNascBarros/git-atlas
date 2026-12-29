@@ -89,7 +89,8 @@ fn a_stash_is_taken_out_or_dropped() {
     stash(&mut ui, "Dois");
     ui.right_click("Dois, stash");
     ui.shot("stash-menu");
-    ui.click("Descartar");
+    // The last one.
+    ui.press("up enter");
     ui.wait_until("o stash sair", |ui| ui.shows("Stashes, 0"));
     assert_eq!((changed(&sandbox), messages(&sandbox).len()), (0, 0));
     ui.click("Desfazer: Descartar stash: Dois");
