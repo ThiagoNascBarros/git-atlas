@@ -69,11 +69,30 @@ fn a_branch_let_go_over_another_only_moves_it_when_it_can() {
     let from = Place::Remote { remote: "origin".into(), name: "x".into() };
     let preview = |own| MergePreview { own, incoming: 1, conflicts: None };
     for own in [0, 1] {
-        let groups = dropped(&from, "main", &preview(own));
+        let groups = dropped(&from, "main", Some("x"), &preview(own));
         let items: Vec<_> = groups.iter().flatten().collect();
         assert_eq!(items[0].label, "Mesclar origin/x em main");
         assert_eq!(items[1].label, "Avançar main até origin/x");
         assert_eq!(items[1].is_disabled, own > 0);
+    }
+}
+
+#[test]
+fn only_the_current_branch_let_go_over_another_is_made_again() {
+    let preview = MergePreview { own: 1, incoming: 1, conflicts: None };
+    let there = Place::Remote { remote: "origin".into(), name: "x".into() };
+    let here = Place::Branch("x".into());
+    for (from, current, can) in [
+        (&here, Some("x"), true),
+        (&here, Some("main"), false),
+        (&here, None, false),
+        (&there, Some("x"), false),
+    ] {
+        let groups = dropped(from, "main", current, &preview);
+        let label = format!("Rebasear {} sobre main", from.full_name());
+        let rebase = groups.iter().flatten().find(|it| it.label == label).unwrap();
+        assert_eq!(rebase.is_disabled, !can);
+        assert_eq!(rebase.does, Does::Ask(Request::Rebase(Origin::of_branch("main"))));
     }
 }
 

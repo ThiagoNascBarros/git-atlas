@@ -509,8 +509,14 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
     groups
 }
 
-/// What can be done with a branch that was let go over another.
-pub fn dropped(from: &Place, into: &str, preview: &MergePreview) -> Vec<Vec<Item>> {
+/// What can be done with a branch that was let go over another. Only `current`, that is checked out,
+/// can be made again.
+pub fn dropped(
+    from: &Place,
+    into: &str,
+    current: Option<&str>,
+    preview: &MergePreview,
+) -> Vec<Vec<Item>> {
     let name = from.full_name();
     let merge = Request::Merge { from: from.clone(), into: into.to_owned() };
     let way = MergeWay::OnlyForward;
@@ -518,10 +524,14 @@ pub fn dropped(from: &Place, into: &str, preview: &MergePreview) -> Vec<Vec<Item
     let forward = item(AppIcon::ArrowRight, format!("Avançar {into} até {name}"), forward);
     let (old, new) = (Origin::of_branch(into), Some(Origin::of_place(from)));
     let compare = Request::Compare { old, new };
+    let rebase = Request::Rebase(Origin::of_branch(into));
+    let rebase = item(AppIcon::ArrowSwap, format!("Rebasear {name} sobre {into}"), rebase);
+    let is_current = matches!(from, Place::Branch(name) if Some(name.as_str()) == current);
     vec![
         vec![
             item(AppIcon::Merge, format!("Mesclar {name} em {into}"), merge),
             Item { is_disabled: !preview.can_forward(), ..forward },
+            Item { is_disabled: !is_current, ..rebase },
             item(AppIcon::Compare, "Comparar as duas", compare),
         ],
         vec![item_that(AppIcon::Dismiss, "Não fazer nada", Does::Nothing)],

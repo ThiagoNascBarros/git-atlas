@@ -33,8 +33,8 @@
 - Messages show up at the bottom of the window, away from the buttons (Atlas-035)
 - Joins a branch with another from its menu: says which files will have conflicts before anything changes, and makes a
   merge commit, a single commit or only moves forward (Atlas-023)
-- A branch dragged over another opens a menu with what can be done with the two: join them or only move forward. The same
-  is in the menu of each branch, in the new "Mesclar" button and on the keyboard, where Shift+F10 opens the menu of the
+- A branch dragged over another opens a menu with what can be done with the two: join them, only move forward or take the
+  current one to the top of the other. The same is in the menu of each branch, in the new "Mesclar" button and on the keyboard, where Shift+F10 opens the menu of the
   selected row (Atlas-024)
 - Applies commits to the branch and reverts them, one or several chosen with Ctrl or Shift. What would change nothing is
   left out, and conflicts are solved as in a merge (Atlas-025)
