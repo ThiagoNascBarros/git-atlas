@@ -111,7 +111,12 @@ impl Sandbox {
         sandbox.git(&["config", "user.email", "bruno@example.com"]);
         sandbox.git(&["remote", "add", "origin", server.to_str().unwrap()]);
         sandbox.git(&["fetch", "-q", "origin"]);
-        sandbox.git(&["reset", "-q", "--hard", "origin/main"]);
+        // Some computers have Git LFS ready for everything, and would bring the content at once.
+        let without_lfs = ["process=", "smudge=", "required=false"];
+        let without_lfs = without_lfs.map(|it| format!("filter.lfs.{it}"));
+        let mut reset: Vec<_> = without_lfs.iter().flat_map(|it| ["-c", it]).collect();
+        reset.extend(["reset", "-q", "--hard", "origin/main"]);
+        sandbox.git(&reset);
         sandbox.git(&["branch", "-q", "--set-upstream-to=origin/main"]);
         sandbox
     }

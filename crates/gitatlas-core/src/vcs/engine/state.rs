@@ -346,6 +346,24 @@ impl Delta {
             && self.branches_match(direction, repository)?)
     }
 
+    /// A folder for each repository inside this one. What is in it is not ours to bring or take.
+    fn apply_inner_folders(
+        &self,
+        direction: Direction,
+        repository: &Repository,
+    ) -> Result<(), GitError> {
+        for (name, pair) in &self.index {
+            let (from, to) = pair.along(direction);
+            let folder = name.in_repository(repository);
+            if is_inner(to) {
+                fs::create_dir_all(&folder)?;
+            } else if is_inner(from) && fs::remove_dir(&folder).is_ok() {
+                remove_empty_folders(&folder, repository.root());
+            }
+        }
+        Ok(())
+    }
+
     /// Goes from one of the states to the other.
     pub fn apply(
         &self,
@@ -359,16 +377,7 @@ impl Delta {
         for (name, _, _) in self.moved(direction).filter(|(_, _, stays)| !stays) {
             copies.put(None, &name.in_repository(runner.repository()), root)?;
         }
-        // A folder for each repository inside this one. What is in it is not ours to bring or take.
-        for (name, pair) in &self.index {
-            let (from, to) = pair.along(direction);
-            let folder = name.in_repository(runner.repository());
-            if is_inner(to) {
-                fs::create_dir_all(&folder)?;
-            } else if is_inner(from) && fs::remove_dir(&folder).is_ok() {
-                remove_empty_folders(&folder, root);
-            }
-        }
+        self.apply_inner_folders(direction, runner.repository())?;
         for (name, pair) in &self.files {
             copies.put(
                 pair.along(direction).1.as_ref(),
