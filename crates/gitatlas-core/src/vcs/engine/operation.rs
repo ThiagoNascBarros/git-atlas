@@ -56,7 +56,7 @@ impl Engine {
                 entry.since = Some(started_id.unwrap_or(entry.id));
                 match started.and_then(|it| Some((it.before?, it.label))) {
                     Some((start, label)) => {
-                        let after = State::read(&self.repository, &start.files(), copies)?;
+                        let after = State::read_after(&self.repository, &start.files(), copies)?;
                         // What it did before stopping is also of the operation.
                         let first = started_id.and_then(|id| journal.entry(id));
                         let mine = first.map(|it| &it.delta).into_iter().chain([&entry.delta]);
