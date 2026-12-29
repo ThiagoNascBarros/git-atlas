@@ -357,3 +357,33 @@ fn how_to_join_comes_from_the_configuration() {
     bench.sandbox.git(&["config", "pull.ff", "only"]);
     assert_eq!(mode(), PullMode::OnlyForward);
 }
+
+#[test]
+fn a_quiet_fetch_only_goes_when_it_is_time_and_leaves_no_trace_in_the_journal() {
+    let (bench, bruno, _server) = together();
+    let minutes = |minutes: u64| std::time::Duration::from_secs(60 * minutes);
+    let entries = bench.engine.entries().unwrap().len();
+    bruno_sends(&bruno, "b.txt", "um\n");
+    assert!(bench.engine.fetch_quietly(&quiet(), minutes(5)).unwrap());
+    assert_eq!(bench.sandbox.repository.status().unwrap().behind, 1);
+    bruno_sends(&bruno, "c.txt", "um\n");
+    assert!(!bench.engine.fetch_quietly(&quiet(), minutes(5)).unwrap());
+    assert!(bench.engine.fetch_quietly(&quiet(), minutes(0)).unwrap());
+    assert_eq!(bench.sandbox.repository.status().unwrap().behind, 2);
+    assert_eq!(bench.engine.entries().unwrap().len(), entries);
+}
+
+#[test]
+fn a_quiet_fetch_without_a_server_does_nothing() {
+    let bench = bench();
+    assert!(!bench.engine.fetch_quietly(&quiet(), std::time::Duration::ZERO).unwrap());
+}
+
+#[test]
+fn a_fetch_that_failed_does_not_count() {
+    let (bench, _bruno, server) = together();
+    drop(server);
+    bench.sandbox.git(&["remote", "add", "outro", "/nao/existe"]);
+    bench.engine.fetch(&quiet()).unwrap_err();
+    assert_eq!(bench.sandbox.repository.last_fetch(), None);
+}

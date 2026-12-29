@@ -17,7 +17,7 @@ use gitatlas::{
     workspace::Workspace,
 };
 use gitatlas_core::{
-    config::{AppDirs, Startup, ThemeChoice},
+    config::{AppDirs, AutoFetch, Startup, ThemeChoice},
     vcs::git::{Git, testing::Sandbox},
 };
 use gpui_kit::{
@@ -91,6 +91,8 @@ impl Ui {
         let dirs = AppDirs::inside(dir.path());
         let mut startup = Startup::load(dirs.clone());
         startup.open = folder;
+        // It would bring things before the tests ask for them.
+        startup.settings.auto_fetch = AutoFetch::Never;
         startup.program = Some(env!("CARGO_BIN_EXE_gitatlas").into());
         let mut workspace = None;
         let window = cx

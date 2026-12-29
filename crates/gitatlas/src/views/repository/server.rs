@@ -9,6 +9,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         h_flex,
         menu::{DropdownMenu as _, PopupMenuItem},
+        tooltip::Tooltip,
     },
     div,
     prelude::FluentBuilder as _,
@@ -66,6 +67,8 @@ impl Work {
 pub(super) struct Server {
     work: Option<Work>,
     last_fetch: Option<Timestamp>,
+    /// Why nothing comes without asking.
+    auto_fetch_problem: Option<SharedString>,
     /// What the user chose here, and what Git's configuration says.
     chosen: Option<PullMode>,
     configured: Option<PullMode>,
@@ -100,6 +103,11 @@ impl RepositoryView {
             work.advance(progress);
             cx.notify();
         }
+    }
+
+    pub fn set_auto_fetch_problem(&mut self, problem: Option<String>, cx: &mut Context<Self>) {
+        self.server.auto_fetch_problem = problem.map(Into::into);
+        cx.notify();
     }
 
     pub fn is_working(&self) -> bool {
@@ -226,9 +234,29 @@ impl RepositoryView {
                 .test_support()
         };
         let Some(work) = &self.server.work else {
-            let last = self.server.last_fetch?;
-            let line = line(fetched(last, Timestamp::now())).flex_none();
-            return Some(line.text_color(colors(cx).secondary).into_any_element());
+            let last = self.server.last_fetch.map(|last| fetched(last, Timestamp::now()));
+            let problem = self.server.auto_fetch_problem.clone().map(|problem| {
+                let text = if last.is_some() { "" } else { "Sem busca automática" };
+                h_flex()
+                    .id("auto-fetch-problem")
+                    .role(Role::Status)
+                    .aria_label(problem.clone())
+                    .gap(ui(6.))
+                    .child(Icon::new(AppIcon::Warning).size(ui(14.)).text_color(colors(cx).warning))
+                    .child(text)
+                    .tooltip(move |window, cx| Tooltip::new(problem.clone()).build(window, cx))
+                    .test_support()
+            });
+            if last.is_none() && problem.is_none() {
+                return None;
+            }
+            let row = h_flex()
+                .flex_none()
+                .gap(ui(6.))
+                .text_color(colors(cx).secondary)
+                .children(problem)
+                .children(last.map(line));
+            return Some(row.into_any_element());
         };
         let cancel = Button::new("cancel-work")
             .ghost()

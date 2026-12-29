@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gitatlas_core::{system, vcs::git::Git};
+use gitatlas_core::{config::AutoFetch, system, vcs::git::Git};
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, PathPromptOptions, SharedString, Window,
     component::{WindowExt as _, notification::NotificationType},
@@ -72,9 +72,21 @@ impl Workspace {
                 self.settings_changed(cx);
                 self.save_settings(cx);
             }
+            SettingsEvent::AutoFetch(every) => self.set_auto_fetch(every, cx),
             SettingsEvent::ChooseGit => self.choose_git(window, cx),
             SettingsEvent::CopyReport => self.copy_report(window, cx),
         }
+    }
+
+    fn set_auto_fetch(&mut self, every: AutoFetch, cx: &mut Context<Self>) {
+        self.settings.auto_fetch = every;
+        for tab in &self.tabs {
+            if let Content::Ready(session) = &tab.content {
+                session.update(cx, |it, cx| it.set_auto_fetch(every, cx));
+            }
+        }
+        self.settings_changed(cx);
+        self.save_settings(cx);
     }
 
     fn choose_git(&mut self, window: &mut Window, cx: &mut Context<Self>) {

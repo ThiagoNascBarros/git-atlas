@@ -1,5 +1,6 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
+mod auto_fetch;
 mod branches;
 mod look;
 mod network;
@@ -26,6 +27,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString
 
 pub use self::branches::Trip;
 use self::{
+    auto_fetch::AutoFetching,
     look::{HistoryOf, News, look},
     network::Running,
 };
@@ -100,6 +102,7 @@ pub struct RepositorySession {
     /// What talks to a server.
     running: Option<Running>,
     listening: Task<()>,
+    auto_fetching: AutoFetching,
     clock: Task<()>,
 }
 
@@ -170,6 +173,7 @@ impl RepositorySession {
             is_searching: false,
             running: None,
             listening: Task::ready(()),
+            auto_fetching: AutoFetching::default(),
             clock: Task::ready(()),
         };
         this.start_clock(cx);
@@ -179,11 +183,14 @@ impl RepositorySession {
 
     /// What was fetched some time ago was fetched a little longer ago.
     fn start_clock(&mut self, cx: &mut Context<Self>) {
-        let view = self.view.downgrade();
-        self.clock = cx.spawn(async move |_, cx| {
+        self.clock = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(MINUTE).await;
-                if view.update(cx, |_, cx| cx.notify()).is_err() {
+                let told = this.update(cx, |this, cx| {
+                    this.view.update(cx, |_, cx| cx.notify());
+                    this.fetch_if_due(cx);
+                });
+                if told.is_err() {
                     return;
                 }
             }

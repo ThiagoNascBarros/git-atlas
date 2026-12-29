@@ -128,6 +128,8 @@ impl Workspace {
         let view = session.read(cx).view().clone();
         let pull = self.settings.pull;
         view.update(cx, |view, cx| view.set_pull(pull, cx));
+        let every = self.settings.auto_fetch;
+        session.update(cx, |it, cx| it.set_auto_fetch(every, cx));
         cx.subscribe_in(&view, window, Self::on_repository).detach();
         self.read_templates(&view, repository.root(), cx);
         cx.subscribe_in(&session, window, |this, session, event, window, cx| {

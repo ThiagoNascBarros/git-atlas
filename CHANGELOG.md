@@ -21,6 +21,8 @@
   files to ignore, a license and the name of the first branch (Atlas-029)
 - Shows the servers of a repository, tests whether they answer, and adds, changes and removes them, with a way back. A
   fetch can forget the branches that left the server (Atlas-032)
+- Looks for news in the servers every 5 or 15 minutes, or never. It never asks for a password, gives way to what the
+  user asks for and stops when the server refuses it (Atlas-033)
 
 ## 0.3.0 - 2026-12-28
 

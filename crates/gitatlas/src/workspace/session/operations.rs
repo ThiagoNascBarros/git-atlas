@@ -62,13 +62,21 @@ impl RepositorySession {
         then: impl FnOnce(&mut Self, Result<T, GitError>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        let wait = self.stop_auto_fetch();
         let (engine, (sender, receiver)) = (self.engine.clone(), async_channel::bounded(1));
         let started = thread::Builder::new().name("network".into()).spawn(move || {
+            wait();
             sender.try_send(act(&engine)).ok();
         });
         let done = async move {
             started?;
             receiver.recv().await.unwrap_or(Err(GitError::Cancelled))
+        };
+        let then = |this: &mut Self, done: Result<T, GitError>, cx: &mut Context<Self>| {
+            if done.is_ok() {
+                this.trust_server_again(cx);
+            }
+            then(this, done, cx);
         };
         Self::finish(done, then, cx);
     }
