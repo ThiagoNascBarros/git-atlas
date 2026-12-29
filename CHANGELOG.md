@@ -41,6 +41,8 @@
   server and only while nobody sent anything newer (Atlas-030)
 - Enter in the message of a stash puts the changes away also with "Reduzir movimento" on. Before, it only closed the
   window (Atlas-030)
+- Makes a commit and sends it in one go, with "Confirmar e enviar" or Ctrl+Shift+Enter. When the server refuses it, the
+  commit stays and the way out is the same as with any other push (Atlas-079)
 
 ## 0.3.0 - 2026-12-28
 

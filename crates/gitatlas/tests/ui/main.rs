@@ -21,6 +21,7 @@ mod references;
 mod refresh;
 mod remote;
 mod search;
+mod send;
 mod settings;
 mod stage;
 mod start;

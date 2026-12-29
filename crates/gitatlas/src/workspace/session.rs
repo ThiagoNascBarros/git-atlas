@@ -107,6 +107,8 @@ pub struct RepositorySession {
     /// What talks to a server.
     running: Option<Running>,
     listening: Task<()>,
+    /// The branch to send when that ends.
+    to_push: Option<String>,
     clock: Task<()>,
 }
 
@@ -191,6 +193,7 @@ impl RepositorySession {
             is_searching: false,
             running: None,
             listening: Task::ready(()),
+            to_push: None,
             clock: Task::ready(()),
         };
         this.start_clock(cx);
@@ -520,6 +523,9 @@ impl RepositorySession {
             self.shown_references = look;
             self.references_state = state;
             self.history.update(cx, |it, cx| it.set_references(&references, cx));
+            let commit_box = self.view.read(cx).commit_box().clone();
+            let has_server = !references.remotes.is_empty();
+            commit_box.update(cx, |it, cx| it.set_has_server(has_server, cx));
             list.update(cx, |it, cx| it.set(references, cx));
         }
         let files = self.view.read(cx).status().changed_files();
