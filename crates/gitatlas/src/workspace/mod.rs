@@ -12,6 +12,7 @@ mod session;
 mod settings;
 mod start;
 mod tabs;
+mod tags;
 mod templates;
 
 use std::cell::Cell;
@@ -38,7 +39,7 @@ use self::{
 };
 use crate::{
     actions::{
-        CloseSettings, CloseTab, CreateBranch, FindCommit, NewTab, NextTab, OpenFolder,
+        CloseSettings, CloseTab, CreateBranch, CreateTag, FindCommit, NewTab, NextTab, OpenFolder,
         OpenSettings, PreviousTab, PutAway, Quit, Redo, Undo,
     },
     assets::AppIcon,
@@ -413,6 +414,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &CreateBranch, window, cx| {
                 this.on_shortcut(Request::CreateBranch(None), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CreateTag, window, cx| {
+                this.on_shortcut(Request::CreateTag(None), window, cx);
             }))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .size_full()

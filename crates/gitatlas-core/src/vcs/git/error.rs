@@ -61,6 +61,13 @@ pub enum GitError {
     BranchExists(String),
     #[error("\"{0}\" não serve como nome de branch. Use letras, números, - _ . e / sem espaços.")]
     BadBranchName(String),
+    #[error("Já existe uma tag chamada \"{0}\".")]
+    TagExists(String),
+    #[error("\"{0}\" não serve como nome de tag. Use letras, números, - _ . e / sem espaços.")]
+    BadTagName(String),
+    /// The tag and the server.
+    #[error("A tag {0} não está no {1}.")]
+    TagNotThere(String, String),
     #[error("\"{0}\" é a branch atual. Mude para outra antes de excluir.")]
     BranchInUse(String),
     #[error(
@@ -159,6 +166,9 @@ impl GitError {
             Self::ChangesInTheWay(_) => "changes-in-the-way",
             Self::BranchExists(_) => "branch-exists",
             Self::BadBranchName(_) => "bad-branch-name",
+            Self::TagExists(_) => "tag-exists",
+            Self::BadTagName(_) => "bad-tag-name",
+            Self::TagNotThere(..) => "tag-not-there",
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
             Self::StagedLeft => "staged-left",

@@ -63,6 +63,11 @@ impl Workspace {
             Request::ArrangeFrom(commit) => {
                 Self::arrange(session, ArrangeAt::From(commit), window, cx);
             }
+            Request::CreateTag(target) => Self::ask_tag(&session, target, window, cx),
+            Request::SendTag { remote, name } => {
+                session.update(cx, |it, cx| it.send_tag(remote, name, cx));
+            }
+            Request::DeleteTag(name) => Self::ask_delete_tag(session, name, window, cx),
             Request::Rename(name) => Self::ask_rename(&session, name, window, cx),
             Request::Reword(commit) => Self::ask_message(session, vec![commit], window, cx),
             Request::JoinCommits(commits) => Self::ask_message(session, commits, window, cx),

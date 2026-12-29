@@ -15,6 +15,7 @@ mod rewrite;
 mod runner;
 mod stash;
 mod state;
+mod tags;
 #[cfg(test)]
 mod tests;
 

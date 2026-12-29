@@ -10,6 +10,7 @@ mod merge;
 mod operation;
 mod rebase;
 mod remake;
+mod tags;
 
 struct Bench {
     sandbox: Sandbox,

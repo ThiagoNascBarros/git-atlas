@@ -8,6 +8,7 @@ mod merge;
 mod operations;
 mod rebase;
 mod remake;
+mod tags;
 mod tools;
 
 use std::{
@@ -31,7 +32,7 @@ use gitatlas_core::{
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, Window};
 
 use self::conflicts::Drafts;
-pub use self::{branches::Trip, rebase::ArrangeAt};
+pub use self::{branches::Trip, rebase::ArrangeAt, tags::NewTag};
 use crate::views::repository::{
     RepositoryEvent, RepositoryView, Side,
     conflicts::ConflictsView,
