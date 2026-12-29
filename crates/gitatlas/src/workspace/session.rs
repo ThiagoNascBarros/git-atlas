@@ -163,7 +163,7 @@ impl RepositorySession {
         let diff = view.read(cx).diff().clone();
         cx.subscribe(&diff, Self::on_diff_event).detach();
         let file = view.read(cx).file().clone();
-        cx.subscribe(&file, Self::on_file_event).detach();
+        cx.subscribe_in(&file, window, Self::on_file_event).detach();
         let reflog = view.read(cx).reflog().clone();
         cx.subscribe(&reflog, Self::on_reflog_event).detach();
         let search = view.read(cx).search().clone();

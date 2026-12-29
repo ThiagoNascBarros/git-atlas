@@ -3,7 +3,7 @@
 use gitatlas_core::vcs::git::{
     ChangeKind, DiffSource, FileDiff, FileRevision, FileVersion, GitError,
 };
-use gpui_kit::{AppContext as _, ClipboardItem, Context, Entity, Task};
+use gpui_kit::{AppContext as _, ClipboardItem, Context, Entity, Task, Window};
 
 use super::{RepositorySession, SessionEvent, report};
 use crate::views::repository::{
@@ -60,8 +60,9 @@ impl RepositorySession {
 
     pub(super) fn on_file_event(
         &mut self,
-        _: Entity<FileView>,
+        _: &Entity<FileView>,
         event: &FileEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -81,6 +82,10 @@ impl RepositorySession {
                 cx.write_to_clipboard(ClipboardItem::new_string(hash.clone()));
                 cx.emit(SessionEvent::Told("Hash copiado".into()));
             }
+        }
+        // It had the keyboard, and the graph is there now.
+        if self.file.read(cx).subject().is_none() {
+            self.history.update(cx, |it, cx| it.focus(window, cx));
         }
     }
 
