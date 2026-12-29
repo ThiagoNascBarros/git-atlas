@@ -99,6 +99,8 @@ pub enum GitError {
          confirme com quem cuida do servidor antes de continuar."
     )]
     ServerChanged,
+    #[error("Ainda não há o que enviar. Faça o primeiro commit antes.")]
+    NothingToSend,
     #[error("Este repositório não tem nenhum remoto.")]
     NoRemote,
     #[error("\"{0}\" não acompanha nenhuma branch do servidor. Envie a branch para criar uma lá.")]
@@ -231,6 +233,7 @@ impl GitError {
             Self::RepositoryMissing => "repository-missing",
             Self::ServerUnknown => "server-unknown",
             Self::ServerChanged => "server-changed",
+            Self::NothingToSend => "nothing-to-send",
             Self::NoRemote => "no-remote",
             Self::NoUpstream(_) => "no-upstream",
             Self::Diverged(_) => "diverged",
