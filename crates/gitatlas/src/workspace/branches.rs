@@ -89,6 +89,7 @@ impl Workspace {
                 let folder = session.read(cx).root().join(path);
                 self.open(folder, window, cx);
             }
+            Request::LargeFiles => self.ask_large_files(session, window, cx),
             Request::OpenTab(path) => self.open(path, window, cx),
             Request::OpenFolder(path) => cx.open_with_system(&path),
             Request::Bisect(step) => session.update(cx, |it, cx| it.on_bisect(step, cx)),

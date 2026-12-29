@@ -8,11 +8,12 @@ use gitatlas_core::vcs::{
 };
 use gpui_kit::{App, AppContext as _, Context, Task};
 
-use super::{RepositorySession, SessionEvent, network::Online, operations::done, report};
+use super::{
+    RepositorySession, SessionEvent,
+    network::{BUSY, Online},
+    operations::done,
+};
 use crate::views::repository::SideTab;
-
-/// Only one thing at a time talks to the servers.
-const BUSY: &str = "Espere terminar o que está em andamento com o servidor, ou cancele.";
 
 impl RepositorySession {
     /// Apart from the rest, since each one is another repository. A problem is one that the rest
@@ -75,11 +76,7 @@ impl RepositorySession {
         then: impl FnOnce(Option<String>, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) {
-        if self.running.is_some() {
-            return then(Some(BUSY.into()), cx);
-        }
-        self.adding_submodule = Some(Box::new(then));
-        self.go_online(Online::AddSubmodule(new), cx);
+        self.go_online_and(Online::AddSubmodule(new), then, cx);
     }
 
     /// To the commit of the project. Without any path, all of them.
@@ -126,19 +123,5 @@ impl RepositorySession {
             },
             cx,
         );
-    }
-
-    /// The form shows why it was not added, and closes with anything else.
-    pub(super) fn submodule_added(
-        &mut self,
-        result: Result<(), &GitError>,
-        cx: &mut Context<Self>,
-    ) {
-        let problem = result.err().filter(|error| !matches!(error, GitError::Cancelled));
-        match (self.adding_submodule.take(), problem) {
-            (Some(then), problem) => then(problem.map(ToString::to_string), cx),
-            (None, Some(error)) => report(error, cx),
-            (None, None) => {}
-        }
     }
 }

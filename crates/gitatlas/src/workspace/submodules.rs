@@ -13,6 +13,7 @@ use crate::{
     theme::ui_px,
     views::{
         leave_form::{LeaveForm, LeaveFormEvent},
+        repository::WorkKind,
         submodule_form::{SubmoduleForm, SubmoduleFormEvent},
     },
 };
@@ -30,7 +31,7 @@ impl Workspace {
         let session = session.clone();
         cx.subscribe_in(&form, window, move |_, form, event, window, cx| {
             let SubmoduleFormEvent::Add(new) = event.clone() else {
-                session.update(cx, |it, _| it.stop_adding());
+                session.read(cx).stop_waiting(WorkKind::Submodules, cx);
                 return window.close_dialog(cx);
             };
             let (form, handle, this) = (form.downgrade(), window.window_handle(), cx.weak_entity());

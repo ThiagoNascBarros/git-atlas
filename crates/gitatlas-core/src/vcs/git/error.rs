@@ -138,6 +138,23 @@ pub enum GitError {
          \"Atualizar para o commit do projeto\"."
     )]
     SubmoduleStays(PathBuf),
+    #[error(
+        "O Git LFS não está instalado neste computador, e este repositório precisa dele. Instale o \
+         pacote git-lfs e tente de novo."
+    )]
+    LfsMissing,
+    #[error("{0} já é rastreado pelo Git LFS.")]
+    AlreadyTracked(String),
+    #[error(
+        "O repositório já tem um hook {0} próprio, e o Git LFS precisa dele para enviar os \
+         arquivos. Acrescente a esse hook a linha: git lfs {0} \"$@\""
+    )]
+    HookInTheWay(String),
+    #[error(
+        "O servidor não tem o conteúdo de algum arquivo grande. Peça a quem fez o commit para \
+         enviar os arquivos grandes."
+    )]
+    ContentMissing,
     #[error("Há arquivos preparados. Faça o commit ou retire-os antes de juntar os dois lados.")]
     StagedLeft,
     /// Nothing was changed.
@@ -231,6 +248,10 @@ impl GitError {
             Self::SubmoduleChanged => "submodule-changed",
             Self::SubmoduleLonely(_) => "submodule-lonely",
             Self::SubmoduleStays(_) => "submodule-stays",
+            Self::LfsMissing => "lfs-missing",
+            Self::AlreadyTracked(_) => "already-tracked",
+            Self::HookInTheWay(_) => "hook-in-the-way",
+            Self::ContentMissing => "content-missing",
             Self::StagedLeft => "staged-left",
             Self::RebaseConflicts(_) => "rebase-conflicts",
             Self::PushRejected => "push-rejected",

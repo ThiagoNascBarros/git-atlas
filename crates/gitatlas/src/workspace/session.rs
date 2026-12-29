@@ -5,6 +5,7 @@ mod branches;
 mod commit;
 mod file;
 mod graph;
+mod large_files;
 mod look;
 mod network;
 mod operations;
@@ -112,8 +113,6 @@ pub struct RepositorySession {
     reading_submodules: Task<()>,
     /// The one on the panel.
     chosen_submodule: Option<PathBuf>,
-    /// The form that waits for a new one.
-    adding_submodule: Option<Box<network::Then>>,
     /// Dropping it stops the search.
     searching: Task<()>,
     is_searching: bool,
@@ -121,6 +120,8 @@ pub struct RepositorySession {
     committing: Option<Cancel>,
     /// What talks to a server.
     running: Option<Running>,
+    /// The form that waits for it to end.
+    waiting: Option<Box<network::Then>>,
     listening: Task<()>,
     clock: Task<()>,
 }
@@ -207,7 +208,7 @@ impl RepositorySession {
             reading_worktrees: Task::ready(()),
             reading_submodules: Task::ready(()),
             chosen_submodule: None,
-            adding_submodule: None,
+            waiting: None,
             searching: Task::ready(()),
             is_searching: false,
             committing: None,

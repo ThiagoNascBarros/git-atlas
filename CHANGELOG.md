@@ -20,6 +20,8 @@
 - Submodules in the panel, with how far each one is from the commit that the project uses and which commits make the
   difference. Adds, starts, updates and removes them, opens them in a tab, and never leaves behind changes or commits
   that nothing else has without asking (Atlas-043)
+- Git LFS: lists what goes to it, with how many files and how much, starts and stops tracking patterns, and downloads
+  and sends the content with the progress and a way to stop. Says so when the program is missing (Atlas-044)
 - Switches to branches, remote branches, tags and commits, from the menu, with two clicks or with Enter. Changes in the
   way are put away, taken along or left alone, as the user picks (Atlas-022)
 - Creates branches from the toolbar or from any place in the history, renames them and deletes them here and on the

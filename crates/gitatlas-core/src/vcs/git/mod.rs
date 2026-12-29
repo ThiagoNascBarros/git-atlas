@@ -10,6 +10,7 @@ mod following;
 mod graph;
 mod hooks;
 mod hunks;
+mod lfs;
 mod log;
 mod message;
 mod model;
@@ -43,6 +44,7 @@ pub use following::{Following, OnlyThere, PullMode};
 pub use graph::{Edge, Graph, GraphRow};
 pub use hooks::{Ended, HookNews, Watcher as HookWatcher};
 pub use hunks::{Block, LineAction, Lines, blocks};
+pub use lfs::{Large, LargePattern};
 pub use log::{HistoryPage, HistoryReader, Tips};
 pub use message::{Message, Person};
 pub use model::*;
@@ -146,8 +148,18 @@ pub(super) fn check(output: io::Result<Output>) -> Result<Vec<u8>, GitError> {
     let output = output.map_err(spawn_error)?;
     match output.status.success() {
         true => Ok(output.stdout),
-        false => Err(GitError::Failed(message(&output))),
+        false => Err(match message(&output) {
+            text if lacks_lfs(&text) => GitError::LfsMissing,
+            text => GitError::Failed(text),
+        }),
     }
+}
+
+/// Git was asked for it, or the repository has files that go through it.
+fn lacks_lfs(text: &str) -> bool {
+    ["'lfs' is not a git command", "git-lfs: not found", "git-lfs: command not found"]
+        .iter()
+        .any(|it| text.contains(it))
 }
 
 fn message(output: &Output) -> String {

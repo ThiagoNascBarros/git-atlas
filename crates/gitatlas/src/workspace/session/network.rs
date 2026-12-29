@@ -23,6 +23,9 @@ impl Drop for Running {
     }
 }
 
+/// Only one thing at a time talks to the servers.
+pub(super) const BUSY: &str = "Espere terminar o que está em andamento com o servidor, ou cancele.";
+
 /// Gets the problem, if there is one.
 pub(super) type Then = dyn FnOnce(Option<String>, &mut App);
 
@@ -39,6 +42,8 @@ pub(super) enum Online {
     AddSubmodule(NewSubmodule),
     /// Without any, all of them.
     UpdateSubmodules(Vec<PathBuf>),
+    DownloadLarge,
+    UploadLarge,
 }
 
 #[derive(Debug)]
@@ -68,12 +73,18 @@ impl Online {
             Self::Pull(_) | Self::PullAll => WorkKind::Pull,
             Self::Push(_) | Self::PullAndPush(_) | Self::ForcePush(..) => WorkKind::Push,
             Self::AddSubmodule(_) | Self::UpdateSubmodules(_) => WorkKind::Submodules,
+            Self::DownloadLarge | Self::UploadLarge => WorkKind::Large,
         }
     }
 
     fn branch(&self) -> Option<&str> {
         match self {
-            Self::Fetch | Self::PullAll | Self::AddSubmodule(_) | Self::UpdateSubmodules(_) => None,
+            Self::Fetch
+            | Self::PullAll
+            | Self::AddSubmodule(_)
+            | Self::UpdateSubmodules(_)
+            | Self::DownloadLarge
+            | Self::UploadLarge => None,
             Self::Pull(branch)
             | Self::Push(branch)
             | Self::PullAndPush(branch)
@@ -119,6 +130,15 @@ impl Online {
                 let path = new.path.display();
                 Outcome::Told(format!("{path} está pronto para o próximo commit."))
             }
+            Self::DownloadLarge => {
+                engine.download_large(network)?;
+                Outcome::Told("Os arquivos grandes estão neste computador.".to_owned())
+            }
+            Self::UploadLarge => {
+                let remote = engine.upload_large(network)?;
+                let branch = repository.status()?.branch.unwrap_or_else(|| "HEAD".to_owned());
+                Outcome::Told(format!("O {remote} tem todos os arquivos grandes de {branch}."))
+            }
             Self::UpdateSubmodules(paths) => {
                 engine.update_submodules(network, paths)?;
                 Outcome::Told(match paths.as_slice() {
@@ -162,9 +182,10 @@ impl RepositorySession {
         }
     }
 
-    /// The user gave up on the new submodule.
-    pub fn stop_adding(&self) {
-        if self.adding_submodule.is_some() {
+    /// The user gave up on what a form asked for. Something else may be running by now.
+    pub fn stop_waiting(&self, kind: WorkKind, cx: &App) {
+        let is_it = self.view.read(cx).work().is_some_and(|work| work.kind == kind);
+        if is_it && self.waiting.is_some() {
             self.stop_running();
         }
     }
@@ -193,6 +214,20 @@ impl RepositorySession {
         cx.background_spawn(async move { repository.only_on_server(&branch) })
     }
 
+    /// For a form that waits: `then` gets the problem, if there is one. Stopping it is not one.
+    pub(super) fn go_online_and(
+        &mut self,
+        what: Online,
+        then: impl FnOnce(Option<String>, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.running.is_some() {
+            return then(Some(BUSY.into()), cx);
+        }
+        self.waiting = Some(Box::new(then));
+        self.go_online(what, cx);
+    }
+
     pub(super) fn go_online(&mut self, what: Online, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
@@ -212,7 +247,11 @@ impl RepositorySession {
             }
         });
         if let Err(error) = started {
-            return report(&error.into(), cx);
+            let error: GitError = error.into();
+            return match self.waiting.take() {
+                Some(then) => then(Some(error.to_string()), cx),
+                None => report(&error, cx),
+            };
         }
         self.running = Some(Running(cancel));
         let work = Work::new(what.kind(), self.describe(&what, cx));
@@ -246,6 +285,8 @@ impl RepositorySession {
         match what {
             Online::Fetch => "Buscando".to_owned(),
             Online::AddSubmodule(new) => format!("Adicionando {}", new.path.display()),
+            Online::DownloadLarge => "Baixando arquivos grandes".to_owned(),
+            Online::UploadLarge => "Enviando arquivos grandes".to_owned(),
             Online::UpdateSubmodules(paths) => match paths.as_slice() {
                 [path] => format!("Atualizando {}", path.display()),
                 _ => "Atualizando os submódulos".to_owned(),
@@ -272,16 +313,18 @@ impl RepositorySession {
         let view = self.view.read(cx);
         let current = view.status().branch.clone();
         let branch = what.branch();
-        let outcome = match (what, outcome) {
-            (Online::AddSubmodule(_), outcome) => {
-                // Without an answer, the thread broke.
-                let stopped = GitError::Cancelled;
-                let result = outcome.as_ref().map_or(Err(&stopped), Result::as_ref);
-                self.submodule_added(result.map(|_| ()), cx);
-                // The form already has the problem.
-                outcome.filter(Result::is_ok)
+        // The form that asked for it shows the problem.
+        let outcome = match (self.waiting.take(), outcome) {
+            (None, outcome) => outcome,
+            (Some(then), Some(Err(error))) => {
+                let is_stopped = matches!(error, GitError::Cancelled);
+                then((!is_stopped).then(|| error.to_string()), cx);
+                None
             }
-            (_, outcome) => outcome,
+            (Some(then), outcome) => {
+                then(None, cx);
+                outcome
+            }
         };
         match (outcome, branch) {
             // The user asked for it to stop, and a thread that broke has nothing to tell.

@@ -7,6 +7,7 @@ mod commit;
 mod copies;
 mod ignore;
 mod journal;
+mod lfs;
 mod remote;
 mod runner;
 mod stash;
@@ -145,6 +146,10 @@ impl Engine {
         self.check_can_write()?;
         let mut git = self.repository.command();
         git.args(arguments);
+        if arguments.first().is_some_and(|it| it.as_ref() == "lfs") {
+            // It finds its files with patterns.
+            git.env("GIT_LITERAL_PATHSPECS", "0");
+        }
         let result = network.run(&git);
         let error = result.as_ref().err().map(Failure::from);
         self.alone(|journal, copies| {

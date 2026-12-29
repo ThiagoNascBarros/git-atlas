@@ -121,6 +121,8 @@ pub enum Request {
     RemoveSubmodule(PathBuf),
     /// In a tab.
     OpenSubmodule(PathBuf),
+    /// Show what goes to Git LFS.
+    LargeFiles,
     /// The repository of this folder, in a tab.
     OpenTab(PathBuf),
     /// With the file manager of the system.

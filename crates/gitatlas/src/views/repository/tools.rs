@@ -55,10 +55,12 @@ impl RepositoryView {
                 let worktree = item(AppIcon::FolderOpen, "Criar worktree", worktree);
                 let submodule = RepositoryEvent::Ask(Request::AddSubmodule);
                 let submodule = item(AppIcon::Box, "Adicionar submódulo", submodule);
+                let large = RepositoryEvent::Ask(Request::LargeFiles);
+                let large = item(AppIcon::Cube, "Arquivos grandes (Git LFS)", large);
                 menu.when(can_search, |menu| menu.item(search))
                     .when(can_write, |menu| menu.separator())
                     .when(can_add, |menu| menu.item(worktree))
-                    .when(can_write, |menu| menu.item(submodule))
+                    .when(can_write, |menu| menu.item(submodule).item(large))
             })
     }
 }

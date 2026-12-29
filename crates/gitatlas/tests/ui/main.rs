@@ -16,6 +16,7 @@ mod graph_filter;
 mod history;
 mod hooks;
 mod ignore;
+mod large_files;
 mod references;
 mod reflog;
 mod refresh;

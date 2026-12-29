@@ -12,7 +12,7 @@ use std::{
 use rustix::process::{Pid, Signal, kill_process_group};
 
 use super::{
-    GitError,
+    GitError, lacks_lfs,
     progress::{Lines, Progress},
     spawn_error,
 };
@@ -101,6 +101,8 @@ impl Network {
         }
         // The progress and the reasons for a failure are recognized by their text.
         detached.env("LC_ALL", "C.UTF-8").env_remove("LANGUAGE").stdin(Stdio::null());
+        // Git LFS only tells it to terminals.
+        detached.env("GIT_LFS_FORCE_PROGRESS", "1");
         detached.current_dir(git.get_current_dir().unwrap_or(Path::new("/")));
         let (mut reader, writer) = io::pipe()?;
         detached.stdout(writer.try_clone()?).stderr(writer);
@@ -160,6 +162,10 @@ fn explain(said: &[String]) -> GitError {
     let any = |parts: &[&str]| parts.iter().any(|part| text.contains(part));
     if has("REMOTE HOST IDENTIFICATION HAS CHANGED") {
         GitError::ServerChanged
+    } else if lacks_lfs(&text) {
+        GitError::LfsMissing
+    } else if any(&["remote missing object", "Object does not exist on the server"]) {
+        GitError::ContentMissing
     } else if has("Host key verification failed") {
         GitError::ServerUnknown
     } else if has("(stale info)") {
@@ -174,6 +180,7 @@ fn explain(said: &[String]) -> GitError {
         "could not read Password",
         "Permission denied",
         "The requested URL returned error: 403",
+        "Authentication required",
     ]) {
         GitError::AccessDenied
     } else if any(&[
@@ -206,7 +213,7 @@ fn explain(said: &[String]) -> GitError {
 fn answer(said: &[String]) -> String {
     let lines = said.iter().map(|line| line.trim_start_matches("remote: ").trim_end());
     let is_useful = |line: &&str| {
-        !["hint:", "To ", "Cloning into", "error: failed to push"]
+        !["hint:", "To ", "Cloning into", "error: failed to push", "Errors logged to", "Use `git"]
             .iter()
             .any(|it| line.starts_with(it))
             && !line.is_empty()
@@ -237,6 +244,12 @@ mod tests {
             ),
             ("fatal: '/x' does not appear to be a git repository", "repository-missing"),
             ("Host key verification failed.", "server-unknown"),
+            ("git: 'lfs' is not a git command. See 'git --help'.", "lfs-missing"),
+            ("git-lfs filter-process: 1: git-lfs: not found", "lfs-missing"),
+            (
+                "[404] Object does not exist on the server or you don't have permissions",
+                "content-missing",
+            ),
             (" ! [rejected] main -> main (fetch first)", "push-rejected"),
             (" ! [rejected] main -> main (stale info)", "lease-broken"),
             (" ! [remote rejected] main -> main (protected)", "push-refused"),

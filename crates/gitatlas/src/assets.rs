@@ -51,6 +51,7 @@ app_icons! {
     CloudArrowDownBack => "cloud-arrow-down-back",
     CloudArrowDownFront => "cloud-arrow-down-front",
     Copy => "copy",
+    Cube => "cube",
     Delete => "delete",
     Desktop => "desktop",
     Dismiss => "dismiss",

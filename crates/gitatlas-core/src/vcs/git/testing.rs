@@ -44,6 +44,12 @@ impl Sandbox {
         self
     }
 
+    /// Ready for Git LFS, as a computer where it was installed.
+    pub fn with_large_files(self) -> Self {
+        self.git(&["lfs", "install", "--local"]);
+        self
+    }
+
     pub const LOCAL_GIT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testing/git-local");
 
     pub fn path(&self) -> &Path {
