@@ -52,7 +52,7 @@ pub(super) fn items(
             item(AppIcon::ArrowNext, "Ficar com Entrada", take(MergeSide::Incoming)),
         ]);
     }
-    if can_write && kind != SectionKind::Commit {
+    if can_write && kind.is_local() {
         if !is_conflicted {
             groups.push(ignoring(files));
         }

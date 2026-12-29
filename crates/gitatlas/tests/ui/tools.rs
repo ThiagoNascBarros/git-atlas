@@ -107,6 +107,28 @@ fn a_changed_file_is_compared_and_one_of_a_commit_too() {
 }
 
 #[test]
+fn a_file_of_a_comparison_opens_in_the_tool_with_its_two_sides() {
+    let sandbox = Sandbox::new();
+    sandbox.commit("a.txt", "um\n", "Início");
+    let out = sandbox.path().join(".git/out");
+    sandbox.git(&["config", "diff.tool", "kdiff3"]);
+    let command = format!(r#"cat "$LOCAL" "$REMOTE" > {}"#, out.display());
+    sandbox.git(&["config", "difftool.kdiff3.cmd", &command]);
+    sandbox.git(&["branch", "tema"]);
+    sandbox.commit("a.txt", "dois\n", "Dois");
+    sandbox.commit("a.txt", "três\n", "Três");
+    let mut ui = open(&sandbox);
+    ui.right_click("tema");
+    ui.click("Comparar com main");
+    ui.wait_until("a comparação", |ui| ui.shows("Modificado a.txt"));
+    ui.right_click("Modificado a.txt");
+    // What is done to local changes is not for the history.
+    assert!(!ui.shows("Editar o .gitignore") && !ui.shows("Parar de rastrear a.txt"));
+    ui.click("Comparar no KDiff3");
+    ui.wait_until("comparar", |_| fs::read_to_string(&out).is_ok_and(|it| it == "três\num\n"));
+}
+
+#[test]
 fn the_choice_and_the_command_are_kept() {
     let sandbox = stopped();
     let mut ui = open(&sandbox);

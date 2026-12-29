@@ -51,15 +51,23 @@ const ROW: f32 = 28.;
 pub enum SectionKind {
     /// What a commit changed.
     Commit,
+    /// What is different between two points.
+    Compared,
     Conflicts,
     Unstaged,
     Staged,
 }
 
 impl SectionKind {
+    /// Of the files as they are now, and not of the history.
+    fn is_local(self) -> bool {
+        !matches!(self, Self::Commit | Self::Compared)
+    }
+
     fn title(self) -> &'static str {
         match self {
             Self::Commit => "Arquivos",
+            Self::Compared => "Arquivos diferentes",
             Self::Conflicts => "Com conflito",
             Self::Unstaged => "Não preparados",
             Self::Staged => "Preparados",
@@ -200,7 +208,7 @@ impl FilesView {
 
     /// Whether the files of this section can go to the other one.
     fn can_move(&self, kind: SectionKind) -> bool {
-        kind != SectionKind::Commit && !self.is_read_only
+        kind.is_local() && !self.is_read_only
     }
 
     /// Stages what is not, and the other way around.

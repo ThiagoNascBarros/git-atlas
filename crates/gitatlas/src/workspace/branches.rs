@@ -19,7 +19,7 @@ use crate::{
         abort_form::{AbortForm, AbortFormEvent},
         branch_form::{RenameForm, RenameFormEvent},
         delete_form::{DeleteForm, DeleteFormEvent},
-        repository::menu::Request,
+        repository::{comparison::Sides, menu::Request},
         switch_form::{SwitchForm, SwitchFormEvent},
         widgets::toast,
     },
@@ -77,6 +77,8 @@ impl Workspace {
                 Self::ask_delete_remote(session, remote, name, window, cx);
             }
             Request::Merge { from, into } => Self::ask_merge(session, from, into, window, cx),
+            Request::Finish(branch) => Self::ask_finish(session, branch, window, cx),
+            Request::FlowNames => Self::ask_flow_names(session, window, cx),
             Request::Join(joining) => {
                 let told = session.downgrade();
                 let then = move |problem: Option<String>, cx: &mut App| {
@@ -90,6 +92,12 @@ impl Workspace {
             Request::Reset(target, how) => Self::ask_reset(session, target, how, window, cx),
             Request::Drop { from, into, at } => {
                 Self::ask_dropped(session, from, into, at, window, cx);
+            }
+            Request::Compare { old, new } => {
+                session.update(cx, |it, cx| it.compare(Sides { old, new }, cx));
+            }
+            Request::CompareWith(from) => {
+                session.update(cx, |it, cx| it.compare_with(from, cx));
             }
             Request::Open(menu) => {
                 let view = session.read(cx).view().clone();
@@ -307,7 +315,7 @@ pub(super) fn close_or(
 }
 
 /// The server and the name there of the branch that this one follows.
-fn on_server(references: &References, name: &str) -> Option<(String, String)> {
+pub(super) fn on_server(references: &References, name: &str) -> Option<(String, String)> {
     let branch = references.local.iter().find(|branch| branch.name == name)?;
     let upstream = branch.upstream.as_ref()?;
     let there = references.remote.iter().find(|it| it.full_name() == *upstream)?;

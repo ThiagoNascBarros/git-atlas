@@ -89,6 +89,26 @@ pub enum GitError {
         files_of(.0), names(.0).trim_end_matches('.')
     )]
     MergeConflicts(Vec<PathBuf>),
+    #[error("{0} não é uma feature, uma release nem um hotfix.")]
+    NotFlow(String),
+    #[error(
+        "As branches e os prefixos do Git Flow precisam ser nomes válidos e diferentes entre si."
+    )]
+    BadFlow,
+    #[error("A branch {0} não existe aqui nem no remoto.")]
+    BranchMissing(String),
+    /// A branch and the one that it follows.
+    #[error("{0} e {1} têm commits diferentes. Puxe {0} antes de concluir.")]
+    BranchesApart(String, String),
+    #[error("{1} tem commits que ainda não estão em {0}. Puxe-os antes de concluir.")]
+    BranchBehind(String, String),
+    /// The branch that receives, the other one and the files.
+    #[error(
+        "{into} e {from} mudaram as mesmas linhas em {} ({}). Nada mudou. Mescle {into} em {from}, resolva \
+         os conflitos e conclua depois.",
+        files_of(files), names(files).trim_end_matches('.')
+    )]
+    FlowConflicts { into: String, from: String, files: Vec<PathBuf> },
     #[error("Não há mais uma operação parada neste repositório.")]
     NoOperation,
     #[error("Este commit ficou sem nenhuma alteração. Use \"Pular commit\" para deixá-lo de fora.")]
@@ -176,6 +196,12 @@ impl GitError {
             Self::NothingToMerge(_) => "nothing-to-merge",
             Self::CannotForward(_) => "cannot-forward",
             Self::MergeConflicts(_) => "merge-conflicts",
+            Self::NotFlow(_) => "not-flow",
+            Self::BadFlow => "bad-flow",
+            Self::BranchMissing(_) => "branch-missing",
+            Self::BranchesApart(..) => "branches-apart",
+            Self::BranchBehind(..) => "branch-behind",
+            Self::FlowConflicts { .. } => "flow-conflicts",
             Self::NoOperation => "no-operation",
             Self::EmptyStep => "empty-step",
             Self::UnstagedLeft => "unstaged-left",

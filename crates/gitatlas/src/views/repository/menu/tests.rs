@@ -3,7 +3,8 @@ use super::*;
 fn around(is_read_only: bool) -> Around {
     let branches = ["main", "x"].map(str::to_owned).to_vec();
     let (current, head) = (Some("main".into()), Some("abc".into()));
-    Around { is_read_only, current, head, branches, remotes: vec!["origin".into()] }
+    let remotes = vec!["origin".into()];
+    Around { is_read_only, current, head, branches, remotes, ..Around::default() }
 }
 
 fn labels(target: &Target, is_read_only: bool) -> Vec<String> {
@@ -19,13 +20,13 @@ fn labels(target: &Target, is_read_only: bool) -> Vec<String> {
 fn the_current_branch_has_nowhere_to_go_and_stays() {
     let branch = |is_current| Target::Branch { name: "x".into(), is_current };
     let common = "Criar branch daqui, Renomear, Copiar nome";
-    let join = "Mesclar em main, Rebasear main aqui, Rebase interativo até aqui";
+    let join = "Mesclar em main, Comparar com main, Rebasear main aqui, Rebase interativo até aqui";
     let other = ["Mudar para esta branch", join, common, "Excluir branch"];
     assert_eq!(labels(&branch(false), false), other);
     assert_eq!(labels(&branch(true), false), [common]);
     // Out of a branch, there is nowhere to join it.
     let nowhere = items(&branch(false), &Around::default());
-    assert!(nowhere.iter().flatten().all(|item| !item.label.starts_with("Mesclar")));
+    assert!(nowhere.iter().flatten().all(|item| !item.label.contains(" em ")));
 }
 
 #[test]
@@ -42,15 +43,22 @@ fn commits_are_made_again_only_in_a_branch() {
 }
 
 #[test]
-fn an_old_git_only_copies() {
+fn an_old_git_only_copies_and_compares() {
     let targets = [
-        (Target::Branch { name: "x".into(), is_current: false }, "Copiar nome"),
-        (Target::Remote { remote: "origin".into(), name: "x".into() }, "Copiar nome"),
-        (Target::Tag { name: "v1".into(), hash: "a1".into() }, "Copiar nome"),
-        (Target::Commit("a1".into()), "Copiar hash"),
+        (Target::Branch { name: "x".into(), is_current: false }, "Comparar com main, Copiar nome"),
+        (
+            Target::Remote { remote: "origin".into(), name: "x".into() },
+            "Comparar com main, Copiar nome",
+        ),
+        (Target::Tag { name: "v1".into(), hash: "a1".into() }, "Comparar com main, Copiar nome"),
+        (
+            Target::Commit("a1".into()),
+            "Comparar com outro commit, Comparar com os meus arquivos, Copiar hash",
+        ),
+        (Target::Commits(vec!["a1".into(), "b2".into()]), "Comparar os 2 commits, Copiar hashes"),
     ];
     for (target, expected) in targets {
-        assert_eq!(labels(&target, true), [expected]);
+        assert_eq!(labels(&target, true).join(", "), expected);
     }
     assert!(labels(&Target::Changes, true).is_empty());
     assert!(labels(&Target::Stash("a1".into()), true).is_empty());
