@@ -67,9 +67,12 @@ impl Engine {
         }
         let is_only = all.len() == 1;
         let takes_part = |name: &String| {
-            let key = format!("remote.{name}.skipFetchAll");
-            let value = self.repository().run(["config", "--get", "--type=bool", &key]);
-            !value.is_ok_and(|value| value.trim_ascii() == b"true")
+            // The second one is how it was called before, and Git still takes it.
+            !["skipFetchAll", "skipDefaultUpdate"].iter().any(|key| {
+                let key = format!("remote.{name}.{key}");
+                let value = self.repository().run(["config", "--get", "--type=bool", &key]);
+                value.is_ok_and(|value| value.trim_ascii() == b"true")
+            })
         };
         Ok((all.into_iter().filter(takes_part).collect(), is_only))
     }

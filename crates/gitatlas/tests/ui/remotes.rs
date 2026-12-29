@@ -72,6 +72,24 @@ fn tells_which_servers_answer() {
 }
 
 #[test]
+fn a_server_without_branches_is_in_the_list() {
+    let (mut ui, ana, _server) = on_server();
+    ui.click("Como puxar");
+    ui.click("Configurar remotos");
+    ui.wait_until("a lista chegar", |ui| ui.shows("Testar origin"));
+    ui.click("Adicionar remoto");
+    ui.fill("remote-name", "novo");
+    ui.fill("remote-address", "/tmp/nada");
+    ui.press("enter");
+    ui.wait_until("o remoto chegar", |ui| ui.shows("Testar novo"));
+    ui.click("Concluir");
+    ui.wait_until("entrar na lista", |ui| ui.shows("novo, 0"));
+    // Another program counts too.
+    ana.git(&["remote", "remove", "novo"]);
+    ui.wait_until("sair da lista", |ui| !ui.shows("novo, 0"));
+}
+
+#[test]
 fn a_key_in_the_address_is_not_shown() {
     let (mut ui, ana, _server) = on_server();
     ana.git(&["remote", "add", "fork", "https://ghp_segredo@localhost/x.git"]);

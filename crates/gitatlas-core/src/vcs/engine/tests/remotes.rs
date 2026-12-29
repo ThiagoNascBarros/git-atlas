@@ -313,7 +313,10 @@ fn a_failure_tells_which_server_it_was() {
     let error = bench.engine.fetch(&Network::silent()).unwrap_err().to_string();
     assert!(error.starts_with("casa e outro: O servidor não tem"), "{error}");
     // One that is left out of it by the user.
-    bench.sandbox.git(&["config", "remote.casa.skipFetchAll", "true"]);
-    let error = bench.engine.fetch(&Network::silent()).unwrap_err().to_string();
-    assert!(error.starts_with("outro: "), "{error}");
+    for key in ["remote.casa.skipFetchAll", "remote.casa.skipDefaultUpdate"] {
+        bench.sandbox.git(&["config", key, "true"]);
+        let error = bench.engine.fetch(&Network::silent()).unwrap_err().to_string();
+        assert!(error.starts_with("outro: "), "{key}: {error}");
+        bench.sandbox.git(&["config", "--unset", key]);
+    }
 }
