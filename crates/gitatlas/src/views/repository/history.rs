@@ -48,6 +48,8 @@ pub enum Selection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HistoryEvent {
     Select(Selection),
+    /// Nobody chose it: what was selected is gone.
+    Fall(Selection),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -230,13 +232,15 @@ impl HistoryView {
 
     /// The local changes or, without any, what is checked out.
     pub fn select_first(&mut self, cx: &mut Context<Self>) {
-        if self.local.is_some() {
-            return self.select(Selection::Local, cx);
-        }
         let is_head = |labels: &Vec<Label>| labels.iter().any(|it| it.kind == LabelKind::Current);
-        let head = self.labels.iter().find(|(_, labels)| is_head(labels));
-        if let Some(hash) = head.map(|(hash, _)| hash.clone()) {
-            self.go_to(&hash, cx);
+        let head = self.labels.iter().find(|(_, labels)| is_head(labels)).map(|(hash, _)| hash);
+        let index = head.and_then(|head| self.commits.iter().position(|it| it.hash == *head));
+        let row = if self.local.is_some() { Some(0) } else { index };
+        if let Some((row, selection)) = row.and_then(|row| Some((row, self.at(row)?))) {
+            self.selected = Some(selection.clone());
+            self.scroll.scroll_to_item(row, ScrollStrategy::Center);
+            cx.emit(HistoryEvent::Fall(selection));
+            cx.notify();
         }
     }
 

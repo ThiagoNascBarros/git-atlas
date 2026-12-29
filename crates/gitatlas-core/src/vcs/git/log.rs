@@ -6,6 +6,9 @@ use jiff::Timestamp;
 
 use super::{Commit, GitError, Graph, GraphRow, Repository, Stash};
 
+/// What [`parse`] reads of each commit.
+pub(super) const FORMAT: &str = "%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s";
+
 /// Commits in the order they are shown, each with its row of the graph.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HistoryPage {
@@ -69,8 +72,8 @@ impl Repository {
     /// first, but never before the ones that came from them.
     pub fn log(&self, more: &[&str], skip: usize, limit: usize) -> Result<Vec<Commit>, GitError> {
         let (skip, limit) = (format!("--skip={skip}"), format!("--max-count={limit}"));
-        let format = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s";
-        let mut arguments = vec!["log", "--date-order", "-z", &skip, &limit, format];
+        let format = format!("--format={FORMAT}");
+        let mut arguments = vec!["log", "--date-order", "-z", &skip, &limit, &format];
         // Not `--all`, which would bring what other programs keep.
         arguments.extend(["--branches", "--remotes", "--tags"]);
         arguments.extend(more);
@@ -81,7 +84,8 @@ impl Repository {
     }
 }
 
-fn parse(record: &str) -> Option<Commit> {
+/// Reads what [`FORMAT`] wrote.
+pub(super) fn parse(record: &str) -> Option<Commit> {
     let mut fields = record.splitn(6, '\u{1f}');
     let hash = fields.next().filter(|hash| !hash.is_empty())?.to_owned();
     let parents = fields.next()?.split_whitespace().map(str::to_owned).collect();

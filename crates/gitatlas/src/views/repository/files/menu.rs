@@ -8,10 +8,14 @@ use gitatlas_core::vcs::{
 };
 use gpui_kit::{
     WeakEntity,
-    component::menu::{PopupMenu, PopupMenuItem},
+    component::{
+        Icon,
+        menu::{PopupMenu, PopupMenuItem},
+    },
 };
 
-use super::{FilesEvent, FilesView, file_name};
+use super::{FileTab, FilesEvent, FilesView, SectionKind, file_name};
+use crate::assets::AppIcon;
 
 /// The items for these files, that are all of the same section.
 pub(super) fn items(files: &[Change]) -> Vec<(String, FilesEvent)> {
@@ -53,6 +57,27 @@ fn names(files: &[Change]) -> String {
         [file] => file_name(&file.path),
         files => format!("{} arquivos", files.len()),
     }
+}
+
+/// What there is to see of a file. One that Git does not know has nothing to tell.
+pub(super) fn look(
+    menu: PopupMenu,
+    kind: SectionKind,
+    change: &Change,
+    this: &WeakEntity<FilesView>,
+) -> PopupMenu {
+    if change.kind == ChangeKind::Untracked {
+        return menu;
+    }
+    let item = |icon, label: &'static str, tab| {
+        let (this, change) = (this.clone(), change.clone());
+        PopupMenuItem::new(label).icon(Icon::new(icon)).on_click(move |_, _, cx| {
+            let event = FilesEvent::Look(tab, kind, change.clone());
+            this.update(cx, |_, cx| cx.emit(event)).ok();
+        })
+    };
+    let menu = menu.item(item(AppIcon::History, "Histórico do arquivo", FileTab::History));
+    menu.item(item(AppIcon::Person, "Blame do arquivo", FileTab::Blame)).separator()
 }
 
 pub(super) fn build(menu: PopupMenu, files: &[Change], this: &WeakEntity<FilesView>) -> PopupMenu {

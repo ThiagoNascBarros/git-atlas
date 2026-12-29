@@ -36,6 +36,7 @@ use self::{
     rows::{Row, rows},
     selection::{Reach, Selection},
 };
+use super::file::FileTab;
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
@@ -87,6 +88,8 @@ pub enum FilesEvent {
     Untrack(Vec<Change>),
     /// Show the whole `.gitignore`.
     EditIgnore,
+    /// Show the commits that changed this file, or who wrote each of its lines.
+    Look(FileTab, SectionKind, Change),
 }
 
 pub struct FilesView {
@@ -457,11 +460,14 @@ impl FilesView {
             .children(discard)
             .children(button)
             .test_support();
-        let Some(content) = self.sections.get(section).filter(|_| self.can_move(kind)) else {
-            return row.into_any_element();
-        };
+        let Some(content) = self.sections.get(section) else { return row.into_any_element() };
         let (this, files) = (cx.weak_entity(), self.selection.with(content, change));
-        row.context_menu(move |menu, _, _| menu::build(menu, &files, &this)).into_any_element()
+        let (writes, change) = (self.can_move(kind), change.clone());
+        row.context_menu(move |menu, _, _| {
+            let menu = menu::look(menu, kind, &change, &this);
+            if writes { menu::build(menu, &files, &this) } else { menu }
+        })
+        .into_any_element()
     }
 
     fn row(

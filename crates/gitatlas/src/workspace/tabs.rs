@@ -128,6 +128,10 @@ impl Workspace {
         self.read_templates(&view, repository.root(), cx);
         cx.subscribe(&session, |this, session, event, cx| match event {
             SessionEvent::Problem(problem) => this.report(problem.clone(), cx),
+            SessionEvent::Told(text) => {
+                this.notices.push(Notice::Told(text.clone()));
+                cx.notify();
+            }
             SessionEvent::Done { text, entry } => {
                 let (text, entry, session) = (text.clone(), *entry, session.downgrade());
                 this.notices.push(Notice::Done { text, entry, session });

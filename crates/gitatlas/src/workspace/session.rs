@@ -1,6 +1,8 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
+mod file;
 mod operations;
+mod search;
 
 use std::{
     collections::BTreeSet,
@@ -14,8 +16,8 @@ use gitatlas_core::{
     vcs::{
         engine::Engine,
         git::{
-            Canceller, Change, ChangeKind, Changed, DiffSource, GitError, HistoryReader,
-            References, Repository, SearchQuery, Stash, Status, Watcher,
+            Change, ChangeKind, Changed, DiffSource, GitError, HistoryReader, References,
+            Repository, Stash, Status, Watcher,
         },
     },
 };
@@ -25,18 +27,17 @@ use crate::views::repository::{
     RepositoryView, SideTab,
     details::{DetailsEvent, DetailsView},
     diff::{DiffContent, DiffPanelEvent, DiffView},
+    file::{FileTab, FileView},
     files::{FilesView, SectionKind},
     history::{HistoryEvent, HistoryView, Selection},
     references::ReferencesEvent,
-    search::{SearchEvent, SearchStatus, SearchView},
+    search::SearchView,
 };
 
 /// Enough for the first screen, so that it shows at once.
 const FIRST_PAGE: usize = 1_000;
 /// What comes after it, without anyone having to scroll.
 const NEXT_PAGE: usize = 50_000;
-/// How long to wait for the next letter before searching.
-const TYPING: Duration = Duration::from_millis(200);
 /// Programs change many files at once: how long to wait for the others.
 const SETTLING: Duration = Duration::from_millis(200);
 
@@ -44,6 +45,8 @@ const SETTLING: Duration = Duration::from_millis(200);
 pub enum SessionEvent {
     /// Something the user should know went wrong.
     Problem(SharedString),
+    /// Something small worked.
+    Told(SharedString),
     /// Something was done that the user may want to take back, by its place in the journal.
     Done { text: SharedString, entry: u64 },
 }
@@ -56,6 +59,7 @@ pub struct RepositorySession {
     history: Entity<HistoryView>,
     details: Entity<DetailsView>,
     diff: Entity<DiffView>,
+    file: Entity<FileView>,
     search: Entity<SearchView>,
     /// How many times it looked at the repository, and which of them is on screen: a slow look must
     /// not land over a newer one.
@@ -72,6 +76,8 @@ pub struct RepositorySession {
     reading: Task<()>,
     reading_details: Task<()>,
     reading_diff: Task<()>,
+    reading_blame: Task<()>,
+    reading_revisions: Task<()>,
     reading_ways_back: Task<()>,
     /// Dropping it stops the search.
     searching: Task<()>,
@@ -139,6 +145,9 @@ impl RepositorySession {
         let details = view.read(cx).details().clone();
         cx.subscribe(&history, |this, _, event, cx| match event {
             HistoryEvent::Select(selection) => this.show_selection(selection, cx),
+            // Who is looking at a file goes on.
+            HistoryEvent::Fall(_) if this.file.read(cx).subject().is_some() => {}
+            HistoryEvent::Fall(selection) => this.show_selection(selection, cx),
         })
         .detach();
         cx.subscribe(&details, |this, _, event, cx| match event {
@@ -160,6 +169,8 @@ impl RepositorySession {
         cx.subscribe(&commit_box, Self::on_commit_event).detach();
         let diff = view.read(cx).diff().clone();
         cx.subscribe(&diff, Self::on_diff_event).detach();
+        let file = view.read(cx).file().clone();
+        cx.subscribe(&file, Self::on_file_event).detach();
         let search = view.read(cx).search().clone();
         cx.subscribe_in(&search, window, Self::on_search).detach();
         let mut this = Self {
@@ -169,6 +180,7 @@ impl RepositorySession {
             history,
             details,
             diff,
+            file,
             search,
             looks: 0,
             shown_status: 0,
@@ -180,6 +192,8 @@ impl RepositorySession {
             reading: Task::ready(()),
             reading_details: Task::ready(()),
             reading_diff: Task::ready(()),
+            reading_blame: Task::ready(()),
+            reading_revisions: Task::ready(()),
             reading_ways_back: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,
@@ -219,12 +233,18 @@ impl RepositorySession {
         for other in Self::file_lists(&self.view, cx).iter().filter(|it| *it != list) {
             other.update(cx, |it, cx| it.unselect(cx));
         }
+        if let Some(source) = self.source_of(kind, change, cx) {
+            self.read_diff(source, cx);
+        }
+    }
+
+    fn source_of(&self, kind: SectionKind, change: &Change, cx: &App) -> Option<DiffSource> {
         let change = change.clone();
-        let source = match kind {
+        Some(match kind {
             SectionKind::Staged => DiffSource::Staged(change),
             SectionKind::Unstaged | SectionKind::Conflicts => DiffSource::Unstaged(change),
             SectionKind::Commit => {
-                let Some(details) = self.details.read(cx).details() else { return };
+                let details = self.details.read(cx).details()?;
                 match &details.new_files {
                     // In the commit that has them, they came as any other.
                     Some(hash) if change.kind == ChangeKind::Untracked => DiffSource::Commit {
@@ -234,8 +254,7 @@ impl RepositorySession {
                     _ => DiffSource::Commit { hash: details.commit.hash.clone(), change },
                 }
             }
-        };
-        self.read_diff(source, cx);
+        })
     }
 
     fn read_diff(&mut self, source: DiffSource, cx: &mut Context<Self>) {
@@ -274,6 +293,9 @@ impl RepositorySession {
     ) {
         match event {
             DiffPanelEvent::Close => self.close_diff(cx),
+            DiffPanelEvent::History(source) => {
+                self.look_at_file(source, FileTab::History, cx);
+            }
             DiffPanelEvent::Split(split) => self.view.update(cx, |view, cx| {
                 view.change_layout(|layout| layout.diff_split = *split, cx);
             }),
@@ -294,6 +316,8 @@ impl RepositorySession {
 
     fn show_selection(&mut self, selection: &Selection, cx: &mut Context<Self>) {
         self.close_diff(cx);
+        // It is in the place of the graph, and someone went to a commit there.
+        self.file.update(cx, |it, cx| it.close(cx));
         self.update_search_status(cx);
         let hash = match selection {
             Selection::Local => {
@@ -301,6 +325,10 @@ impl RepositorySession {
             }
             Selection::Commit(hash) => hash.clone(),
         };
+        self.show_commit(hash, cx);
+    }
+
+    fn show_commit(&mut self, hash: String, cx: &mut Context<Self>) {
         self.view.update(cx, |it, cx| it.show_side(SideTab::Commit, cx));
         let repository = self.repository.clone();
         let details = cx.background_spawn(async move { repository.commit_details(&hash) });
@@ -313,89 +341,6 @@ impl RepositorySession {
             })
             .ok();
         });
-    }
-
-    fn on_search(
-        &mut self,
-        _: &Entity<SearchView>,
-        event: &SearchEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            SearchEvent::Changed(text) => self.search_for(text, cx),
-            SearchEvent::Step(next) => {
-                self.history.update(cx, |history, cx| history.step_found(*next, cx));
-            }
-            SearchEvent::Leave => self.history.update(cx, |it, cx| it.focus(window, cx)),
-        }
-    }
-
-    fn search_for(&mut self, text: &str, cx: &mut Context<Self>) {
-        // The one that was running stops here.
-        self.searching = Task::ready(());
-        let query = match SearchQuery::parse(text) {
-            Ok(query) => Some(query).filter(|query| !query.is_empty()),
-            Err(problem) => {
-                self.history.update(cx, |it, cx| it.set_search(None, cx));
-                let problem = Some(problem.to_string().into());
-                let status = SearchStatus { problem, ..SearchStatus::default() };
-                return self.search.update(cx, |it, cx| it.set_status(Some(status), cx));
-            }
-        };
-        self.history.update(cx, |it, cx| it.set_search(query.clone(), cx));
-        let Some(query) = query else {
-            return self.search.update(cx, |it, cx| it.set_status(None, cx));
-        };
-        self.is_searching = true;
-        self.update_search_status(cx);
-        let repository = self.repository.clone();
-        let head = self.view.read(cx).references().read(cx).references().head.clone();
-        self.searching = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TYPING).await;
-            let canceller = Canceller::default();
-            let cancelled = canceller.listener();
-            let (sender, receiver) = async_channel::unbounded();
-            let search = cx.background_spawn(async move {
-                let tell = |found| {
-                    sender.try_send(found).ok();
-                };
-                repository.search(&query, head.as_deref(), &cancelled, tell)
-            });
-            while let Ok(found) = receiver.recv().await {
-                let added = this.update(cx, |this, cx| {
-                    this.history.update(cx, |it, cx| it.add_found(found, cx));
-                    this.update_search_status(cx);
-                });
-                if added.is_err() {
-                    return;
-                }
-            }
-            let result = search.await;
-            this.update(cx, |this, cx| {
-                this.is_searching = false;
-                this.update_search_status(cx);
-                if let Err(error) = result {
-                    report(&error, cx);
-                }
-            })
-            .ok();
-            drop(canceller);
-        });
-    }
-
-    fn update_search_status(&mut self, cx: &mut Context<Self>) {
-        let history = self.history.read(cx);
-        if !history.has_search() {
-            return;
-        }
-        let status = SearchStatus {
-            is_searching: self.is_searching,
-            found: history.found().len(),
-            current: history.current_found().map(|index| index + 1),
-            problem: None,
-        };
-        self.search.update(cx, |it, cx| it.set_status(Some(status), cx));
     }
 
     /// Reads the repository, and then again whenever something changes in it.
@@ -478,6 +423,7 @@ impl RepositorySession {
                 self.view.update(cx, |view, cx| view.set_status(status, cx));
             }
             self.refresh_diff(cx);
+            self.refresh_file(cx);
         }
         let list = self.view.read(cx).references().clone();
         if let Some((state, references)) = news.references.filter(|_| look > self.shown_references)

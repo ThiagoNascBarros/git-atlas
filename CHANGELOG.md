@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- History and blame of a file, following it through its old names: who wrote each line next to the code, the way back to
+  older revisions, and the history of only the chosen lines (Atlas-040)
+
 ## 0.3.0 - 2026-12-28
 
 - Engine for what changes a repository: one write at a time, a journal of the exact commands, errors with a stable

@@ -1,8 +1,10 @@
 //! Git, always through the `git` program installed on the system, so that the user's credentials
 //! and configuration apply.
 
+mod blame;
 mod diff;
 mod error;
+mod file_log;
 mod graph;
 mod hunks;
 mod log;
@@ -22,8 +24,10 @@ mod version;
 mod watch;
 mod words;
 
+pub use blame::{Blame, BlamedCommit, BlamedLine, FileVersion};
 pub use diff::{DiffSource, FileDiff, OnlyChange};
 pub use error::GitError;
+pub use file_log::FileRevision;
 pub use graph::{Edge, Graph, GraphRow};
 pub use hunks::{Block, LineAction, Lines, blocks};
 pub use log::{HistoryPage, HistoryReader};

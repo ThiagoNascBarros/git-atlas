@@ -15,6 +15,8 @@ use crate::views::widgets::toast;
 /// A message over the window.
 pub enum Notice {
     Problem(SharedString),
+    /// Something small that worked, with nothing to take back.
+    Told(SharedString),
     /// Something that was done, with a button to take it back.
     Done {
         text: SharedString,
@@ -27,6 +29,7 @@ impl Notice {
     pub fn toast(self) -> Notification {
         match self {
             Self::Problem(text) => toast(NotificationType::Error, text).autohide(false),
+            Self::Told(text) => toast(NotificationType::Success, text).autohide(true),
             Self::Done { text, entry, session } => toast(NotificationType::Success, text)
                 .action(move |_, _, cx| {
                     let session = session.clone();

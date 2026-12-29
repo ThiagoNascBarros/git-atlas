@@ -3,6 +3,7 @@
 pub mod commit_box;
 pub mod details;
 pub mod diff;
+pub mod file;
 pub mod files;
 pub mod history;
 pub mod references;
@@ -32,6 +33,7 @@ use self::{
     commit_box::{CommitBox, CommitEvent},
     details::DetailsView,
     diff::DiffView,
+    file::FileView,
     files::{FilesEvent, FilesView, Section, SectionKind},
     history::HistoryView,
     references::{ReferencesEvent, ReferencesView},
@@ -97,6 +99,8 @@ pub struct RepositoryView {
     /// There is only a panel for it while a file is open.
     diff: Entity<DiffView>,
     shows_diff: bool,
+    /// In the place of the graph, while there is one open.
+    file: Entity<FileView>,
     /// What the user did last, in their words, and what they undid last.
     next_undo: Option<String>,
     next_redo: Option<String>,
@@ -123,6 +127,8 @@ impl RepositoryView {
             }
         })
         .detach();
+        let file = cx.new(FileView::new);
+        cx.observe(&file, |_, _, cx| cx.notify()).detach();
         let references = cx.new(|cx| ReferencesView::new(layout.closed_groups, cx));
         cx.subscribe(&references, |this, _, event, cx| {
             if let ReferencesEvent::Closed(closed) = *event {
@@ -156,6 +162,7 @@ impl RepositoryView {
             details: cx.new(|cx| DetailsView::new(as_tree, cx)),
             diff,
             shows_diff: false,
+            file,
             next_undo: None,
             next_redo: None,
             read_only: None,
@@ -207,6 +214,10 @@ impl RepositoryView {
 
     pub fn diff(&self) -> &Entity<DiffView> {
         &self.diff
+    }
+
+    pub fn file(&self) -> &Entity<FileView> {
+        &self.file
     }
 
     pub fn name(&self) -> &str {
@@ -327,10 +338,13 @@ impl RepositoryView {
                     .child(card("references", "Referências", cx).child(self.references.clone())),
             );
         let is_open = self.shows_diff;
-        let graph =
-            resizable_panel().child(div().size_full().when(is_open, |it| it.pb(gap)).child(
-                card("graph", "Histórico", cx).bg(colors(cx).editor).child(self.history.clone()),
-            ));
+        let graph = match self.file.read(cx).subject() {
+            Some(_) => card("file", "Arquivo", cx).child(self.file.clone()),
+            None => card("graph", "Histórico", cx).child(self.history.clone()),
+        };
+        let graph = resizable_panel().child(
+            div().size_full().when(is_open, |it| it.pb(gap)).child(graph.bg(colors(cx).editor)),
+        );
         let diff = sized(self.layout.diff, Layout::DIFF, cx).child(
             div()
                 .size_full()

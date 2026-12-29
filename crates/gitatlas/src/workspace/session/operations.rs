@@ -70,6 +70,11 @@ impl RepositorySession {
                 let text = "O Git deixou de rastrear, e o que está na pasta ficou.".to_owned();
                 self.operate_and(move |engine| engine.untrack(&files), done(text), cx);
             }
+            FilesEvent::Look(tab, kind, change) => {
+                if let Some(source) = self.source_of(*kind, change, cx) {
+                    self.look_at_file(&source, *tab, cx);
+                }
+            }
             // For who has the window.
             FilesEvent::EditIgnore => {}
         }
