@@ -5,15 +5,18 @@ use std::{
     io::{self, Read as _, Write as _},
     path::Path,
     process::{Command, Stdio},
-    sync::mpsc::{self, RecvTimeoutError},
     thread,
     time::Duration,
 };
 
-use rustix::process::Pid;
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    io::retry_on_intr,
+    process::Pid,
+};
 use serde::Deserialize;
 
-use super::{Cancel, GitError, spawn_error};
+use super::{Cancel, GitError, spawn};
 
 /// How often to look for a hook that says nothing.
 const LOOK: Duration = Duration::from_millis(100);
@@ -71,7 +74,7 @@ impl Watcher {
             if running.stopped.is_some() {
                 return Err(GitError::Cancelled);
             }
-            let child = command.spawn().map_err(spawn_error)?;
+            let child = spawn(&mut command)?;
             running.group = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
             Ok(child)
         })?;
@@ -82,29 +85,21 @@ impl Watcher {
             // If Git left without reading it all, its answer tells why.
             thread::spawn(move || stdin.write_all(&input).ok());
         }
-        let heard = listen(reader);
         let mut trace = Trace::new(events.reopen()?);
         let (mut said, mut told) = (Vec::new(), 0);
-        loop {
-            let chunk = heard.recv_timeout(LOOK);
+        let has_ended = || Ok(child.try_wait()?.is_some());
+        hear(reader, has_ended, |chunk| {
             trace.look().into_iter().for_each(&self.tell);
-            match chunk {
-                Ok(chunk) => {
-                    said.extend_from_slice(&chunk);
-                    if let Some(end) = said.iter().rposition(|byte| *byte == b'\n') {
-                        let lines = said.get(told..=end).unwrap_or_default();
-                        for line in plain(&String::from_utf8_lossy(lines)).lines() {
-                            (self.tell)(HookNews::Said(line.to_owned()));
-                        }
-                        told = told.max(end + 1);
-                    }
+            said.extend_from_slice(chunk);
+            let end = chunk.iter().rposition(|byte| *byte == b'\n');
+            if let Some(end) = end.map(|end| said.len() - chunk.len() + end + 1) {
+                let lines = said.get(told..end).unwrap_or_default();
+                for line in plain(&String::from_utf8_lossy(lines)).lines() {
+                    (self.tell)(HookNews::Said(line.to_owned()));
                 }
-                Err(RecvTimeoutError::Disconnected) => break,
-                // A hook may leave something running that never lets go of the output.
-                Err(RecvTimeoutError::Timeout) if child.try_wait()?.is_some() => break,
-                Err(RecvTimeoutError::Timeout) => {}
+                told = end;
             }
-        }
+        })?;
         let status = child.wait()?;
         trace.look().into_iter().for_each(&self.tell);
         let stopped = self.cancel.with(|running| {
@@ -119,18 +114,36 @@ impl Watcher {
     }
 }
 
-/// Reads on a thread of its own, so that who waits can also do something else.
-fn listen(mut reader: io::PipeReader) -> mpsc::Receiver<Vec<u8>> {
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let mut bytes = [0; 4096];
-        while let Ok(count @ 1..) = reader.read(&mut bytes) {
-            if sender.send(bytes.get(..count).unwrap_or_default().to_vec()).is_err() {
-                return;
+/// Gives what comes, and from time to time nothing, until who writes has ended.
+fn hear(
+    mut reader: io::PipeReader,
+    mut has_ended: impl FnMut() -> io::Result<bool>,
+    mut heard: impl FnMut(&[u8]),
+) -> io::Result<()> {
+    let mut bytes = [0; 4096];
+    loop {
+        // Before looking, as what it wrote until the end is then already here.
+        let is_over = has_ended()?;
+        if has_something(&reader, if is_over { Duration::ZERO } else { LOOK })? {
+            match reader.read(&mut bytes)? {
+                0 => return Ok(()),
+                count => heard(bytes.get(..count).unwrap_or_default()),
             }
+            continue;
         }
-    });
-    receiver
+        heard(&[]);
+        // A hook may leave something running that never lets go of the output.
+        if is_over {
+            return Ok(());
+        }
+    }
+}
+
+/// To read, even if it is only the end.
+fn has_something(reader: &io::PipeReader, wait: Duration) -> io::Result<bool> {
+    let wait = Timespec::try_from(wait).map_err(io::Error::other)?;
+    let mut waiting = [PollFd::new(reader, PollFlags::IN)];
+    Ok(retry_on_intr(|| poll(&mut waiting, Some(&wait)))? > 0)
 }
 
 /// Follows the events that Git writes with `GIT_TRACE2_EVENT`.
@@ -301,6 +314,17 @@ mod tests {
         assert_eq!(what, expected);
         // The first ones did not wait for the end.
         assert!(news[4].0 - news[3].0 > Duration::from_millis(600));
+    }
+
+    #[test]
+    fn hears_what_was_said_right_before_the_end() {
+        let (reader, mut writer) = io::pipe().unwrap();
+        let mut said = Vec::new();
+        // It still holds the writing side, as something that a hook left running.
+        let mut last = Some(b"fim\n");
+        let has_ended = || last.take().map_or(Ok(true), |it| writer.write_all(it).map(|()| true));
+        hear(reader, has_ended, |chunk| said.extend_from_slice(chunk)).unwrap();
+        assert_eq!(said, b"fim\n");
     }
 
     #[test]

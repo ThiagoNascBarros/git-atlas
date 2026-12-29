@@ -29,6 +29,10 @@ fn open(sandbox: &Sandbox) -> Ui {
     ui
 }
 
+fn gone(folder: &std::path::Path) -> String {
+    format!("A pasta {} não existe mais.", folder.display())
+}
+
 const CLEAN: &str = "loja-abas, fix/abas";
 const CHANGED: &str = "loja-abas, fix/abas, 2 arquivos alterados";
 
@@ -124,6 +128,43 @@ fn a_new_branch_may_start_in_another_folder() {
     ui.press("ctrl-z");
     ui.wait_until("the way back", |ui| !there.exists() && !ui.shows("Worktrees, 2"));
     assert_eq!(sandbox.git(&["branch", "--list", "feature/busca"]), "");
+}
+
+#[test]
+fn undoing_a_new_one_closes_its_tab() {
+    let (sandbox, _place, folder) = sandbox();
+    let mut ui = open(&sandbox);
+    ui.right_click("fix/abas");
+    ui.click("Abrir em outra pasta");
+    let there = folder.join("loja-busca");
+    ui.click("Uma branch nova");
+    ui.fill("worktree-branch", "feature/busca");
+    ui.fill("worktree-folder", there.to_str().unwrap());
+    ui.press("enter");
+    ui.wait_until("the tab", |ui| ui.shows("Branch atual: feature/busca"));
+    ui.press("ctrl-shift-tab");
+    ui.wait_until("the first tab", |ui| ui.shows("Branch atual: main"));
+    ui.press("ctrl-z");
+    ui.wait_until("the way back", |ui| !there.exists() && !ui.shows("Worktrees, 2"));
+    ui.wait_until("only this tab", |ui| !ui.shows("Fechar loja-busca"));
+    ui.settle();
+    assert!(ui.shows("Branch atual: main") && !ui.shows(&gone(&there)));
+}
+
+#[test]
+fn a_folder_that_left_says_so_in_its_tab() {
+    let (sandbox, _place, folder) = sandbox();
+    let there = folder.join("loja-abas");
+    add(&sandbox, &there, "fix/abas");
+    let mut ui = open(&sandbox);
+    ui.open_folder(&there);
+    ui.wait_until("the tab", |ui| ui.shows("Branch atual: fix/abas"));
+    fs::remove_dir_all(&there).unwrap();
+    ui.wait_until("why", |ui| ui.shows("Fechar a aba"));
+    assert!(ui.shows(&gone(&there)));
+    ui.shot("pasta-sumiu");
+    ui.click("Fechar a aba");
+    ui.wait_until("the other tab", |ui| ui.shows("Branch atual: main"));
 }
 
 #[test]
