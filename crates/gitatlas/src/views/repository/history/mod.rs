@@ -82,6 +82,8 @@ pub struct HistoryView {
     chosen: HashSet<String>,
     /// Where a range starts.
     anchor: Option<String>,
+    /// A comparison has this commit, and waits for the other one.
+    other_of: Option<String>,
     search: Option<Search>,
     is_loading: bool,
     around: Around,
@@ -104,6 +106,7 @@ impl HistoryView {
             selected: None,
             chosen: HashSet::new(),
             anchor: None,
+            other_of: None,
             search: None,
             is_loading: true,
             around: Around::default(),

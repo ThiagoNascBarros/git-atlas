@@ -46,6 +46,7 @@ app_icons! {
     /// The two parts of the one before, for when only the arrow moves.
     CloudArrowDownBack => "cloud-arrow-down-back",
     CloudArrowDownFront => "cloud-arrow-down-front",
+    Compare => "branch-compare",
     Copy => "copy",
     Delete => "delete",
     Desktop => "desktop",
@@ -56,6 +57,7 @@ app_icons! {
     Error => "error-circle",
     Eye => "eye",
     Filter => "filter",
+    Flow => "branch-fork",
     Folder => "folder",
     FolderOpen => "folder-open",
     Globe => "globe",
@@ -78,6 +80,7 @@ app_icons! {
     SplitVertical => "split-vertical",
     Subtract => "subtract",
     Sun => "weather-sunny",
+    Swap => "arrow-swap",
     Tag => "tag",
     Undo => "arrow-undo",
     Warning => "warning",

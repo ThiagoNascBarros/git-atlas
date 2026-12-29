@@ -32,12 +32,24 @@ impl MergePreview {
 }
 
 impl Repository {
+    /// Git only joins what came from the same place.
+    pub(crate) fn check_related(&self, one: &str, other: &str) -> Result<(), GitError> {
+        match self.run(["merge-base", one, other]) {
+            // It says nothing when there is none.
+            Err(GitError::Failed(text)) if text.is_empty() => Err(GitError::Unrelated),
+            answer => answer.map(|_| ()),
+        }
+    }
+
     /// What `into` gets with `from`. Changes nothing.
     pub fn merge_preview(&self, into: &str, from: &str) -> Result<MergePreview, GitError> {
         let (own, incoming) = self.apart(into, from)?;
         let conflicts = match own == 0 || incoming == 0 {
             true => Some(Vec::new()),
-            false => self.merge_conflicts(into, from)?,
+            false => {
+                self.check_related(into, from)?;
+                self.merge_conflicts(into, from)?
+            }
         };
         Ok(MergePreview { own, incoming, conflicts })
     }

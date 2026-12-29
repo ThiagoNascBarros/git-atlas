@@ -29,6 +29,7 @@ pub enum Side {
     #[default]
     Changes,
     Commit,
+    Comparison,
 }
 
 /// Opens a menu with what is needed now and then, so that it does not take the place of the rest.
@@ -114,7 +115,13 @@ impl RepositoryView {
             (Side::Changes, _) => "Alterações",
             (Side::Commit, Some(details)) if details.is_stash => "Stash",
             (Side::Commit, _) => "Commit",
+            (Side::Comparison, _) => "Comparação",
         };
+        let goes_back = self.side == Side::Commit && self.comparison.read(cx).ready().is_some();
+        let back = goes_back.then(|| {
+            icon_button("back-to-comparison", AppIcon::ArrowLeft, "Voltar à comparação")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::BackToComparison)))
+        });
         let hash = details.map(|details| {
             let copy = icon_button("copy-hash", AppIcon::Copy, "Copiar hash");
             h_flex()
@@ -137,6 +144,7 @@ impl RepositoryView {
             .gap(ui(8.))
             .border_b_1()
             .border_color(colors.border)
+            .children(back)
             .child(
                 div()
                     .id("side-title")
@@ -159,6 +167,14 @@ impl RepositoryView {
                 icon_button("files-as-tree", icon, label)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_as_tree(!as_tree, cx))),
             )
+            .when(self.side == Side::Comparison, |it| {
+                let close = icon_button("close-comparison", AppIcon::Dismiss, "Fechar comparação");
+                it.child(
+                    close.on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::CloseComparison)),
+                    ),
+                )
+            })
     }
 
     /// Under a commit, so that what was not committed is never out of sight.
@@ -206,6 +222,7 @@ impl RepositoryView {
                 .when(can_write || self.status.changed_files() > 0, |it| {
                     it.child(self.render_pending(cx))
                 }),
+            Side::Comparison => v_flex().size_full().child(self.comparison.clone()),
             Side::Changes => {
                 let files = match self.status.changed_files() {
                     0 => empty("Nenhuma alteração.", cx).into_any_element(),

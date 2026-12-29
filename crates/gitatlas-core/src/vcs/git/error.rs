@@ -68,6 +68,11 @@ pub enum GitError {
     /// The tag and the server.
     #[error("A tag {0} não está no {1}.")]
     TagNotThere(String, String),
+    #[error(
+        "O repositório ainda não tem commits. Faça o primeiro antes de criar uma branch sem mudar \
+         para ela."
+    )]
+    NoCommits,
     #[error("\"{0}\" é a branch atual. Mude para outra antes de excluir.")]
     BranchInUse(String),
     #[error(
@@ -125,6 +130,11 @@ pub enum GitError {
     NothingToMerge(String),
     #[error("\"{0}\" tem commits próprios, então não dá para só avançar. Crie um commit de merge.")]
     CannotForward(String),
+    #[error(
+        "As duas branches não têm nenhum commit em comum, então não dá para mesclar. Confira se \
+         escolheu a branch certa."
+    )]
+    Unrelated,
     /// Nothing was changed.
     #[error(
         "Os dois lados mudaram as mesmas linhas em {} ({}). Nada mudou. Crie um commit de merge \
@@ -132,6 +142,26 @@ pub enum GitError {
         files_of(.0), names(.0).trim_end_matches('.')
     )]
     MergeConflicts(Vec<PathBuf>),
+    #[error("{0} não é uma feature, uma release nem um hotfix.")]
+    NotFlow(String),
+    #[error(
+        "As branches e os prefixos do Git Flow precisam ser nomes válidos e diferentes entre si."
+    )]
+    BadFlow,
+    #[error("A branch {0} não existe aqui nem no remoto.")]
+    BranchMissing(String),
+    /// A branch and the one that it follows.
+    #[error("{0} e {1} têm commits diferentes. Puxe {0} antes de concluir.")]
+    BranchesApart(String, String),
+    #[error("{1} tem commits que ainda não estão em {0}. Puxe-os antes de concluir.")]
+    BranchBehind(String, String),
+    /// The branch that receives, the other one and the files.
+    #[error(
+        "{into} e {from} mudaram as mesmas linhas em {} ({}). Nada mudou. Mescle {into} em {from}, resolva \
+         os conflitos e conclua depois.",
+        files_of(files), names(files).trim_end_matches('.')
+    )]
+    FlowConflicts { into: String, from: String, files: Vec<PathBuf> },
     #[error("Não há mais uma operação parada neste repositório.")]
     NoOperation,
     #[error("Este commit ficou sem nenhuma alteração. Use \"Pular commit\" para deixá-lo de fora.")]
@@ -187,6 +217,7 @@ impl GitError {
             Self::TagExists(_) => "tag-exists",
             Self::BadTagName(_) => "bad-tag-name",
             Self::TagNotThere(..) => "tag-not-there",
+            Self::NoCommits => "no-commits",
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
             Self::Cancelled => "cancelled",
@@ -208,7 +239,14 @@ impl GitError {
             Self::NothingToCopy => "nothing-to-copy",
             Self::NothingToMerge(_) => "nothing-to-merge",
             Self::CannotForward(_) => "cannot-forward",
+            Self::Unrelated => "unrelated",
             Self::MergeConflicts(_) => "merge-conflicts",
+            Self::NotFlow(_) => "not-flow",
+            Self::BadFlow => "bad-flow",
+            Self::BranchMissing(_) => "branch-missing",
+            Self::BranchesApart(..) => "branches-apart",
+            Self::BranchBehind(..) => "branch-behind",
+            Self::FlowConflicts { .. } => "flow-conflicts",
             Self::NoOperation => "no-operation",
             Self::EmptyStep => "empty-step",
             Self::UnstagedLeft => "unstaged-left",
