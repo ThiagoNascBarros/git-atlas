@@ -71,12 +71,10 @@ pub(super) struct Server {
     configured: Option<PullMode>,
 }
 
-/// The server of a branch, for who reads.
+/// The server that gets a branch, for who reads.
 pub fn server_of(references: &References, branch: &str) -> Option<String> {
     let branch = references.local.iter().find(|it| it.name == branch)?;
-    let upstream = branch.upstream.as_ref()?;
-    let there = references.remote.iter().find(|it| it.full_name() == *upstream)?;
-    Some(there.remote.clone())
+    branch.sends_to.clone()
 }
 
 fn name(mode: PullMode) -> &'static str {
@@ -165,7 +163,7 @@ impl RepositoryView {
             .disabled(is_blocked)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Fetch)));
         let pull = tool("pull", AppIcon::ArrowDown, "Puxar", status.behind, WorkKind::Pull)
-            .disabled(is_blocked || !has_branch || status.upstream.is_none())
+            .disabled(is_blocked || status.branch.is_none() || status.upstream.is_none())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Pull)));
         let push = tool("push", AppIcon::ArrowUp, "Enviar", status.ahead, WorkKind::Push)
             .disabled(is_blocked || !has_branch)
