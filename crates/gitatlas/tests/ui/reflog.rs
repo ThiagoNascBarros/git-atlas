@@ -115,3 +115,19 @@ fn a_new_repository_has_been_nowhere() {
     let mut ui = open(&sandbox);
     ui.wait_until("the notice", |ui| ui.shows("Não há registro desta referência."));
 }
+
+#[test]
+fn the_keyboard_goes_back_to_the_graph() {
+    let (sandbox, _) = sandbox();
+    let mut ui = open(&sandbox);
+    ui.wait_until("the reflog", |ui| ui.shows(LOST));
+    ui.press("down enter");
+    ui.press("escape");
+    assert!(!ui.shows("Referência"));
+    ui.press("down");
+    let before = "Guarda o tamanho dos painéis";
+    ui.wait_until("the commit before", |ui| ui.shows(before));
+    ui.press("ctrl-k");
+    ui.type_text("Guarda");
+    ui.wait_until("the search", |ui| ui.shows("1 de 1"));
+}

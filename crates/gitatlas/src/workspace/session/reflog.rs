@@ -1,6 +1,6 @@
 //! Where the references have been: what the view asks for is read in the background.
 
-use gpui_kit::{AppContext as _, Context, Entity, Task};
+use gpui_kit::{AppContext as _, Context, Entity, Task, Window};
 
 use super::{RepositorySession, report};
 use crate::views::repository::reflog::{ReflogEvent, ReflogView};
@@ -14,8 +14,9 @@ impl RepositorySession {
 
     pub(super) fn on_reflog_event(
         &mut self,
-        _: Entity<ReflogView>,
+        _: &Entity<ReflogView>,
         event: &ReflogEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -23,6 +24,8 @@ impl RepositorySession {
                 self.reading_reflog = Task::ready(());
                 self.reflog.update(cx, |it, cx| it.close(cx));
                 self.back_to_graph(cx);
+                // It had the keyboard.
+                self.history.update(cx, |it, cx| it.focus(window, cx));
             }
             ReflogEvent::Read(reference) => self.read_reflog(reference.clone(), cx),
             ReflogEvent::Chosen => {
