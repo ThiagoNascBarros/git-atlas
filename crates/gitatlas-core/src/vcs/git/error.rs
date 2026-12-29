@@ -6,6 +6,8 @@ use super::SigningProblem;
 pub enum GitError {
     #[error("O Git não foi encontrado. Instale o pacote git para usar o GitAtlas.")]
     NotFound,
+    #[error("A pasta {0} não existe mais.")]
+    FolderGone(PathBuf),
     #[error("Não foi possível executar o Git: {0}")]
     Io(#[from] io::Error),
     #[error("O Git respondeu algo inesperado: {0}")]
@@ -202,6 +204,7 @@ impl GitError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotFound => "git-missing",
+            Self::FolderGone(_) => "folder-gone",
             Self::Io(_) => "system-error",
             Self::Unexpected(_) => "unexpected-answer",
             Self::NotYours(_) => "not-yours",

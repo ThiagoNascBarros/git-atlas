@@ -7,7 +7,7 @@ use std::{
     thread,
 };
 
-use super::{Git, GitError, Status, check, parse::parse_status, spawn_error};
+use super::{Git, GitError, Status, check, output, parse::parse_status, spawn};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repository {
@@ -20,8 +20,8 @@ impl Repository {
     pub fn find(git: &Git, folder: &Path) -> Result<Option<Self>, GitError> {
         // In English, to tell the reasons for a refusal apart.
         let mut command = git.command(folder);
-        let output = command.env("LC_ALL", "C").args(["rev-parse", "--show-toplevel"]).output();
-        match check(output) {
+        let command = command.env("LC_ALL", "C").args(["rev-parse", "--show-toplevel"]);
+        match output(command).and_then(check) {
             Ok(path) => {
                 let path = path.strip_suffix(b"\n").unwrap_or(&path);
                 let root = PathBuf::from(OsStr::from_bytes(path));
@@ -77,13 +77,13 @@ impl Repository {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        check(self.reader().args(arguments).output())
+        check(output(self.reader().args(arguments))?)
     }
 
     /// Runs a command to the end with this in its input.
     pub(crate) fn finish(&self, mut command: Command, input: &[u8]) -> Result<Vec<u8>, GitError> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(spawn_error)?;
+        let mut child = spawn(&mut command)?;
         let stdin = child.stdin.take();
         thread::scope(|scope| {
             // On the side, or else both could wait for each other forever.
@@ -91,7 +91,7 @@ impl Repository {
                 // If the command left without reading it all, its answer tells why.
                 stdin.map(|mut stdin| stdin.write_all(input));
             });
-            check(child.wait_with_output())
+            check(child.wait_with_output()?)
         })
     }
 
@@ -109,7 +109,7 @@ mod tests {
     use std::fs;
 
     use super::{super::testing::Sandbox, *};
-    use crate::vcs::git::{Change, ChangeKind, OperationKind};
+    use crate::vcs::git::{Change, ChangeKind, HookWatcher, Network, OperationKind};
 
     fn names(changes: &[Change]) -> Vec<(&str, ChangeKind)> {
         changes.iter().map(|change| (change.path.to_str().unwrap(), change.kind)).collect()
@@ -131,7 +131,7 @@ mod tests {
     fn a_bare_repository_is_refused_with_the_reason() {
         let dir = tempfile::tempdir().unwrap();
         let git = Git::default();
-        check(git.command(dir.path()).args(["init", "-q", "--bare"]).output()).unwrap();
+        output(git.command(dir.path()).args(["init", "-q", "--bare"])).unwrap();
         let error = Repository::find(&git, dir.path()).unwrap_err().to_string();
         assert!(error.contains("bare"), "{error}");
     }
@@ -184,5 +184,23 @@ mod tests {
         let before = fs::metadata(&index).unwrap().modified().unwrap();
         sandbox.repository.status().unwrap();
         assert_eq!(fs::metadata(&index).unwrap().modified().unwrap(), before);
+    }
+
+    #[test]
+    fn a_folder_that_left_is_not_a_missing_git() {
+        let sandbox = Sandbox::new();
+        let gone = sandbox.path().join("nada");
+        let there = sandbox.repository.at(&gone);
+        let network = Network::silent();
+        let watcher = HookWatcher::default();
+        let errors = [
+            there.status().unwrap_err(),
+            there.finish(there.command(), b"").unwrap_err(),
+            network.run(&there.command()).unwrap_err(),
+            watcher.run(&there.command(), b"").unwrap_err(),
+        ];
+        for error in errors {
+            assert!(matches!(&error, GitError::FolderGone(it) if *it == gone), "{error}");
+        }
     }
 }

@@ -16,7 +16,7 @@ use notify::{
     event::{CreateKind, ModifyKind, RenameMode},
 };
 
-use super::{GitError, Repository, check, spawn_error};
+use super::{GitError, Repository, check, spawn};
 
 /// Linux gives each user a limited number of folders to watch, shared by every program.
 const MOST_FOLDERS: usize = 10_000;
@@ -209,16 +209,15 @@ impl Repository {
     }
 
     fn not_ignored(&self, paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, GitError> {
-        let mut child = self
-            .command()
+        let mut command = self.command();
+        command
             // This command refuses the option. The paths are absolute, so none is a pattern.
             .env("GIT_LITERAL_PATHSPECS", "0")
             .args(["check-ignore", "-z", "--stdin"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(spawn_error)?;
+            .stderr(Stdio::piped());
+        let mut child = spawn(&mut command)?;
         // Few and short: they fit in the pipe, and nobody waits for anybody.
         let input = paths.iter().take(500).flat_map(|path| {
             path.as_os_str().as_bytes().iter().copied().chain([0]).collect::<Vec<_>>()
@@ -226,11 +225,11 @@ impl Repository {
         if let Some(mut stdin) = child.stdin.take() {
             stdin.write_all(&input.collect::<Vec<_>>())?;
         }
-        let output = child.wait_with_output().map_err(spawn_error)?;
+        let output = child.wait_with_output()?;
         let ignored = match output.status.code() {
             // None of them is.
             Some(1) => Vec::new(),
-            _ => check(Ok(output))?,
+            _ => check(output)?,
         };
         let ignored: HashSet<&[u8]> = ignored.split(|byte| *byte == 0).collect();
         let is_ignored = |path: &PathBuf| ignored.contains(path.as_os_str().as_bytes());

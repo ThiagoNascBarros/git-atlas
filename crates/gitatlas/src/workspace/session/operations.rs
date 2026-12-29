@@ -245,16 +245,19 @@ impl RepositorySession {
     pub fn go(&mut self, direction: Direction, cx: &mut Context<Self>) {
         let engine = self.engine.clone();
         let done = cx.background_spawn(async move {
-            match direction {
+            let done = match direction {
                 Direction::Back => engine.undo(),
                 Direction::Forward => engine.redo(),
-            }
+            };
+            done?.map_or(Ok(None), |entry| engine.folder_left(&entry))
         });
         cx.spawn(async move |this, cx| {
             let done = done.await;
             this.update(cx, |this, cx| {
-                if let Err(error) = done {
-                    report(&error, cx);
+                match done {
+                    Ok(None) => {}
+                    Ok(Some(folder)) => cx.emit(SessionEvent::FolderLeft(folder)),
+                    Err(error) => report(&error, cx),
                 }
                 this.refresh(Changed::everything(), cx).detach();
             })

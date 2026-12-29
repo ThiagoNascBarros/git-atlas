@@ -14,7 +14,7 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use thiserror::Error;
 
 use self::filters::{AUTHOR, FILE, SINCE, UNTIL};
-use super::{GitError, Repository, Tips, spawn_error};
+use super::{GitError, Repository, Tips, spawn};
 
 /// What each filter is called in the field. The interface writes them for who does not know them.
 pub mod filters {
@@ -220,11 +220,7 @@ impl Repository {
             if state.is_cancelled {
                 return Ok(());
             }
-            let mut child = command
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(spawn_error)?;
+            let mut child = spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
             let output = child.stdout.take();
             state.child = Some(child);
             BufReader::new(output.ok_or_else(|| GitError::Unexpected(String::new()))?)
