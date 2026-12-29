@@ -67,6 +67,51 @@ pub enum GitError {
         "Há uma operação pela metade neste repositório. Termine ou cancele antes de continuar."
     )]
     OperationLeft,
+    #[error("Cancelado.")]
+    Cancelled,
+    #[error("O servidor ficou muito tempo sem responder. Confira a conexão e tente de novo.")]
+    TimedOut,
+    #[error("Não foi possível chegar ao servidor. Confira o endereço e a conexão.")]
+    Unreachable,
+    #[error("O servidor não aceitou o seu acesso. Confira a sua conta, a senha ou a chave SSH.")]
+    AccessDenied,
+    #[error("O servidor não tem este repositório, ou a sua conta não pode vê-lo.")]
+    RepositoryMissing,
+    #[error("Este computador ainda não conhece o servidor, então o SSH não se conectou.")]
+    ServerUnknown,
+    #[error(
+        "A identidade do servidor não é mais a de antes. Alguém pode estar no meio da conexão: \
+         confirme com quem cuida do servidor antes de continuar."
+    )]
+    ServerChanged,
+    #[error("Este repositório não tem nenhum remoto.")]
+    NoRemote,
+    #[error("\"{0}\" não acompanha nenhuma branch do servidor. Envie a branch para criar uma lá.")]
+    NoUpstream(String),
+    #[error(
+        "\"{0}\" tem commits que o servidor não tem, e o servidor tem outros. Mude para ela e \
+         puxe com merge ou rebase para juntar os dois lados."
+    )]
+    Diverged(String),
+    #[error("\"{0}\" está aberta em outra pasta: {1}. Puxe por lá.")]
+    BranchElsewhere(String, PathBuf),
+    #[error("Há arquivos preparados. Faça o commit ou retire-os antes de juntar os dois lados.")]
+    StagedLeft,
+    /// Nothing was changed.
+    #[error(
+        "Os seus commits batem com os do servidor em {} ({}). Nada mudou. Puxe com merge para \
+         resolver.",
+        files_of(.0), names(.0).trim_end_matches('.')
+    )]
+    RebaseConflicts(Vec<PathBuf>),
+    /// It has commits that are not here.
+    #[error("O servidor tem commits que você ainda não tem.")]
+    PushRejected,
+    #[error("Alguém enviou algo novo depois que você olhou. Nada foi enviado.")]
+    LeaseBroken,
+    /// By a rule of the server, with what it said.
+    #[error("O servidor recusou o envio.\n{0}")]
+    PushRefused(String),
     /// What Git said.
     #[error("{0}")]
     Failed(String),
@@ -113,6 +158,22 @@ impl GitError {
             Self::BadBranchName(_) => "bad-branch-name",
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
+            Self::Cancelled => "cancelled",
+            Self::TimedOut => "timed-out",
+            Self::Unreachable => "unreachable",
+            Self::AccessDenied => "access-denied",
+            Self::RepositoryMissing => "repository-missing",
+            Self::ServerUnknown => "server-unknown",
+            Self::ServerChanged => "server-changed",
+            Self::NoRemote => "no-remote",
+            Self::NoUpstream(_) => "no-upstream",
+            Self::Diverged(_) => "diverged",
+            Self::BranchElsewhere(..) => "branch-elsewhere",
+            Self::StagedLeft => "staged-left",
+            Self::RebaseConflicts(_) => "rebase-conflicts",
+            Self::PushRejected => "push-rejected",
+            Self::LeaseBroken => "lease-broken",
+            Self::PushRefused(_) => "push-refused",
             Self::Failed(_) => "git-failed",
         }
     }

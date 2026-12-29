@@ -44,11 +44,11 @@ pub enum Carry {
 }
 
 /// The changes there are, and which of them are in the way.
-struct Changes {
+pub(super) struct Changes {
     /// The ones that Git knows.
-    known: Vec<PathBuf>,
+    pub known: Vec<PathBuf>,
     new: Vec<PathBuf>,
-    in_the_way: Vec<PathBuf>,
+    pub in_the_way: Vec<PathBuf>,
     /// Among those, the ones that Git does not know. It would write over them or stop halfway.
     unknown_in_the_way: Vec<PathBuf>,
 }
@@ -56,6 +56,15 @@ struct Changes {
 impl Changes {
     /// `target` is the commit to go to. It is relative to what is checked out.
     fn find(repository: &Repository, target: &str) -> Result<Self, GitError> {
+        Self::between(repository, &format!("HEAD..{target}"))
+    }
+
+    /// `target` is the commit to join: what matters is what it changed since the two went apart.
+    pub fn incoming(repository: &Repository, target: &str) -> Result<Self, GitError> {
+        Self::between(repository, &format!("HEAD...{target}"))
+    }
+
+    fn between(repository: &Repository, range: &str) -> Result<Self, GitError> {
         let status = repository.status()?;
         if status.operation.is_some() || !status.conflicts.is_empty() {
             return Err(GitError::OperationLeft);
@@ -71,7 +80,7 @@ impl Changes {
         if repository.head()?.is_some() {
             let compare = |filter| {
                 let (names, renames) = ("--name-only", "--no-renames");
-                repository.paths(["diff", names, renames, "-z", filter, "HEAD", target, "--"])
+                repository.paths(["diff", names, renames, "-z", filter, range, "--"])
             };
             differ = compare("--diff-filter=MDT")?;
             come = compare("--diff-filter=A")?;
@@ -204,24 +213,33 @@ impl Engine {
                 })
             }
             Carry::Join if !changes.known.is_empty() => {
-                self.perform_moving(label, &changes.known, |runner| {
-                    runner.run_with_patterns(["stash", "push", "-q", &message])?;
-                    checkout(runner)?;
-                    // What was staged goes back to being staged, if it fits.
-                    if runner.run(["stash", "apply", "-q", "--index"]).is_err()
-                        && let Err(error) = runner.run(["stash", "apply", "-q"])
-                    {
-                        return match runner.repository().status()?.conflicts.is_empty() {
-                            true => Err(error),
-                            false => Ok(()),
-                        };
-                    }
-                    runner.run(["stash", "drop", "-q"]).map(|_| ())
-                })
+                let act = |runner: &mut Runner<'_>| aside(runner, &message, checkout);
+                self.perform_moving(label, &changes.known, act)
             }
             _ => self.perform_moving(label, &[], checkout),
         }
     }
+}
+
+/// Does it with the changes that Git knows put away, and joins them with how it was left. With
+/// conflicts, they also stay in the list of stashes.
+pub(super) fn aside(
+    runner: &mut Runner<'_>,
+    message: &str,
+    act: impl FnOnce(&mut Runner<'_>) -> Result<(), GitError>,
+) -> Result<(), GitError> {
+    runner.run_with_patterns(["stash", "push", "-q", message])?;
+    act(runner)?;
+    // What was staged goes back to being staged, if it fits.
+    if runner.run(["stash", "apply", "-q", "--index"]).is_err()
+        && let Err(error) = runner.run(["stash", "apply", "-q"])
+    {
+        return match runner.repository().status()?.conflicts.is_empty() {
+            true => Err(error),
+            false => Ok(()),
+        };
+    }
+    runner.run(["stash", "drop", "-q"]).map(|_| ())
 }
 
 fn exists(repository: &Repository, name: &str) -> bool {

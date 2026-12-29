@@ -69,16 +69,20 @@ impl Repository {
     /// first, but never before the ones that came from them.
     pub fn log(&self, more: &[&str], skip: usize, limit: usize) -> Result<Vec<Commit>, GitError> {
         let (skip, limit) = (format!("--skip={skip}"), format!("--max-count={limit}"));
-        let format = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s";
-        let mut arguments = vec!["log", "--date-order", "-z", &skip, &limit, format];
+        let mut arguments = vec!["log", "--date-order", "-z", &skip, &limit, FORMAT];
         // Not `--all`, which would bring what other programs keep.
         arguments.extend(["--branches", "--remotes", "--tags"]);
         arguments.extend(more);
         arguments.push("--");
-        let output = self.run(arguments)?;
-        let text = String::from_utf8_lossy(&output);
-        Ok(text.split('\0').filter_map(parse).collect())
+        Ok(parse_all(&self.run(arguments)?))
     }
+}
+
+/// What [`parse_all`] reads, with `-z`.
+pub(super) const FORMAT: &str = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s";
+
+pub(super) fn parse_all(output: &[u8]) -> Vec<Commit> {
+    String::from_utf8_lossy(output).split('\0').filter_map(parse).collect()
 }
 
 fn parse(record: &str) -> Option<Commit> {

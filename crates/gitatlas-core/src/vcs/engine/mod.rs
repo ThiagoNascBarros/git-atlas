@@ -5,6 +5,7 @@ mod branches;
 mod copies;
 mod ignore;
 mod journal;
+mod remote;
 mod runner;
 mod stash;
 mod state;
@@ -24,12 +25,15 @@ use self::{
     journal::Journal,
     state::State,
 };
-use super::git::{Change, ChangeKind, DiffSource, GitError, LineAction, Lines, Repository};
+use super::git::{
+    Change, ChangeKind, DiffSource, GitError, LineAction, Lines, Network, Repository,
+};
 
 pub use self::{
     branches::{Carry, Place},
     ignore::{IGNORE_FILE, Ignore},
     journal::{Entry, EntryKind, Failure},
+    remote::{Pulled, Sent},
     runner::{Command, Runner},
     state::Direction,
 };
@@ -123,6 +127,31 @@ impl Engine {
         })
     }
 
+    /// Runs what talks to a server. Others may write meanwhile, and there is nothing to undo.
+    fn online(&self, network: &Network, label: &str, arguments: &[&str]) -> Result<(), GitError> {
+        self.check_can_write()?;
+        let mut git = self.repository.command();
+        git.args(arguments);
+        let result = network.run(&git);
+        let error = result.as_ref().err().map(Failure::from);
+        self.alone(|journal, copies| {
+            let entry = Entry {
+                id: journal.next_id(),
+                time: Timestamp::now(),
+                kind: EntryKind::Do,
+                label: label.to_owned(),
+                commands: vec![Command::from(&git)],
+                can_undo: false,
+                error,
+                before: String::new(),
+                after: String::new(),
+                delta: Default::default(),
+            };
+            Ok(journal.add(entry, copies)?)
+        })?;
+        result
+    }
+
     /// What `undo` would take back.
     pub fn next_undo(&self) -> Result<Option<Entry>, GitError> {
         self.alone(|journal, _| Ok(journal.stacks().0.pop().cloned()))
@@ -159,7 +188,10 @@ impl Engine {
                 Direction::Forward => (&target.before, &target.after),
             };
             let now = State::read(&self.repository, &[], copies)?;
-            if now.digest() != *from || !target.delta.is_as_left(direction, &self.repository)? {
+            if now.digest() != *from
+                || !now.has_tags_of(&target.delta, direction)
+                || !target.delta.is_as_left(direction, &self.repository)?
+            {
                 return Err(GitError::ChangedOutside(target.label));
             }
             let mut runner = Runner::new(&self.repository);
@@ -195,6 +227,16 @@ impl Engine {
         act: impl FnOnce(&mut Journal, &Copies) -> Result<T, GitError>,
     ) -> Result<T, GitError> {
         let mut journal = self.journal.lock().unwrap_or_else(PoisonError::into_inner);
+        self.check_can_write()?;
+        fs::create_dir_all(&self.folder)?;
+        let lock = File::create(self.folder.join("lock"))?;
+        // Some network folders have no locks. The one of this process still holds.
+        lock.lock().ok();
+        journal.load()?;
+        act(&mut journal, &Copies::new(self.folder.join("files")))
+    }
+
+    fn check_can_write(&self) -> Result<(), GitError> {
         let can_write = self.can_write.get_or_init(|| match self.repository.git().version() {
             Ok(version) if !version.can_write() => Err(version.to_string()),
             _ => Ok(()),
@@ -202,12 +244,7 @@ impl Engine {
         if let Err(version) = can_write {
             return Err(GitError::TooOld(version.clone()));
         }
-        fs::create_dir_all(&self.folder)?;
-        let lock = File::create(self.folder.join("lock"))?;
-        // Some network folders have no locks. The one of this process still holds.
-        lock.lock().ok();
-        journal.load()?;
-        act(&mut journal, &Copies::new(self.folder.join("files")))
+        Ok(())
     }
 
     /// Puts the files, as they are now, in the next commit. For one that was renamed, both names.

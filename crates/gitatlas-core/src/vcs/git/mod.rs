@@ -3,13 +3,16 @@
 
 mod diff;
 mod error;
+mod following;
 mod graph;
 mod hunks;
 mod log;
 mod message;
 mod model;
+mod network;
 mod operation;
 mod parse;
+mod progress;
 mod refs;
 mod repository;
 mod search;
@@ -24,12 +27,15 @@ mod words;
 
 pub use diff::{DiffSource, FileDiff, OnlyChange};
 pub use error::GitError;
+pub use following::{Following, OnlyThere, PullMode};
 pub use graph::{Edge, Graph, GraphRow};
 pub use hunks::{Block, LineAction, Lines, blocks};
 pub use log::{HistoryPage, HistoryReader};
 pub use message::{Message, Person};
 pub use model::*;
+pub use network::{Cancel, Network};
 pub use operation::{Operation, OperationKind};
+pub use progress::Progress;
 pub use refs::{LocalBranch, References, RemoteBranch, Tag};
 pub use repository::Repository;
 pub use search::{Canceller, NotADate, SearchQuery, filters};
