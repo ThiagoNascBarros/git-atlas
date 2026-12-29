@@ -1,0 +1,134 @@
+//! What each branch follows on a server, and how far apart the two are.
+
+use std::path::PathBuf;
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use super::{Commit, GitError, Repository, log};
+
+/// What to do when the branch and the one of the server both have commits of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PullMode {
+    Merge,
+    /// Put the ones that are only here on top.
+    Rebase,
+    /// Join nothing: only a branch without commits of its own receives.
+    OnlyForward,
+}
+
+/// The branch of a server that a local one follows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Following {
+    pub remote: String,
+    /// What it is called there.
+    pub name: String,
+    /// The copy of it that is here, as in `refs/remotes/origin/main`.
+    pub reference: String,
+    /// It is not on the server any more.
+    pub is_gone: bool,
+}
+
+/// What a forced push would take out of the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OnlyThere {
+    /// What the branch of the server was when this was read.
+    pub tip: String,
+    pub count: usize,
+    /// The newest ones.
+    pub commits: Vec<Commit>,
+}
+
+/// As many as fit in a dialog.
+const SHOWN: &str = "--max-count=5";
+
+impl Repository {
+    /// `None` when it follows nothing.
+    pub fn following(&self, branch: &str) -> Result<Option<Following>, GitError> {
+        let format = "--format=%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)%00\
+                      %(upstream:track)";
+        let output = self.run(["for-each-ref", format, &format!("refs/heads/{branch}")])?;
+        let output = String::from_utf8_lossy(&output);
+        let fields: Vec<_> = output.trim_end_matches('\n').split('\0').collect();
+        let [remote, name, reference, track] = fields[..] else { return Ok(None) };
+        let name = name.strip_prefix("refs/heads/").unwrap_or(name);
+        // `.` is for the ones that follow another branch of here.
+        if [remote, name, reference].contains(&"") || remote == "." {
+            return Ok(None);
+        }
+        let [remote, name, reference] = [remote, name, reference].map(str::to_owned);
+        Ok(Some(Following { remote, name, reference, is_gone: track == "[gone]" }))
+    }
+
+    /// How many commits only `one` has, and how many only `other` has.
+    pub(crate) fn apart(&self, one: &str, other: &str) -> Result<(usize, usize), GitError> {
+        let range = format!("{one}...{other}");
+        let output = self.run(["rev-list", "--left-right", "--count", &range, "--"])?;
+        let output = String::from_utf8_lossy(&output);
+        let mut counts = output.split_whitespace().map(str::parse);
+        match (counts.next(), counts.next()) {
+            (Some(Ok(one)), Some(Ok(other))) => Ok((one, other)),
+            _ => Err(GitError::Unexpected(output.into_owned())),
+        }
+    }
+
+    pub fn only_on_server(&self, branch: &str) -> Result<OnlyThere, GitError> {
+        let following = self.following(branch)?;
+        let following = following.ok_or_else(|| GitError::NoUpstream(branch.to_owned()))?;
+        let tip = self.run(["rev-parse", "--verify", &following.reference])?;
+        let tip = String::from_utf8_lossy(&tip).trim().to_owned();
+        let range = format!("refs/heads/{branch}..{tip}");
+        let format = format!("--format={}", log::FORMAT);
+        let output = self.run(["log", "-z", SHOWN, &format, &range, "--"])?;
+        let (_, count) = self.apart(&format!("refs/heads/{branch}"), &tip)?;
+        Ok(OnlyThere { tip, count, commits: log::parse_all(&output) })
+    }
+
+    /// What the user configured in Git.
+    pub fn pull_mode(&self, branch: &str) -> PullMode {
+        let value = |name: &str| {
+            let value = self.run(["config", "--get", name]).ok()?;
+            Some(String::from_utf8_lossy(&value).trim().to_lowercase())
+        };
+        if value("pull.ff").as_deref() == Some("only") {
+            return PullMode::OnlyForward;
+        }
+        let rebase = value(&format!("branch.{branch}.rebase")).or_else(|| value("pull.rebase"));
+        match rebase.as_deref() {
+            None | Some("false" | "no" | "off" | "0") => PullMode::Merge,
+            Some(_) => PullMode::Rebase,
+        }
+    }
+
+    /// The server for a branch that follows none, as Git picks it.
+    pub(crate) fn main_remote(&self, branch: &str) -> Result<String, GitError> {
+        for name in [&format!("branch.{branch}.pushRemote"), "remote.pushDefault"] {
+            if let Ok(value) = self.run(["config", "--get", name]) {
+                return Ok(String::from_utf8_lossy(&value).trim().to_owned());
+            }
+        }
+        let remotes = self.run(["remote"])?;
+        let remotes = String::from_utf8_lossy(&remotes);
+        let origin = remotes.lines().find(|name| *name == "origin");
+        origin.or_else(|| remotes.lines().next()).map(str::to_owned).ok_or(GitError::NoRemote)
+    }
+
+    /// The other folders of this repository, each with the branch it has checked out.
+    pub(crate) fn other_folders(&self) -> Result<Vec<(PathBuf, String)>, GitError> {
+        let output = self.run(["worktree", "list", "--porcelain"])?;
+        let output = String::from_utf8_lossy(&output);
+        let folders = output.split("\n\n").filter_map(|folder| {
+            let line = |name| folder.lines().find_map(|line| line.strip_prefix(name));
+            Some((PathBuf::from(line("worktree ")?), line("branch refs/heads/")?.to_owned()))
+        });
+        Ok(folders.filter(|(folder, _)| folder != self.root()).collect())
+    }
+
+    /// When something was last fetched, by whatever program.
+    pub fn last_fetch(&self) -> Option<Timestamp> {
+        let path = self.run(["rev-parse", "--git-path", "FETCH_HEAD"]).ok()?;
+        let path = self.root().join(String::from_utf8_lossy(&path).trim_end());
+        path.metadata().ok()?.modified().ok()?.try_into().ok()
+    }
+}

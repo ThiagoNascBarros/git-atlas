@@ -55,7 +55,7 @@ pub fn labels(references: &References, seen: &Seen) -> HashMap<String, Vec<Label
             it.hash == branch.hash && branch.upstream.as_deref() == Some(it.full_name().as_str())
         });
         joined.extend(twin);
-        let target = Target::Branch { name: branch.name.clone(), is_current: branch.is_current };
+        let target = Target::branch(branch);
         add(&branch.hash, branch.name.clone(), kind, twin.map(|it| it.remote.clone()), target);
     }
     if let Some(head) = references.head.as_ref().filter(|_| references.current().is_none()) {

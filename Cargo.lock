@@ -2160,6 +2160,7 @@ version = "0.3.0"
 dependencies = [
  "jiff 0.2.46",
  "notify",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

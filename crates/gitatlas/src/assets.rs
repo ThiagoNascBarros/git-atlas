@@ -8,10 +8,10 @@ use gpui_kit::{App, AssetSource, Result, SharedString, component::IconNamed};
 pub const SYMBOL: &str = "brand/icon.png";
 
 macro_rules! app_icons {
-    ($($name:ident => $file:literal,)*) => {
+    ($($(#[$about:meta])* $name:ident => $file:literal,)*) => {
         /// GitAtlas's Fluent icons. The color comes from the surrounding text.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AppIcon { $($name,)* }
+        pub enum AppIcon { $($(#[$about])* $name,)* }
 
         impl IconNamed for AppIcon {
             fn path(self) -> SharedString {
@@ -42,6 +42,10 @@ app_icons! {
     Checkmark => "checkmark-circle",
     ChevronDown => "chevron-down",
     ChevronRight => "chevron-right",
+    CloudArrowDown => "cloud-arrow-down",
+    /// The two parts of the one before, for when only the arrow moves.
+    CloudArrowDownBack => "cloud-arrow-down-back",
+    CloudArrowDownFront => "cloud-arrow-down-front",
     Copy => "copy",
     Delete => "delete",
     Desktop => "desktop",

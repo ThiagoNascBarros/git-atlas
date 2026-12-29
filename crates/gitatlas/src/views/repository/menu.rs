@@ -1,7 +1,10 @@
 //! What a right click offers on a branch, a tag, a commit or the local changes. The shortcuts of the
 //! lists come from here too, so that both always do the same.
 
-use gitatlas_core::{config::GraphChange, vcs::engine::Place};
+use gitatlas_core::{
+    config::GraphChange,
+    vcs::{engine::Place, git::LocalBranch},
+};
 use gpui_kit::{
     Action, App, ClipboardItem, Context, InteractiveElement,
     component::menu::{PopupMenu, PopupMenuItem},
@@ -16,6 +19,8 @@ pub enum Target {
     Branch {
         name: String,
         is_current: bool,
+        /// It follows one of a server.
+        can_pull: bool,
     },
     Remote {
         remote: String,
@@ -34,6 +39,14 @@ pub enum Target {
 }
 
 impl Target {
+    pub fn branch(branch: &LocalBranch) -> Self {
+        Self::Branch {
+            name: branch.name.clone(),
+            is_current: branch.is_current,
+            can_pull: branch.upstream.is_some() && !branch.upstream_gone,
+        }
+    }
+
     /// The whole name, that no other thing has.
     pub fn reference(&self) -> Option<String> {
         match self {
@@ -50,6 +63,9 @@ impl Target {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Switch(Place),
+    /// These are for branches of here, that may not be the one that is checked out.
+    Pull(String),
+    Push(String),
     /// From here or, without it, from what is checked out.
     CreateBranch(Option<Origin>),
     Rename(String),
@@ -213,13 +229,17 @@ pub fn items(target: &Target, is_read_only: bool, seen: &Seen) -> Vec<Vec<Item>>
     };
     let copy_name = |name: &str| copy("Copiar nome", name, "Nome copiado");
     let mut groups = match target {
-        Target::Branch { name, is_current } => {
+        Target::Branch { name, is_current, can_pull } => {
             let go = switch("Mudar para esta branch", Place::Branch(name.clone()));
             let delete = item(AppIcon::Delete, "Excluir branch", Request::Delete(name.clone()));
             let rename = item(AppIcon::Rename, "Renomear", Request::Rename(name.clone()));
+            let pull = item(AppIcon::ArrowDown, "Puxar", Request::Pull(name.clone()));
+            let push = item(AppIcon::ArrowUp, "Enviar", Request::Push(name.clone()));
+            let server = can_pull.then_some(pull).into_iter().chain([push]).collect();
             let others = |items: Vec<Item>| if *is_current { Vec::new() } else { items };
             vec![
                 others(vec![go.on(Shortcut::Switch)]),
+                server,
                 vec![
                     create("Criar branch daqui", format!("refs/heads/{name}"), name.clone()),
                     rename.on(Shortcut::Rename),
@@ -375,12 +395,16 @@ mod tests {
 
     #[test]
     fn the_current_branch_has_nowhere_to_go_and_stays() {
-        let branch = |is_current| Target::Branch { name: "x".into(), is_current };
+        let branch =
+            |is_current| Target::Branch { name: "x".into(), is_current, can_pull: !is_current };
         let common = "Criar branch daqui, Renomear, Copiar nome";
         let graph = "Ver só esta no grafo, Ocultar do grafo, Fixar no topo";
-        let other = ["Mudar para esta branch", graph, common, "Excluir branch"];
+        let other = ["Mudar para esta branch", "Puxar, Enviar", graph, common, "Excluir branch"];
         assert_eq!(labels(&branch(false), false), other);
-        assert_eq!(labels(&branch(true), false), ["Ver só esta no grafo, Fixar no topo", common]);
+        assert_eq!(
+            labels(&branch(true), false),
+            ["Enviar", "Ver só esta no grafo, Fixar no topo", common]
+        );
     }
 
     #[test]
@@ -393,7 +417,7 @@ mod tests {
             seen
         };
         let of = |name: &str, seen: &Seen| {
-            let target = Target::Branch { name: name.into(), is_current: false };
+            let target = Target::Branch { name: name.into(), is_current: false, can_pull: false };
             lines(&[graph_items(&target, seen)]).concat()
         };
         let end = "Ocultar do grafo, Fixar no topo";
@@ -413,7 +437,7 @@ mod tests {
     #[test]
     fn an_old_git_only_copies() {
         let targets = [
-            (Target::Branch { name: "x".into(), is_current: false }, "Copiar nome"),
+            (Target::Branch { name: "x".into(), is_current: false, can_pull: true }, "Copiar nome"),
             (Target::Remote { remote: "origin".into(), name: "x".into() }, "Copiar nome"),
             (Target::Tag { name: "v1".into(), hash: "a1".into() }, "Copiar nome"),
             (Target::Commit("a1".into()), "Copiar hash"),

@@ -132,10 +132,13 @@ impl Repository {
         arguments.extend(tips.iter().map(String::as_str));
         arguments.extend(more);
         arguments.push("--");
-        let output = self.run(arguments)?;
-        let text = String::from_utf8_lossy(&output);
-        Ok(text.split('\0').filter_map(parse).collect())
+        Ok(parse_all(&self.run(arguments)?))
     }
+}
+
+/// Reads what [`FORMAT`] wrote with `-z`.
+pub(super) fn parse_all(output: &[u8]) -> Vec<Commit> {
+    String::from_utf8_lossy(output).split('\0').filter_map(parse).collect()
 }
 
 /// Reads what [`FORMAT`] wrote.

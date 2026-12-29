@@ -83,6 +83,18 @@ impl Sandbox {
         self.git(&["push", "-q", "--set-upstream", "origin", "main"]);
         server
     }
+
+    /// Someone else with the same server, on its `main`.
+    pub fn colleague(server: &Path) -> Self {
+        let sandbox = Self::new();
+        sandbox.git(&["config", "user.name", "Bruno"]);
+        sandbox.git(&["config", "user.email", "bruno@example.com"]);
+        sandbox.git(&["remote", "add", "origin", server.to_str().unwrap()]);
+        sandbox.git(&["fetch", "-q", "origin"]);
+        sandbox.git(&["reset", "-q", "--hard", "origin/main"]);
+        sandbox.git(&["branch", "-q", "--set-upstream-to=origin/main"]);
+        sandbox
+    }
 }
 
 /// Writes a program for the shell.

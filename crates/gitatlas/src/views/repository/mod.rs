@@ -11,13 +11,14 @@ pub mod references;
 mod seal;
 pub mod search;
 pub mod seen;
+mod server;
 mod side;
 mod status_bar;
 mod toolbar;
 
 use gitatlas_core::{
     config::{Layout, ThemeChoice},
-    vcs::git::{GitVersion, References, Status},
+    vcs::git::{GitVersion, PullMode, References, Status},
 };
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
@@ -31,7 +32,6 @@ use gpui_kit::{
     px,
 };
 
-pub use self::side::SideTab;
 use self::{
     commit_box::{CommitBox, CommitEvent},
     details::DetailsView,
@@ -43,6 +43,11 @@ use self::{
     references::{ReferencesEvent, ReferencesView},
     search::SearchView,
     seen::Seen,
+    server::Server,
+};
+pub use self::{
+    server::{Work, WorkKind, server_of},
+    side::SideTab,
 };
 use super::{
     branch_form::{BranchForm, BranchFormEvent},
@@ -91,6 +96,16 @@ pub enum RepositoryEvent {
     EditIgnore,
     /// Show the templates of messages.
     Templates,
+    Fetch,
+    /// The branch that is checked out.
+    Pull,
+    PullAll,
+    /// What to do from now on when both sides have commits of their own.
+    PullMode(PullMode),
+    /// The branch that is checked out.
+    Push,
+    /// Stop what is talking to the server.
+    Cancel,
     /// Something asked from a menu, for who has the window and the repository.
     Ask(Request),
     /// Make this branch. [`RepositoryView::branch_made`] tells how it went.
@@ -125,6 +140,7 @@ pub struct RepositoryView {
     next_redo: Option<String>,
     /// The version of a Git that is too old to write with.
     read_only: Option<GitVersion>,
+    server: Server,
     layout: Layout,
     columns: Entity<ResizableState>,
     rows: Entity<ResizableState>,
@@ -198,6 +214,7 @@ impl RepositoryView {
             next_undo: None,
             next_redo: None,
             read_only: None,
+            server: Server::default(),
             layout,
             columns: cx.new(|_| ResizableState::default()),
             rows: cx.new(|_| ResizableState::default()),

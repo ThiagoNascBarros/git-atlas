@@ -131,30 +131,34 @@ impl Workspace {
         let session =
             cx.new(|cx| RepositorySession::new(engine, status, layout, graph, window, cx));
         let view = session.read(cx).view().clone();
+        let pull = self.settings.pull;
+        view.update(cx, |view, cx| view.set_pull(pull, cx));
         cx.subscribe_in(&view, window, Self::on_repository).detach();
         self.read_templates(&view, repository.root(), cx);
         let graph_file = self.dirs.graph_file(repository.root());
-        cx.subscribe_in(&session, window, move |this, session, event, window, cx| match event {
-            SessionEvent::Problem(problem) => this.report(problem.clone(), cx),
-            SessionEvent::Told(text) => {
-                this.notices.push(Notice::Told(text.clone()));
-                cx.notify();
-            }
-            SessionEvent::Done { text, entry } => {
-                let (text, entry, session) = (text.clone(), *entry, session.downgrade());
-                this.notices.push(Notice::Done { text, entry, session });
-                cx.notify();
-            }
-            SessionEvent::Graph(filter) => {
-                let (file, filter) = (graph_file.clone(), filter.clone());
-                this.save(move || filter.save(&file), cx);
-            }
-            SessionEvent::InTheWay { trip, files } => {
-                Self::ask_carry(session, trip.clone(), files.clone(), window, cx);
-            }
-            SessionEvent::NotSigned { commit, problem, output } => {
-                Self::tell_not_signed(session, commit.clone(), problem, output.clone(), window, cx);
-            }
+        cx.subscribe_in(&session, window, move |this, session, event, window, cx| {
+            let from = session.downgrade();
+            this.notices.push(match event.clone() {
+                SessionEvent::Problem(problem) => Notice::Problem(problem),
+                SessionEvent::Told(text) => Notice::Told(text),
+                SessionEvent::Attention(text) => Notice::Attention(text),
+                SessionEvent::Done { text, entry } => Notice::Done { text, entry, session: from },
+                SessionEvent::Rejected { branch, remote, commits } => {
+                    let workspace = cx.weak_entity();
+                    Notice::Rejected { branch, remote, commits, session: from, workspace }
+                }
+                SessionEvent::Graph(filter) => {
+                    let file = graph_file.clone();
+                    return this.save(move || filter.save(&file), cx);
+                }
+                SessionEvent::InTheWay { trip, files } => {
+                    return Self::ask_carry(session, trip, files, window, cx);
+                }
+                SessionEvent::NotSigned { commit, problem, output } => {
+                    return Self::tell_not_signed(session, commit, &problem, output, window, cx);
+                }
+            });
+            cx.notify();
         })
         .detach();
         Content::Ready(session)

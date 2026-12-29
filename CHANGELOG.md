@@ -15,6 +15,12 @@
 - A menu with the right button on every branch, tag, stash and commit, and on the local changes (Atlas-022)
 - Says what is only in this computer, what is only on the remote and how far apart the two are, in the panel, in the
   graph and in the status bar (Atlas-022)
+- Fetches, pulls and sends, with the progress in the status bar and a way to stop. Pulls a branch while on another one,
+  or all of them at once, and going back works as with the rest (Atlas-030)
+- When the two sides have commits, joins them with a merge, puts the local ones on top or only goes forward, as Git is
+  configured or as the user picks (Atlas-030)
+- When the server refuses a branch, offers to pull first or to force it, after showing the commits that would leave the
+  server and only while nobody sent anything newer (Atlas-030)
 
 ## 0.3.0 - 2026-12-28
 
