@@ -72,9 +72,9 @@ impl Repository {
     }
 
     /// What a command that answers with paths, with zeros at the end, says.
-    pub(crate) fn paths<const N: usize>(
+    pub(crate) fn paths<'a>(
         &self,
-        arguments: [&str; N],
+        arguments: impl IntoIterator<Item = &'a str>,
     ) -> Result<Vec<PathBuf>, GitError> {
         Ok(parse_paths(&self.run(arguments)?))
     }

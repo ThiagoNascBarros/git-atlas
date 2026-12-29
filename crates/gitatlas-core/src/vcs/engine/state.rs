@@ -91,6 +91,8 @@ pub struct State {
     branches: BTreeMap<String, Vec<String>>,
     pub operation: Option<OperationKind>,
     files: BTreeMap<Name, Option<Copy>>,
+    /// The files of Git about a search for the commit with an error.
+    bisect: BTreeMap<String, String>,
 }
 
 impl State {
@@ -107,6 +109,7 @@ impl State {
             let stashes = scope.spawn(|| read_stashes(repository));
             let branches = scope.spawn(|| read_branches(repository));
             let operation = scope.spawn(|| repository.operation());
+            let bisect = scope.spawn(|| repository.bisect_files());
             Ok::<_, GitError>(Self {
                 head: read_head(repository)?,
                 references: finished(references.join())?,
@@ -115,6 +118,7 @@ impl State {
                 branches: finished(branches.join())?,
                 operation: finished(operation.join())?.map(|operation| operation.kind),
                 files: BTreeMap::new(),
+                bisect: finished(bisect.join())?,
             })
         })?;
         for file in files {
@@ -132,7 +136,12 @@ impl State {
         let is_branch = |(name, _): &(&String, &String)| !name.starts_with(TAGS);
         let branches: BTreeMap<_, _> = self.references.iter().filter(is_branch).collect();
         let all = (&self.head, branches, &self.index, &self.stashes, &self.operation);
-        let digest = Sha256::digest(format!("{all:?}"));
+        let mut all = format!("{all:?}");
+        // Only when there is one: what the journal already has goes on being good.
+        if !self.bisect.is_empty() {
+            all += &format!("{:?}", self.bisect);
+        }
+        let digest = Sha256::digest(all);
         digest.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
@@ -156,6 +165,7 @@ impl State {
             references: differences(&self.references, &after.references),
             index: differences(&self.index, &after.index),
             stashes: Pair::new(&self.stashes, &after.stashes),
+            bisect: differences(&self.bisect, &after.bisect),
             files: files
                 .into_iter()
                 .map(|(name, Pair(before, after))| (name, Pair(before.flatten(), after.flatten())))
@@ -182,7 +192,13 @@ fn read_head(repository: &Repository) -> Result<String, GitError> {
 
 fn read_references(repository: &Repository) -> Result<BTreeMap<String, String>, GitError> {
     let format = "--format=%(refname) %(objectname)";
-    let output = text(&repository.run(["for-each-ref", format, "refs/heads", "refs/tags"])?);
+    let output = text(&repository.run([
+        "for-each-ref",
+        format,
+        "refs/heads",
+        "refs/tags",
+        "refs/bisect",
+    ])?);
     let pairs = output.lines().filter_map(|line| line.split_once(' '));
     Ok(pairs.map(|(name, hash)| (name.to_owned(), hash.to_owned())).collect())
 }
@@ -246,6 +262,8 @@ pub struct Delta {
     files: Differences<Name, Copy>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     branches: Differences<String, Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    bisect: Differences<String, String>,
     /// The files of the work tree went along with the index, except these and the ones in `files`.
     /// Git has what was in them, so they need no copy.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -381,6 +399,12 @@ impl Delta {
             for value in to.iter().flatten() {
                 runner.run(["config", "--local", "--add", name, value])?;
             }
+        }
+        for (name, pair) in &self.bisect {
+            let text = pair.along(direction).1.as_deref();
+            let verb = if text.is_some() { "gravar" } else { "excluir" };
+            runner.note(&format!("{verb} .git/{name}"), text.unwrap_or_default().as_bytes());
+            runner.repository().put_bisect_file(name, text)?;
         }
         Ok(())
     }

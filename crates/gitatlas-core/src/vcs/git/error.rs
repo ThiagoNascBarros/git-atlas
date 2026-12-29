@@ -69,6 +69,12 @@ pub enum GitError {
         "Há uma operação pela metade neste repositório. Termine ou cancele antes de continuar."
     )]
     OperationLeft,
+    /// Among the marks of a bisect.
+    #[error(
+        "O commit bom precisa vir antes do ruim. Se uma das marcas foi engano, desfaça e marque de \
+         novo."
+    )]
+    GoodAfterBad,
     /// The configuration asks for a signature. `output` is what Git said.
     #[error("O commit não foi assinado. {problem}\n{output}")]
     NotSigned { problem: SigningProblem, output: String },
@@ -165,6 +171,7 @@ impl GitError {
             Self::BadBranchName(_) => "bad-branch-name",
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
+            Self::GoodAfterBad => "good-after-bad",
             Self::NotSigned { .. } => "not-signed",
             Self::Cancelled => "cancelled",
             Self::TimedOut => "timed-out",

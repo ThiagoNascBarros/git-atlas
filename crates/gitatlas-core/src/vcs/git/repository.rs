@@ -94,6 +94,7 @@ impl Repository {
         let arguments = ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"];
         let mut status = parse_status(&self.run(arguments)?);
         status.operation = self.operation()?;
+        status.bisect = self.bisect()?;
         Ok(status)
     }
 }

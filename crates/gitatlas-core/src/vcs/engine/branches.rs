@@ -55,7 +55,7 @@ pub(super) struct Changes {
 
 impl Changes {
     /// `target` is the commit to go to. It is relative to what is checked out.
-    fn find(repository: &Repository, target: &str) -> Result<Self, GitError> {
+    pub fn find(repository: &Repository, target: &str) -> Result<Self, GitError> {
         Self::between(repository, &format!("HEAD..{target}"))
     }
 
@@ -177,14 +177,8 @@ impl Engine {
         }
     }
 
-    /// Runs `git checkout` with these arguments, which go to the commit `target`.
-    fn travel(
-        &self,
-        label: String,
-        target: &str,
-        carry: Carry,
-        arguments: &[String],
-    ) -> Result<Entry, GitError> {
+    /// What `carry` can take to this commit. When it cannot take something, tells which files.
+    pub(super) fn changes_to(&self, target: &str, carry: Carry) -> Result<Changes, GitError> {
         let changes = Changes::find(self.repository(), target)?;
         // Putting away does not take what is ignored, and joining cannot join two new files.
         let blocks = match carry {
@@ -198,25 +192,49 @@ impl Engine {
         if !blocks.is_empty() {
             return Err(GitError::ChangesInTheWay(blocks.clone()));
         }
-        let checkout = |runner: &mut Runner<'_>| {
+        Ok(changes)
+    }
+
+    /// Runs `git checkout` with these arguments, which go to the commit `target`.
+    fn travel(
+        &self,
+        label: String,
+        target: &str,
+        carry: Carry,
+        arguments: &[String],
+    ) -> Result<Entry, GitError> {
+        let changes = self.changes_to(target, carry)?;
+        self.carrying(label, changes, &[], carry, |runner| {
             let arguments = arguments.iter().map(String::as_str);
             runner.run(["checkout", "-q"].into_iter().chain(arguments).chain(["--"])).map(|_| ())
-        };
+        })
+    }
+
+    /// Does what goes to another commit, with the changes put where `carry` says. `files` are others
+    /// that it may write over.
+    pub(super) fn carrying(
+        &self,
+        label: String,
+        changes: Changes,
+        files: &[PathBuf],
+        carry: Carry,
+        act: impl FnOnce(&mut Runner<'_>) -> Result<(), GitError>,
+    ) -> Result<Entry, GitError> {
         let message = format!("--message=Antes de {}", lowercase_first(&label));
         match carry {
             Carry::PutAway if !(changes.known.is_empty() && changes.new.is_empty()) => {
-                let files = [changes.known, changes.new].concat();
+                let files = [&changes.known, &changes.new, files].concat();
                 self.perform_moving(label, &files, |runner| {
                     let push = ["stash", "push", "-q", "--include-untracked", &message];
                     runner.run_with_patterns(push)?;
-                    checkout(runner)
+                    act(runner)
                 })
             }
             Carry::Join if !changes.known.is_empty() => {
-                let act = |runner: &mut Runner<'_>| aside(runner, &message, checkout);
-                self.perform_moving(label, &changes.known, act)
+                let files = [&changes.known, files].concat();
+                self.perform_moving(label, &files, |runner| aside(runner, &message, act))
             }
-            _ => self.perform_moving(label, &[], checkout),
+            _ => self.perform_moving(label, files, act),
         }
     }
 }
@@ -242,7 +260,7 @@ pub(super) fn aside(
     runner.run(["stash", "drop", "-q"]).map(|_| ())
 }
 
-fn exists(repository: &Repository, name: &str) -> bool {
+pub(super) fn exists(repository: &Repository, name: &str) -> bool {
     let name = format!("refs/heads/{name}");
     repository.run(["show-ref", "--verify", "--quiet", &name]).is_ok()
 }

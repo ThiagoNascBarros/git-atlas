@@ -3,6 +3,7 @@ use std::{fs, os::unix::fs::PermissionsExt as _, path::Path, thread};
 use super::*;
 use crate::vcs::git::testing::Sandbox;
 
+mod bisect;
 mod branches;
 mod hooks;
 mod remote;

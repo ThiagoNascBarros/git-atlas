@@ -1,6 +1,7 @@
 //! Everything that writes in a repository goes through here: one write at a time, with a journal of
 //! the exact commands and with what it takes to go back.
 
+mod bisect;
 mod branches;
 mod commit;
 mod copies;

@@ -1,6 +1,7 @@
 //! Git, always through the `git` program installed on the system, so that the user's credentials
 //! and configuration apply.
 
+mod bisect;
 mod blame;
 mod diff;
 mod error;
@@ -31,6 +32,7 @@ mod version;
 mod watch;
 mod words;
 
+pub use bisect::{Bisect, BisectStage, Mark};
 pub use blame::{Blame, BlamedCommit, BlamedLine, FileVersion};
 pub use diff::{DiffSource, FileDiff, OnlyChange};
 pub use error::GitError;
