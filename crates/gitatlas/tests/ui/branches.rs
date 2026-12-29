@@ -61,6 +61,7 @@ fn the_signs_tell_what_is_here_and_what_is_on_the_server() {
 fn a_merge_halfway_keeps_everyone_where_they_are() {
     let (mut ui, sandbox, _server) = open();
     sandbox.write(".git/MERGE_HEAD", &sandbox.git(&["rev-parse", "fix/abas"]));
+    ui.wait_until("a faixa do merge aparecer", |ui| ui.shows("Abortar merge"));
     ui.right_click("fix/abas, só aqui");
     ui.click("Mudar para esta branch");
     let reason =
