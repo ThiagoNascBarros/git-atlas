@@ -54,7 +54,7 @@
 - A copy that only missed its files, as when Git LFS is not installed, stays and opens (Atlas-029)
 - The arrows go around the commits as soon as a repository opens (Atlas-029)
 - Looks for news in the servers every 5 or 15 minutes, or never. It never asks for a password, gives way to what the
-  user asks for and stops when the server refuses it (Atlas-033)
+  user asks for and stops when the server refuses it, without stopping the other servers (Atlas-033)
 - Compares two branches, tags or commits, or a commit with the files as they are now: the commits that only one side has
   and the files that are different, one click away from the lines (Atlas-027)
 - Git Flow from the toolbar and from the menu of a branch: starts features, releases and hotfixes with the next number
