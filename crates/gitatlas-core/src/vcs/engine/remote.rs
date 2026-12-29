@@ -69,9 +69,12 @@ impl Engine {
         }
         let is_only = all.len() == 1;
         let takes_part = |name: &String| {
-            let key = format!("remote.{name}.skipFetchAll");
-            let value = self.repository().run(["config", "--get", "--type=bool", &key]);
-            !value.is_ok_and(|value| value.trim_ascii() == b"true")
+            // The second one is how it was called before, and Git still takes it.
+            !["skipFetchAll", "skipDefaultUpdate"].iter().any(|key| {
+                let key = format!("remote.{name}.{key}");
+                let value = self.repository().run(["config", "--get", "--type=bool", &key]);
+                value.is_ok_and(|value| value.trim_ascii() == b"true")
+            })
         };
         Ok((all.into_iter().filter(takes_part).collect(), is_only))
     }
@@ -375,7 +378,10 @@ fn move_forward(runner: &mut Runner<'_>, branches: &[&Forward]) -> Result<(), Gi
 
 /// With conflicts, it stops for the user to solve them.
 fn merge(runner: &mut Runner<'_>, how: &str, target: &str) -> Result<(), GitError> {
-    let mut merge = vec!["-c", "merge.autoStash=false", "merge", "-q", "--no-edit", how];
+    // The message already has the list of commits, for who wants it.
+    let quiet = ["-c", "merge.autoStash=false", "-c", "merge.log=false"];
+    let mut merge = quiet.to_vec();
+    merge.extend(["merge", "-q", "--no-edit", how]);
     let message;
     // Only going forward makes no commit.
     if how != "--ff-only" {
