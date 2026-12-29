@@ -9,7 +9,7 @@ use gpui_kit::{
 
 use super::{
     HALF_GAP, RepositoryEvent, RepositoryView,
-    menu::{build, to_merge},
+    menu::{Request, build, to_merge},
 };
 use crate::{
     assets::AppIcon,
@@ -48,6 +48,13 @@ impl RepositoryView {
             .child(self.render_branch(narrow, cx))
             .child(self.render_merge(narrow, cx))
             .child(
+                tool("tag", AppIcon::Tag, "Tag", !narrow)
+                    .disabled(self.read_only.is_some() || !self.has_commits(cx))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(RepositoryEvent::Ask(Request::CreateTag(None)));
+                    })),
+            )
+            .child(
                 tool("stash", AppIcon::Archive, "Guardar", !narrow)
                     .disabled(!self.can_put_away())
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Stash))),
@@ -71,6 +78,10 @@ impl RepositoryView {
                     .moving()
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Settings))),
             )
+    }
+
+    fn has_commits(&self, cx: &App) -> bool {
+        self.references.read(cx).references().head.is_some()
     }
 
     /// The button that shows what can be joined with the branch that is checked out.

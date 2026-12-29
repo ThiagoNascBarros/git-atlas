@@ -15,5 +15,6 @@ pub mod start;
 pub mod stash_form;
 pub mod switch_form;
 pub mod tabs;
+pub mod tag_form;
 pub mod templates_form;
 pub mod widgets;
