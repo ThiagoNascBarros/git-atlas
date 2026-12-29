@@ -78,6 +78,8 @@ pub struct RepositorySession {
     reading_diff: Task<()>,
     reading_blame: Task<()>,
     reading_revisions: Task<()>,
+    /// Apart from the one of the file, that is read again whenever the folder changes.
+    reading_lines: Task<()>,
     reading_ways_back: Task<()>,
     /// Dropping it stops the search.
     searching: Task<()>,
@@ -194,6 +196,7 @@ impl RepositorySession {
             reading_diff: Task::ready(()),
             reading_blame: Task::ready(()),
             reading_revisions: Task::ready(()),
+            reading_lines: Task::ready(()),
             reading_ways_back: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,

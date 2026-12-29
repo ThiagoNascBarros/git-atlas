@@ -131,7 +131,8 @@ fn some_lines_have_a_history_of_their_own() {
     // It only moved the file: these lines stayed the same.
     assert!(!ui.shows("Revisão: Separa as abas da janela, Era src/window/tabs.rs"));
     // The first comes open, with only these lines.
-    assert!(diff(&mut ui).contains("+        let tab") && !diff(&mut ui).contains("pub struct"));
+    let patch = diff(&mut ui);
+    assert!(patch.contains("+        let tab") && !patch.contains("Option<usize>"), "{patch}");
     ui.shot("arquivo-linhas");
     ui.click("Ver o histórico do arquivo todo");
     assert!(ui.shows("Revisão: Separa as abas da janela, Era src/window/tabs.rs"));
