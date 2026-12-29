@@ -4,13 +4,19 @@ use std::{
     collections::HashSet,
     fs::{self, File},
     io::{self, Write as _},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{super::git::GitError, copies::Copies, runner::Command, state::Delta};
+use super::{
+    super::git::GitError,
+    copies::Copies,
+    operation::Started,
+    runner::Command,
+    state::{Delta, State},
+};
 use crate::support::fs::write_atomic;
 
 /// When there are more than the first number, only the second one stays.
@@ -47,6 +53,13 @@ pub struct Entry {
     pub label: String,
     pub commands: Vec<Command>,
     pub can_undo: bool,
+    /// It is the end of an operation: also takes the place of the entries since this one, which are
+    /// the middle of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) since: Option<u64>,
+    /// Why Git stopped in the middle, when it was not for a conflict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<Failure>,
     pub(super) before: String,
@@ -57,14 +70,31 @@ pub struct Entry {
 #[derive(Debug)]
 pub struct Journal {
     file: PathBuf,
+    /// About the operation that is halfway.
+    started: PathBuf,
     entries: Vec<Entry>,
     /// The size of the file when it was read, to know if another window wrote in it.
     size: Option<u64>,
 }
 
 impl Journal {
-    pub fn new(file: PathBuf) -> Self {
-        Self { file, entries: Vec::new(), size: None }
+    pub fn new(folder: &Path) -> Self {
+        let (file, started) = (folder.join("journal.jsonl"), folder.join("operation.json"));
+        Self { file, started, entries: Vec::new(), size: None }
+    }
+
+    /// The operation that this app saw starting or going on. It may be over by now.
+    pub fn started(&self) -> Option<Started> {
+        serde_json::from_slice(&fs::read(&self.started).ok()?).ok()
+    }
+
+    pub fn start(&self, started: &Started) -> io::Result<()> {
+        write_atomic(&self.started, &serde_json::to_vec(started)?)
+    }
+
+    pub fn end(&self) {
+        // One left behind is not taken for another operation.
+        fs::remove_file(&self.started).ok();
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -97,7 +127,10 @@ impl Journal {
             let text = lines?.concat();
             write_atomic(&self.file, &text)?;
             let copies_of = |entry| Entry::copies(entry).collect::<Vec<_>>();
-            let needed: HashSet<&str> = self.entries.iter().flat_map(copies_of).collect();
+            let mut needed: HashSet<&str> = self.entries.iter().flat_map(copies_of).collect();
+            let started = self.started();
+            let before = started.as_ref().and_then(|it| it.before.as_ref());
+            needed.extend(before.into_iter().flat_map(State::copies));
             copies.clean(&needed);
         } else if let Some(entry) = self.entries.last() {
             let mut file = File::options().create(true).append(true).open(&self.file)?;
@@ -117,6 +150,9 @@ impl Journal {
     pub fn stacks(&self) -> (Vec<&Entry>, Vec<&Entry>) {
         let (mut undo, mut redo) = (Vec::<&Entry>::new(), Vec::<&Entry>::new());
         for entry in self.entries.iter().filter(|entry| entry.error.is_none()) {
+            if let Some(since) = entry.since {
+                while undo.pop_if(|it| it.id >= since).is_some() {}
+            }
             match entry.kind {
                 EntryKind::Do if entry.delta.is_empty() => {}
                 EntryKind::Do => {
@@ -132,6 +168,11 @@ impl Journal {
 }
 
 impl Entry {
+    /// What had stopped halfway is over.
+    pub fn ends_operation(&self) -> bool {
+        self.since.is_some()
+    }
+
     fn copies(&self) -> impl Iterator<Item = &str> {
         self.delta.copies().map(|copy| copy.content.as_str())
     }

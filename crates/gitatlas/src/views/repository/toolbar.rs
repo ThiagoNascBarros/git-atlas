@@ -1,14 +1,17 @@
 //! What can be done with the repository. A button only shows once it does something.
 
 use gpui_kit::{
-    Anchor, Context, IntoElement, ParentElement as _, Styled as _,
-    component::{Disableable as _, h_flex, popover::Popover},
+    Anchor, AnyElement, App, Context, IntoElement, ParentElement as _, Styled as _,
+    component::{Disableable as _, h_flex, menu::DropdownMenu as _, popover::Popover},
     div,
     prelude::FluentBuilder as _,
     px,
 };
 
-use super::{HALF_GAP, RepositoryEvent, RepositoryView};
+use super::{
+    HALF_GAP, RepositoryEvent, RepositoryView,
+    menu::{Request, build, to_merge},
+};
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
@@ -49,6 +52,14 @@ impl RepositoryView {
             .child(self.render_server_tools(narrow, cx))
             .child(separator())
             .child(self.render_branch(narrow, cx))
+            .child(self.render_merge(narrow, cx))
+            .child(
+                tool("tag", AppIcon::Tag, "Tag", !narrow)
+                    .disabled(self.read_only.is_some() || !self.has_commits(cx))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(RepositoryEvent::Ask(Request::CreateTag(None)));
+                    })),
+            )
             .child(
                 tool("stash", AppIcon::Archive, "Guardar", !narrow)
                     .disabled(!self.can_put_away())
@@ -56,6 +67,7 @@ impl RepositoryView {
             )
             .child(
                 icon_button("journal", AppIcon::History, "Diário de operações")
+                    .moving()
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Journal))),
             )
             .child(div().flex_1())
@@ -69,8 +81,35 @@ impl RepositoryView {
             )
             .child(
                 icon_button("settings", AppIcon::Settings, "Configurações")
+                    .moving()
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Settings))),
             )
+    }
+
+    fn has_commits(&self, cx: &App) -> bool {
+        self.references.read(cx).references().head.is_some()
+    }
+
+    /// The button that shows what can be joined with the branch that is checked out.
+    fn render_merge(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+        let references = self.references.read(cx).references();
+        let into = references.current().map(|branch| branch.name.clone()).unwrap_or_default();
+        let groups = to_merge(references, &into);
+        let button = tool("merge", AppIcon::Merge, "Mesclar", !narrow)
+            .style(|button| button.accessibility_label("Escolher o que mesclar"));
+        if self.read_only.is_some() || into.is_empty() || groups.is_empty() {
+            return button.disabled(true).into_any_element();
+        }
+        let this = cx.weak_entity();
+        let menu = button.dropdown_menu(move |menu, window, cx| {
+            let this = this.clone();
+            let ask = move |request, cx: &mut App| {
+                this.update(cx, |_, cx| cx.emit(RepositoryEvent::Ask(request))).ok();
+            };
+            let menu = menu.label(format!("Mesclar em {into}")).scrollable(true);
+            build(menu, &groups, false, ask, window, cx)
+        });
+        menu.into_any_element()
     }
 
     /// The button and, while it is open, the form of a new branch.

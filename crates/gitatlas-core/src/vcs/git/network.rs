@@ -158,6 +158,10 @@ impl Network {
             running.stopped
         });
         match (status?.success(), stopped) {
+            // For Git that is not a failure.
+            (true, _) if said.iter().any(|it| it.contains("deleting a non-existent ref")) => {
+                Err(GitError::AlreadyGone)
+            }
             (true, _) => Ok(()),
             (false, Some(Reason::Cancelled)) => Err(GitError::Cancelled),
             (false, Some(Reason::Silent)) => Err(GitError::TimedOut),

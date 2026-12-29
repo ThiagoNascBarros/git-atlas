@@ -109,9 +109,10 @@ impl Online {
             },
             Self::PullAndPush(branch) => {
                 let pulled = engine.pull(network, branch, mode(branch))?;
-                match pulled.conflicts {
-                    0 => Outcome::PulledAndSent(pulled, engine.push(network, branch, None)?),
-                    _ => Outcome::Pulled(pulled),
+                let stopped = pulled.entry.as_ref().is_some_and(|entry| entry.notice.is_some());
+                match pulled.conflicts > 0 || stopped {
+                    true => Outcome::Pulled(pulled),
+                    false => Outcome::PulledAndSent(pulled, engine.push(network, branch, None)?),
                 }
             }
             Self::ForcePush(branch, over) => {
@@ -266,8 +267,13 @@ impl RepositorySession {
             (Some(Err(error)), _) => report(&error, cx),
             (Some(Ok(Outcome::Pulled(pulled))), _) => {
                 let text = told(&pulled, branch, current.as_deref()).into();
+                let notice = pulled.entry.as_ref().and_then(|entry| entry.notice.clone());
                 let entry = pulled.entry.filter(|entry| entry.can_undo);
                 cx.emit(match entry {
+                    // It stopped halfway, and not for a conflict.
+                    None if notice.is_some() => {
+                        SessionEvent::Problem(notice.unwrap_or_default().into())
+                    }
                     _ if pulled.conflicts > 0 => SessionEvent::Attention(text),
                     Some(entry) => SessionEvent::Done { text, entry: entry.id },
                     None => SessionEvent::Told(text),

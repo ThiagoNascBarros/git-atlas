@@ -62,6 +62,8 @@ app_icons! {
     History => "history",
     Info => "info",
     List => "text-bullet-list",
+    Paste => "clipboard-paste",
+    Pause => "pause",
     Merge => "merge",
     Moon => "weather-moon",
     Person => "person",
@@ -69,6 +71,7 @@ app_icons! {
     PinOff => "pin-off",
     Redo => "arrow-redo",
     Rename => "rename",
+    Save => "save",
     Search => "search",
     Settings => "settings",
     SplitHorizontal => "split-horizontal",
@@ -79,6 +82,7 @@ app_icons! {
     Undo => "arrow-undo",
     Warning => "warning",
     Whitespace => "text-paragraph",
+    Wrench => "wrench",
 }
 
 /// GitAtlas's files and, where they are missing, the ones the kit's components use.

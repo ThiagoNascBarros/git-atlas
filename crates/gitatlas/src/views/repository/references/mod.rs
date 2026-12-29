@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use gitatlas_core::{config::ClosedGroups, vcs::git::References};
 use gpui_kit::{
-    AnyElement, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     ParentElement as _, Render, Role, ScrollStrategy, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, UniformListScrollHandle,
@@ -14,21 +14,24 @@ use gpui_kit::{
     component::{
         Icon, StyledExt as _, h_flex,
         input::{Input, InputEvent, InputState},
-        menu::ContextMenuExt as _,
+        menu::{ContextMenuExt as _, ShowContextMenu},
         scroll::ScrollableElement as _,
         tooltip::Tooltip,
         v_flex,
     },
-    div,
+    div, point,
     prelude::FluentBuilder as _,
     px, uniform_list,
 };
 
 use self::rows::{Group, Item, Key, Row, Sign, rows};
-use super::menu::{self, Request, Shortcut};
+use super::{
+    drag::with_drag,
+    menu::{self, Around, Menu, Request, Shortcut},
+};
 use crate::{
     assets::AppIcon,
-    theme::{colors, ui},
+    theme::{colors, ui, ui_px},
     views::widgets::empty,
 };
 
@@ -47,7 +50,7 @@ pub struct ReferencesView {
     references: References,
     closed: ClosedGroups,
     rows: Vec<Row>,
-    is_read_only: bool,
+    around: Around,
     selected: Option<Key>,
     /// The tooltip of a row would be over its menu.
     has_menu: bool,
@@ -65,7 +68,7 @@ impl ReferencesView {
             references: References::default(),
             closed,
             rows: rows(&References::default(), closed, ""),
-            is_read_only: false,
+            around: Around::default(),
             selected: None,
             has_menu: false,
             query: None,
@@ -75,7 +78,7 @@ impl ReferencesView {
     }
 
     pub fn set_read_only(&mut self, is_read_only: bool, cx: &mut Context<Self>) {
-        self.is_read_only = is_read_only;
+        self.around.is_read_only = is_read_only;
         cx.notify();
     }
 
@@ -85,6 +88,7 @@ impl ReferencesView {
 
     pub fn set(&mut self, references: References, cx: &mut Context<Self>) {
         if references != self.references {
+            self.around.set_references(&references);
             self.references = references;
             self.update_rows(cx);
         }
@@ -133,12 +137,29 @@ impl ReferencesView {
         let Some(Row::Item(_, item)) = self.selected_row().map(|at| &self.rows[at]) else {
             return false;
         };
-        let request = menu::request_for(shortcut, &item.target, self.is_read_only, cx);
+        let request = menu::request_for(shortcut, &item.target, &self.around, cx);
         let is_done = request.is_some();
         if let Some(request) = request {
             cx.emit(ReferencesEvent::Ask(request));
         }
         is_done
+    }
+
+    /// The menu of the selected row, under it, as a right click would show.
+    fn open_menu(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.selected_row() else { return };
+        let Row::Item(_, item) = &self.rows[at] else { return };
+        let groups = menu::items(&item.target, &self.around);
+        if groups.is_empty() {
+            return;
+        }
+        let list = self.scroll.0.borrow().base_handle.clone();
+        let bounds = list.bounds();
+        let below = ui_px(ROW, cx) * (at + 1) as f32 + list.offset().y;
+        let at = point(bounds.left() + ui_px(28., cx), bounds.top() + below);
+        let menu = Menu { title: None, groups, at, keys: true };
+        self.has_menu = true;
+        cx.emit(ReferencesEvent::Ask(Request::Open(menu)));
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -299,20 +320,29 @@ impl ReferencesView {
                     .text_size(ui(12.))
                     .text_color(if item.is_current { colors.info_text } else { colors.secondary })
                     .children(signs(item.sign)),
-            )
-            .test_support();
-        let groups = menu::items(&item.target, self.is_read_only);
+            );
+        let groups = menu::items(&item.target, &self.around);
         if groups.is_empty() {
-            return row.into_any_element();
+            return row.test_support().into_any_element();
         }
         let this = cx.weak_entity();
-        row.context_menu(move |it, _, _| {
-            let this = this.clone();
-            menu::build(it, &groups, true, move |request, cx| {
-                this.update(cx, |_, cx| cx.emit(ReferencesEvent::Ask(request))).ok();
+        let ask = move |request, cx: &mut App| {
+            this.update(cx, |this, cx| {
+                // The tooltip of the row would be over the menu that comes.
+                this.has_menu |= matches!(request, Request::Drop { .. });
+                cx.emit(ReferencesEvent::Ask(request));
             })
-        })
-        .into_any_element()
+            .ok();
+        };
+        let row = match self.around.is_read_only {
+            true => row,
+            false => with_drag(row, &item.target, ask.clone()),
+        };
+        row.test_support()
+            .context_menu(move |it, window, cx| {
+                menu::build(it, &groups, true, ask.clone(), window, cx)
+            })
+            .into_any_element()
     }
 
     /// The field that filters, made the first time.
@@ -400,6 +430,7 @@ impl Render for ReferencesView {
                     .track_focus(&self.focus_handle)
                     .tab_index(0)
                     .on_key_down(cx.listener(Self::on_key))
+                    .on_action(cx.listener(|this, _: &ShowContextMenu, _, cx| this.open_menu(cx)))
                     .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                         this.has_menu = event.button == MouseButton::Right;
                         cx.notify();
