@@ -35,6 +35,8 @@ pub struct Leaving {
     pub files: Vec<Change>,
     /// Commits made there that no branch or tag has.
     pub lonely: usize,
+    /// What Git ignores there, for who has to be told: with a folder in place of all that is in it.
+    pub ignored: Vec<PathBuf>,
 }
 
 impl Worktree {
@@ -120,7 +122,7 @@ impl Repository {
             false => self.at(&worktree.path).leaving_here(None),
             true => {
                 let head = worktree.head.as_deref().filter(|_| worktree.branch.is_none());
-                Ok(Leaving { files: Vec::new(), lonely: self.lonely(head, None)? })
+                Ok(Leaving { lonely: self.lonely(head, None)?, ..Leaving::default() })
             }
         }
     }
@@ -133,7 +135,7 @@ impl Repository {
         let mut files = [status.conflicts, status.staged, status.changes].concat();
         files.sort_by(|a, b| a.path.cmp(&b.path));
         files.dedup_by(|a, b| a.path == b.path);
-        Ok(Leaving { files, lonely })
+        Ok(Leaving { files, lonely, ignored: Vec::new() })
     }
 
     /// How many commits only this one has.

@@ -5,7 +5,7 @@ use std::{
     ffi::OsStr,
     fs, io,
     os::unix::ffi::OsStrExt as _,
-    path::PathBuf,
+    path::{Path, PathBuf},
     thread,
 };
 
@@ -16,6 +16,7 @@ use super::{
     super::git::{GitError, OperationKind, Repository, UNDO},
     copies::{Copies, Copy, look, remove_empty_folders},
     runner::Runner,
+    submodules::Inner,
     worktrees::NewWorktree,
 };
 
@@ -168,6 +169,7 @@ impl State {
             stashes: Pair::new(&self.stashes, &after.stashes),
             bisect: differences(&self.bisect, &after.bisect),
             worktree: None,
+            inner: None,
             files: files
                 .into_iter()
                 .map(|(name, Pair(before, after))| (name, Pair(before.flatten(), after.flatten())))
@@ -269,6 +271,9 @@ pub struct Delta {
     /// The folder that came along with a new branch, and the branch.
     #[serde(skip_serializing_if = "Option::is_none")]
     worktree: Option<(Name, String)>,
+    /// The submodule that came or left with its folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inner: Option<(Name, Inner)>,
     /// The files of the work tree went along with the index, except these and the ones in `files`.
     /// Git has what was in them, so they need no copy.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -287,6 +292,25 @@ impl Delta {
 
     pub fn add_worktree(&mut self, new: Option<NewWorktree>) {
         self.worktree = new.map(|new| (Name::new(new.folder.as_os_str().as_bytes()), new.branch));
+    }
+
+    pub fn add_inner(&mut self, inner: Option<(PathBuf, Inner)>) {
+        self.inner = inner.map(|(path, it)| (Name::new(path.as_os_str().as_bytes()), it));
+    }
+
+    /// Where the submodule is, how it was there, and whether it leaves.
+    pub fn inner(&self, direction: Direction) -> Option<(PathBuf, &Inner, bool)> {
+        let (name, inner) = self.inner.as_ref()?;
+        let (_, pair) = self.index.iter().find(|(it, _)| it == name)?;
+        Some((OsStr::from_bytes(name.bytes()).into(), inner, !is_inner(pair.along(direction).1)))
+    }
+
+    /// Nothing changed but these files.
+    pub fn is_only_of(&self, paths: &[&Path]) -> bool {
+        let is_one = |name: &Name| paths.iter().any(|it| it.as_os_str().as_bytes() == name.bytes());
+        let files = self.files.iter().map(|(name, _)| name);
+        let rest = Self { index: Vec::new(), files: Vec::new(), ..self.clone() };
+        rest.is_empty() && self.index.iter().map(|(name, _)| name).chain(files).all(is_one)
     }
 
     pub fn worktree(&self) -> Option<(PathBuf, &str)> {
@@ -369,6 +393,7 @@ impl Delta {
     ) -> Result<(), GitError> {
         self.check_objects(direction, runner.repository(), copies)?;
         self.leave_worktree(direction, runner)?;
+        self.leave_inner(direction, runner)?;
         let root = runner.repository().root();
         // First the ones that leave: one of them may be where a folder has to be.
         for (name, _, _) in self.moved(direction).filter(|(_, _, stays)| !stays) {
@@ -439,7 +464,7 @@ impl Delta {
             runner.note(&format!("{verb} .git/{name}"), text.unwrap_or_default().as_bytes());
             runner.repository().put_bisect_file(name, text)?;
         }
-        Ok(())
+        self.bring_inner(direction, runner)
     }
 
     fn apply_references(

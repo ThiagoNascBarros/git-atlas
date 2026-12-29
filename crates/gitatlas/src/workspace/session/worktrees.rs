@@ -77,11 +77,7 @@ impl RepositorySession {
             act,
             move |_, result, cx| match result {
                 Ok(entry) => {
-                    let text = text.into();
-                    cx.emit(match entry.has_way_back() {
-                        true => SessionEvent::Done { text, entry: entry.id },
-                        false => SessionEvent::Told(text),
-                    });
+                    cx.emit(SessionEvent::done(text, Some(&entry)));
                     then(None, cx);
                 }
                 Err(error) => then(Some(error.to_string()), cx),

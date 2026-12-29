@@ -22,7 +22,7 @@ use std::{
 use gitatlas_core::{
     config::{GraphFilter, Layout},
     vcs::{
-        engine::{Engine, NewCommit},
+        engine::{Engine, Entry, NewCommit},
         git::{
             Cancel, Change, ChangeKind, Changed, DiffSource, GitError, Repository, SigningProblem,
             Status, Watcher,
@@ -72,6 +72,17 @@ pub enum SessionEvent {
     NotSigned { commit: NewCommit, problem: SigningProblem, output: String },
     /// A hook said no to the commit.
     HookRefused { commit: NewCommit, hook: String, code: i32, output: String },
+}
+
+impl SessionEvent {
+    /// Offers to take it back only when there is a way.
+    fn done(text: String, entry: Option<&Entry>) -> Self {
+        let text = text.into();
+        match entry.filter(|entry| entry.has_way_back()) {
+            Some(entry) => Self::Done { text, entry: entry.id },
+            None => Self::Told(text),
+        }
+    }
 }
 
 pub struct RepositorySession {

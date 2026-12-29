@@ -104,6 +104,7 @@ impl Engine {
             let after = State::read(&self.repository, files, copies)?;
             let mut delta = before.delta(&after, moves);
             delta.add_worktree(runner.worktree.take());
+            delta.add_inner(runner.inner.take());
             let kind = EntryKind::Do;
             let mut entry = Entry {
                 id: journal.next_id(),
@@ -143,27 +144,25 @@ impl Engine {
         label: &str,
         arguments: &[impl AsRef<OsStr>],
     ) -> Result<(), GitError> {
-        self.check_can_write()?;
-        let mut git = self.repository.command();
-        git.args(arguments);
-        let result = network.run(&git);
-        let error = result.as_ref().err().map(Failure::from);
+        let (command, result) = self.talk(network, arguments)?;
         self.alone(|journal, copies| {
-            let entry = Entry {
-                id: journal.next_id(),
-                time: Timestamp::now(),
-                kind: EntryKind::Do,
-                label: label.to_owned(),
-                commands: vec![Command::from(&git)],
-                can_undo: false,
-                error,
-                before: String::new(),
-                after: String::new(),
-                delta: Default::default(),
-            };
+            let label = label.to_owned();
+            let entry = Entry::without_way_back(journal.next_id(), label, command, &result);
             Ok(journal.add(entry, copies)?)
         })?;
         result
+    }
+
+    /// Only runs it. The journal is for who asked.
+    fn talk(
+        &self,
+        network: &Network,
+        arguments: &[impl AsRef<OsStr>],
+    ) -> Result<(Command, Result<(), GitError>), GitError> {
+        self.check_can_write()?;
+        let mut git = self.repository.command();
+        git.args(arguments);
+        Ok((Command::from(&git), network.run(&git)))
     }
 
     /// What `undo` would take back.
@@ -209,6 +208,7 @@ impl Engine {
                 return Err(GitError::ChangedOutside(target.label));
             }
             let leaves = self.check_worktree(&target.delta, direction)?;
+            self.check_inner(&target.delta, direction)?;
             for branch in target.delta.branches(direction).filter(|it| Some(*it) != leaves) {
                 self.check_not_open(branch)?;
             }

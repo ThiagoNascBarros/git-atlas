@@ -132,6 +132,27 @@ impl Journal {
 }
 
 impl Entry {
+    /// What talked to a server.
+    pub(super) fn without_way_back(
+        id: u64,
+        label: String,
+        command: Command,
+        result: &Result<(), GitError>,
+    ) -> Self {
+        Self {
+            id,
+            time: Timestamp::now(),
+            kind: EntryKind::Do,
+            label,
+            commands: vec![command],
+            can_undo: false,
+            error: result.as_ref().err().map(Failure::from),
+            before: String::new(),
+            after: String::new(),
+            delta: Delta::default(),
+        }
+    }
+
     /// `undo` has something to take back.
     pub fn has_way_back(&self) -> bool {
         self.can_undo && !self.delta.is_empty()

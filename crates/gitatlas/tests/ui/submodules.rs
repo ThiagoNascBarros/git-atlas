@@ -148,6 +148,10 @@ fn adds_the_first_one() {
     ui.wait_until("the end", |ui| !ui.shows("Pasta no projeto"));
     assert!(ui.shows("vendor/temas está pronto para o próximo commit."));
     assert_eq!(sandbox.git(&["status", "--porcelain"]), "A  .gitmodules\nA  vendor/temas\n");
+    ui.click("Desfazer isto");
+    ui.wait_until("the way back", |ui| !ui.shows("Submódulos, 1"));
+    assert!(!sandbox.path().join("vendor/temas").exists());
+    assert_eq!(sandbox.git(&["status", "--porcelain"]), "");
 }
 
 #[test]
@@ -175,7 +179,8 @@ fn a_clean_one_leaves_at_once_and_comes_back() {
     assert!(!sandbox.path().join("vendor/temas").exists());
     assert!(!ui.shows("No commit que o projeto usa"), "the panel is not about it any more");
     ui.press("ctrl-z");
-    ui.wait_until("the way back", |ui| ui.shows("vendor/temas, não iniciado"));
+    ui.wait_until("the way back", |ui| ui.shows(row));
+    assert!(sandbox.path().join("vendor/temas/lupa.svg").exists());
 }
 
 #[test]
@@ -193,6 +198,31 @@ fn asks_before_losing_what_is_in_one() {
     ui.click("Remover e perder as alterações");
     ui.wait_until("the end", |ui| ui.shows("Submódulos, 2"));
     assert!(!ui.shows("Remover vendor/icones?"));
+}
+
+#[test]
+fn asks_before_losing_what_git_ignores_in_one() {
+    let (sandbox, _library) = with_three();
+    let folder = sandbox.path().join("vendor/temas");
+    let ignored = sandbox.path().join(".git/modules/vendor/temas/info/exclude");
+    fs::write(ignored, "saida/\nsegredo.env\n").unwrap();
+    fs::write(folder.join("segredo.env"), "senha\n").unwrap();
+    fs::create_dir(folder.join("saida")).unwrap();
+    fs::write(folder.join("saida/tema.css"), "a {}\n").unwrap();
+    let mut ui = open(sandbox.path());
+    let row = "vendor/temas, no commit do projeto";
+    ui.wait_until("the submodules", |ui| ui.shows(row));
+    ui.click(row);
+    ui.press("delete");
+    ui.wait_until("the question", |ui| ui.shows("Remover vendor/temas?"));
+    assert!(ui.shows("2 itens que o Git ignora vão se perder"));
+    assert!(ui.shows("Ignorado saida") && ui.shows("Ignorado segredo.env"));
+    assert!(ui.shows("Isto não dá para desfazer."));
+    assert!(folder.join("segredo.env").exists());
+    ui.shot("remover-submodulo-ignorados");
+    ui.click("Remover e perder os arquivos");
+    ui.wait_until("the end", |ui| ui.shows("Submódulos, 2"));
+    assert!(!folder.exists());
 }
 
 #[test]
