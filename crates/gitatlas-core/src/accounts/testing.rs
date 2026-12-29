@@ -22,7 +22,7 @@ fn write(file: &Path, text: &str) {
     // Replaced instead of written over, as the one before may be running.
     fs::remove_file(file).ok();
     fs::write(file, text).unwrap();
-    fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 /// Makes `ssh` be this shell script.

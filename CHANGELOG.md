@@ -9,12 +9,38 @@
 - A menu with the right button on every branch, tag, stash and commit, and on the local changes (Atlas-022)
 - Says what is only in this computer, what is only on the remote and how far apart the two are, in the panel, in the
   graph and in the status bar (Atlas-022)
+- A new commit panel: only what was not committed yet, the size of the title and of the description always in sight and
+  with a limit, the types of Conventional Commits explained, and what is needed now and then in a menu of tools
+  (Atlas-078)
+- The message of a commit in its own box, with who helped beside the author and the rest under "Mais detalhes", and
+  always a way back to what was not committed (Atlas-078)
+- Icons only move in the toolbar (Atlas-078)
+- Solves conflicts with the two sides, the base and the result on screen: by block, by line or writing. What was solved
+  in part is kept for later without touching the repository, and files deleted on one side or that are not text are a
+  choice of the whole file (Atlas-034)
+- Goes on with a merge, a rebase, a cherry-pick or a revert that stopped, also when it started in the terminal: a strip
+  tells the operation and the step, with buttons to go on, skip the commit or abort. What started here is undone in a
+  single go once it ends (Atlas-035)
+- Messages show up at the bottom of the window, away from the buttons (Atlas-035)
+- Joins a branch with another from its menu: says which files will have conflicts before anything changes, and makes a
+  merge commit, a single commit or only moves forward (Atlas-023)
+- A branch dragged over another opens a menu with what can be done with the two: join them or only move forward. The same
+  is in the menu of each branch, in the new "Mesclar" button and on the keyboard, where Shift+F10 opens the menu of the
+  selected row (Atlas-024)
+- Applies commits to the branch and reverts them, one or several chosen with Ctrl or Shift. What would change nothing is
+  left out, and conflicts are solved as in a merge (Atlas-025)
+- Takes the branch back to a commit: the commits after it are ready again, become changes or leave the files too, which
+  asks first and can be undone (Atlas-025)
+- Makes tags, with or without a message, from any commit, the toolbar or Ctrl+Shift+T. Sends them to the server and
+  deletes them here and there (Atlas-026)
 - Fetches, pulls and sends, with the progress in the status bar and a way to stop. Pulls a branch while on another one,
   or all of them at once, and going back works as with the rest (Atlas-030)
 - When the two sides have commits, joins them with a merge, puts the local ones on top or only goes forward, as Git is
   configured or as the user picks (Atlas-030)
 - When the server refuses a branch, offers to pull first or to force it, after showing the commits that would leave the
   server and only while nobody sent anything newer (Atlas-030)
+- Enter in the message of a stash puts the changes away also with "Reduzir movimento" on. Before, it only closed the
+  window (Atlas-030)
 - Asks for the user and the password or token, for the passphrase of an SSH key and whether to trust a new server, in a
   window of its own. What is typed only goes to Git or SSH, and Git keeps a password only when asked to (Atlas-031)
 - Clones a repository, with the progress and a way to stop, all of it or only the last commits, and creates one with the
@@ -26,6 +52,11 @@
 - Accounts of GitHub, GitLab and Bitbucket by SSH: creates the key, helps to send the public part, shows what changes in
   `~/.ssh/config` and keeps a copy of it, and tests the connection. The key can be changed and the account disconnected.
   The private key never leaves the computer (Atlas-076)
+- Compares two branches, tags or commits, or a commit with the files as they are now: the commits that only one side has
+  and the files that are different, one click away from the lines (Atlas-027)
+- Git Flow from the toolbar and from the menu of a branch: starts features, releases and hotfixes with the next number
+  already written, and finishes them with every step in sight, the tag of the version included. All of it is undone in a
+  single go. The names are the ones of the `git-flow` tool and can be changed (Atlas-028)
 
 ## 0.3.0 - 2026-12-28
 

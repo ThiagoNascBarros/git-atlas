@@ -40,6 +40,17 @@ pub struct Ui {
     dir: tempfile::TempDir,
 }
 
+/// What still runs in the window would go on watching its repositories until all the tests end, and
+/// the system only lets a program watch so many.
+impl Drop for Ui {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.workspace.clone().update(&mut self.cx, |workspace, cx| workspace.close_all(cx));
+            self.cx.run_until_parked();
+        }
+    }
+}
+
 #[allow(dead_code, reason = "helpers for the tests to come")]
 impl Ui {
     pub fn new() -> Self {
@@ -62,8 +73,8 @@ impl Ui {
     /// Closes the window and opens another, as if the app had been closed and opened again.
     pub fn reopen(mut self) -> Self {
         self.settle();
-        let Self { cx, dir, .. } = self;
-        drop(cx);
+        let dir = std::mem::replace(&mut self.dir, tempfile::tempdir().unwrap());
+        drop(self);
         Self::open(dir, Git::default(), WIDTH)
     }
 
@@ -107,6 +118,8 @@ impl Ui {
             .unwrap();
         let mut ui =
             Self { cx, window: window.into(), workspace: workspace.unwrap(), dirs, shots, dir };
+        // It goes by the clock of the computer: a click would land where a message was, on its way in.
+        ui.with(|_, cx| cx.set_reduce_motion(true));
         ui.settle();
         ui
     }
@@ -156,8 +169,24 @@ impl Ui {
         self.click_times(label, 1, modifiers);
     }
 
+    /// Where it is once it stops. Messages slide in by the clock of the computer, and a click would
+    /// land where the button was.
+    fn place_of(&mut self, label: &str) -> Point<Pixels> {
+        let mut last = self.bounds(label);
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(20));
+            self.with(|window, cx| window.render_frame(cx));
+            let now = self.bounds(label);
+            if now == last {
+                break;
+            }
+            last = now;
+        }
+        last.center()
+    }
+
     fn click_times(&mut self, label: &str, times: usize, modifiers: Modifiers) {
-        let position = self.bounds(label).center();
+        let position = self.place_of(label);
         self.with(|window, cx| {
             let button = MouseButton::Left;
             window.pointer_move(position, None, cx);
@@ -178,7 +207,7 @@ impl Ui {
     }
 
     pub fn right_click(&mut self, label: &str) {
-        let position = self.bounds(label).center();
+        let position = self.place_of(label);
         self.with(|window, cx| {
             let button = MouseButton::Right;
             window.pointer_move(position, None, cx);
@@ -192,6 +221,12 @@ impl Ui {
 
     /// Presses, moves and lets go, like someone dragging the edge of a panel.
     pub fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
+        self.take(from, to);
+        self.let_go(to);
+    }
+
+    /// Presses and moves, and does not let go.
+    pub fn take(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
         let button = MouseButton::Left;
         self.with(|window, cx| {
             window.pointer_move(from, None, cx);
@@ -207,7 +242,11 @@ impl Ui {
                 window.render_frame(cx);
             });
         }
+    }
+
+    pub fn let_go(&mut self, to: Point<Pixels>) {
         self.with(|window, cx| {
+            let button = MouseButton::Left;
             let up = MouseUpEvent { button, position: to, click_count: 1, ..Default::default() };
             window.dispatch_event(PlatformInput::MouseUp(up), cx);
         });

@@ -98,7 +98,13 @@ impl Network {
         // A server that goes silent does not hold the operation forever.
         let limits = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60"];
         let (status, said) = self.listen(git, &limits)?;
-        if status.success() { Ok(()) } else { Err(explain(&said)) }
+        // For Git that is not a failure.
+        let is_gone = |line: &String| line.contains("deleting a non-existent ref");
+        match status.success() {
+            true if said.iter().any(is_gone) => Err(GitError::AlreadyGone),
+            true => Ok(()),
+            false => Err(explain(&said)),
+        }
     }
 
     /// Runs another program the same way, and tells how it ended and what it said.
