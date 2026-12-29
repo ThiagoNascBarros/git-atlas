@@ -37,6 +37,8 @@ pub enum Request {
     Switch(Place),
     /// From here or, without it, from what is checked out.
     CreateBranch(Option<Origin>),
+    /// Ask whether to take what is checked out to the top of this.
+    Rebase(Origin),
     Rename(String),
     Delete(String),
     DeleteRemote {
@@ -51,13 +53,22 @@ pub enum Request {
     Copied(&'static str),
 }
 
-/// Where a new branch comes from.
+/// Where a new branch comes from, or where a rebase goes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
     /// As Git knows it.
     pub revision: String,
     /// As the user does.
     pub name: String,
+}
+
+/// What the items depend on, besides their target.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Here {
+    /// The branch that is checked out.
+    pub branch: Option<String>,
+    /// An old Git only reads.
+    pub is_read_only: bool,
 }
 
 /// The keys that do the same as an item.
@@ -134,12 +145,16 @@ impl Item {
     }
 }
 
-/// The items, in groups with a line between them. An old Git only reads.
-pub fn items(target: &Target, is_read_only: bool) -> Vec<Vec<Item>> {
+/// The items, in groups with a line between them.
+pub fn items(target: &Target, here: &Here) -> Vec<Vec<Item>> {
     let switch = |label: &str, place| item(AppIcon::Checkmark, label, Request::Switch(place));
     let create = |label: &str, revision: String, name: String| {
         let request = Request::CreateBranch(Some(Origin { revision, name }));
         item(AppIcon::Branch, label, request).on(Shortcut::CreateBranch)
+    };
+    let rebase = |revision: String, name: String| {
+        let label = format!("Rebasear {} aqui", here.branch.as_ref()?);
+        Some(item(AppIcon::ArrowSwap, label, Request::Rebase(Origin { revision, name })))
     };
     let copy_name = |name: &str| copy("Copiar nome", name, "Nome copiado");
     let mut groups = match target {
@@ -150,6 +165,7 @@ pub fn items(target: &Target, is_read_only: bool) -> Vec<Vec<Item>> {
             let others = |items: Vec<Item>| if *is_current { Vec::new() } else { items };
             vec![
                 others(vec![go.on(Shortcut::Switch)]),
+                others(rebase(format!("refs/heads/{name}"), name.clone()).into_iter().collect()),
                 vec![
                     create("Criar branch daqui", format!("refs/heads/{name}"), name.clone()),
                     rename.on(Shortcut::Rename),
@@ -166,6 +182,7 @@ pub fn items(target: &Target, is_read_only: bool) -> Vec<Vec<Item>> {
             let delete = item(AppIcon::Delete, label, Request::DeleteRemote { remote, name });
             vec![
                 vec![switch("Mudar para esta branch", place).on(Shortcut::Switch)],
+                rebase(format!("refs/remotes/{full}"), full.clone()).into_iter().collect(),
                 vec![
                     create("Criar branch daqui", format!("refs/remotes/{full}"), full.clone()),
                     copy_name(&full),
@@ -178,6 +195,7 @@ pub fn items(target: &Target, is_read_only: bool) -> Vec<Vec<Item>> {
                 switch("Mudar para este commit", Place::Commit(hash.clone())).on(Shortcut::Switch),
                 create("Criar branch daqui", format!("refs/tags/{name}"), name.clone()),
             ],
+            rebase(format!("refs/tags/{name}"), name.clone()).into_iter().collect(),
             vec![copy_name(name)],
         ],
         Target::Commit(hash) => {
@@ -187,6 +205,7 @@ pub fn items(target: &Target, is_read_only: bool) -> Vec<Vec<Item>> {
                     switch("Mudar para este commit", Place::Commit(hash.clone())),
                     create("Criar branch aqui", hash.clone(), format!("commit {short}")),
                 ],
+                rebase(hash.clone(), format!("commit {short}")).into_iter().collect(),
                 vec![copy("Copiar hash", hash, "Hash copiado")],
             ]
         }
@@ -212,7 +231,7 @@ pub fn items(target: &Target, is_read_only: bool) -> Vec<Vec<Item>> {
             vec![item(AppIcon::Delete, "Descartar tudo", Request::DiscardAll).danger()],
         ],
     };
-    if is_read_only {
+    if here.is_read_only {
         groups.iter_mut().for_each(|items| {
             items.retain(|item| matches!(item.does, Does::Copy(..)));
         });
@@ -251,10 +270,10 @@ pub fn build(
 pub fn request_for(
     shortcut: Shortcut,
     target: &Target,
-    is_read_only: bool,
+    here: &Here,
     cx: &mut App,
 ) -> Option<Request> {
-    let groups = items(target, is_read_only);
+    let groups = items(target, here);
     let item = groups.iter().flatten().find(|item| item.shortcut == Some(shortcut))?;
     Some(item.act(cx))
 }
@@ -283,7 +302,8 @@ mod tests {
     use super::*;
 
     fn labels(target: &Target, is_read_only: bool) -> Vec<String> {
-        let groups = items(target, is_read_only);
+        let here = Here { branch: Some("main".into()), is_read_only };
+        let groups = items(target, &here);
         let line = |items: &Vec<Item>| {
             let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
             labels.join(", ")
@@ -295,7 +315,8 @@ mod tests {
     fn the_current_branch_has_nowhere_to_go_and_stays() {
         let branch = |is_current| Target::Branch { name: "x".into(), is_current };
         let common = "Criar branch daqui, Renomear, Copiar nome";
-        let other = ["Mudar para esta branch", common, "Excluir branch"];
+        let rebase = "Rebasear main aqui";
+        let other = ["Mudar para esta branch", rebase, common, "Excluir branch"];
         assert_eq!(labels(&branch(false), false), other);
         assert_eq!(labels(&branch(true), false), [common]);
     }

@@ -25,7 +25,7 @@ use gpui_kit::{
 };
 
 use self::rows::{Group, Item, Key, Row, Sign, rows};
-use super::menu::{self, Request, Shortcut};
+use super::menu::{self, Here, Request, Shortcut};
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
@@ -124,6 +124,11 @@ impl ReferencesView {
         self.rows.iter().position(|row| row.key() == *selected)
     }
 
+    fn here(&self) -> Here {
+        let branch = self.references.current().map(|it| it.name.clone());
+        Here { branch, is_read_only: self.is_read_only }
+    }
+
     fn is_selected(&self, row: &Row) -> bool {
         self.selected.as_ref() == Some(&row.key())
     }
@@ -133,7 +138,7 @@ impl ReferencesView {
         let Some(Row::Item(_, item)) = self.selected_row().map(|at| &self.rows[at]) else {
             return false;
         };
-        let request = menu::request_for(shortcut, &item.target, self.is_read_only, cx);
+        let request = menu::request_for(shortcut, &item.target, &self.here(), cx);
         let is_done = request.is_some();
         if let Some(request) = request {
             cx.emit(ReferencesEvent::Ask(request));
@@ -301,7 +306,7 @@ impl ReferencesView {
                     .children(signs(item.sign)),
             )
             .test_support();
-        let groups = menu::items(&item.target, self.is_read_only);
+        let groups = menu::items(&item.target, &self.here());
         if groups.is_empty() {
             return row.into_any_element();
         }

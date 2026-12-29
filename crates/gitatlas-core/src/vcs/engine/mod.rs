@@ -7,6 +7,7 @@ mod copies;
 mod ignore;
 mod journal;
 mod operation;
+mod rebase;
 mod runner;
 mod stash;
 mod state;
@@ -114,6 +115,7 @@ impl Engine {
                 can_undo: before.operation == after.operation
                     && (after.operation.is_none() || before.commit() == after.commit()),
                 since: None,
+                is_halfway: after.operation.is_some(),
                 notice: runner.take_notice(),
                 error: None,
                 before: before.digest(),
@@ -201,6 +203,7 @@ impl Engine {
                 commands: runner.into_commands(),
                 can_undo: false,
                 since: None,
+                is_halfway: now.operation.is_some(),
                 notice: None,
                 error: result.as_ref().err().map(Failure::from),
                 before: from.clone(),

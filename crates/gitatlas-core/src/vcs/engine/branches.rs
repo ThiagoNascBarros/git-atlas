@@ -44,18 +44,18 @@ pub enum Carry {
 }
 
 /// The changes there are, and which of them are in the way.
-struct Changes {
+pub(super) struct Changes {
     /// The ones that Git knows.
-    known: Vec<PathBuf>,
+    pub known: Vec<PathBuf>,
     new: Vec<PathBuf>,
     in_the_way: Vec<PathBuf>,
     /// Among those, the ones that Git does not know. It would write over them or stop halfway.
-    unknown_in_the_way: Vec<PathBuf>,
+    pub unknown_in_the_way: Vec<PathBuf>,
 }
 
 impl Changes {
     /// `target` is the commit to go to. It is relative to what is checked out.
-    fn find(repository: &Repository, target: &str) -> Result<Self, GitError> {
+    pub fn find(repository: &Repository, target: &str) -> Result<Self, GitError> {
         let status = repository.status()?;
         if status.operation.is_some() || !status.conflicts.is_empty() {
             return Err(GitError::OperationLeft);

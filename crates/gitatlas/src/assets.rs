@@ -36,6 +36,7 @@ app_icons! {
     ArrowDown => "arrow-down",
     ArrowLeft => "arrow-left",
     ArrowRight => "arrow-right",
+    ArrowSwap => "arrow-swap",
     ArrowSync => "arrow-sync",
     ArrowUp => "arrow-up",
     Branch => "branch",

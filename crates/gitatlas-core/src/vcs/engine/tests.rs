@@ -6,6 +6,7 @@ use crate::vcs::git::testing::Sandbox;
 mod branches;
 mod conflicts;
 mod operation;
+mod rebase;
 
 struct Bench {
     sandbox: Sandbox,

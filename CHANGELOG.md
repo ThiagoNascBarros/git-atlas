@@ -15,6 +15,8 @@
 - Goes on with a merge, a rebase, a cherry-pick or a revert that stopped, also when it started in the terminal: a strip
   tells the operation and the step, with buttons to go on, skip the commit or abort. What started here is undone in a
   single go once it ends (Atlas-035)
+- Takes a branch to the top of another, of a tag or of a commit. Before it starts, shows the commits that are made again,
+  warns about the ones that were sent, and keeps the local changes until the end. Undone in a single go (Atlas-036)
 - Messages show up at the bottom of the window, away from the buttons (Atlas-035)
 
 ## 0.3.0 - 2026-12-28

@@ -1,7 +1,7 @@
 //! Pieces of the questions that open over the window.
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, Context, Div, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
     component::{
@@ -50,6 +50,19 @@ pub fn footer_with(
 /// A field with its name over it.
 pub fn labeled(name: &'static str, field: impl IntoElement) -> Div {
     v_flex().gap(ui(4.)).child(div().font_semibold().child(name)).child(field)
+}
+
+/// Something to know before going on.
+pub fn note(icon: AppIcon, color: Hsla, text: impl Into<SharedString>) -> impl IntoElement {
+    let text = text.into();
+    h_flex()
+        .id(text.clone())
+        .aria_label(text.clone())
+        .items_start()
+        .gap(ui(8.))
+        .child(Icon::new(icon).flex_none().mt(ui(2.)).size(ui(16.)).text_color(color))
+        .child(div().flex_1().min_w_0().child(text))
+        .test_support()
 }
 
 /// Why it was not done, in the form where it can be fixed.

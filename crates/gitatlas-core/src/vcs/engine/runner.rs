@@ -2,10 +2,16 @@ use std::ffi::OsStr;
 
 use serde::{Deserialize, Serialize};
 
-use super::super::git::{GitError, Repository};
+use super::{
+    super::git::{GitError, Repository},
+    rebase::newest_stash,
+};
 
 /// The journal keeps the start of what a command reads. The rest would only fill the disk.
 const MOST_INPUT: usize = 4_000;
+
+const STASH_LEFT: &str = "Suas alterações locais não couberam de volta sem conflitos. Há uma cópia \
+                          delas em um stash.";
 
 /// One command, as someone could type it in the folder of the repository.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,8 +54,14 @@ impl<'a> Runner<'a> {
             Ok::<_, GitError>((repository.operation()?, commit))
         };
         let repository = self.repository;
-        let before = place(repository)?;
+        let (before, stash) = (place(repository)?, newest_stash(repository));
         let error = match act(self) {
+            Ok(()) => {
+                // The changes that a rebase puts away come back by themselves, unless they conflict.
+                let is_left = newest_stash(repository) != stash;
+                self.notice = is_left.then(|| STASH_LEFT.to_owned());
+                return Ok(());
+            }
             Err(error @ (GitError::Failed(_) | GitError::Busy(_))) => error,
             other => return other,
         };

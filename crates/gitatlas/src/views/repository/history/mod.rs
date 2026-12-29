@@ -25,7 +25,7 @@ use self::{
     graph::{LANE, drawing},
     labels::{Label, LabelKind, labels, render_label},
 };
-use super::menu::{self, Request, Shortcut, Target};
+use super::menu::{self, Here, Request, Shortcut, Target};
 use crate::{
     text::ago,
     theme::{colors, lane_color, ui},
@@ -71,7 +71,7 @@ pub struct HistoryView {
     selected: Option<Selection>,
     search: Option<Search>,
     is_loading: bool,
-    is_read_only: bool,
+    here: Here,
     /// The tooltip of a label would be over its menu.
     has_menu: bool,
     scroll: UniformListScrollHandle,
@@ -91,7 +91,7 @@ impl HistoryView {
             selected: None,
             search: None,
             is_loading: true,
-            is_read_only: false,
+            here: Here::default(),
             has_menu: false,
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
@@ -99,7 +99,7 @@ impl HistoryView {
     }
 
     pub fn set_read_only(&mut self, is_read_only: bool, cx: &mut Context<Self>) {
-        self.is_read_only = is_read_only;
+        self.here.is_read_only = is_read_only;
         cx.notify();
     }
 
@@ -126,6 +126,7 @@ impl HistoryView {
     /// Updates the names beside the commits, which stay the same.
     pub fn set_references(&mut self, references: &References, cx: &mut Context<Self>) {
         self.labels = labels(references);
+        self.here.branch = references.current().map(|it| it.name.clone());
         cx.notify();
     }
 
@@ -320,7 +321,7 @@ impl HistoryView {
     }
 
     fn ask(&self, shortcut: Shortcut, target: &Target, cx: &mut Context<Self>) -> bool {
-        let request = menu::request_for(shortcut, target, self.is_read_only, cx);
+        let request = menu::request_for(shortcut, target, &self.here, cx);
         let is_done = request.is_some();
         if let Some(request) = request {
             cx.emit(HistoryEvent::Ask(request));
@@ -335,7 +336,7 @@ impl HistoryView {
         target: &Target,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let groups = menu::items(target, self.is_read_only);
+        let groups = menu::items(target, &self.here);
         if groups.is_empty() {
             return element.into_any_element();
         }
