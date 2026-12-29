@@ -67,6 +67,19 @@ pub enum GitError {
         "Há uma operação pela metade neste repositório. Termine ou cancele antes de continuar."
     )]
     OperationLeft,
+    #[error("Há arquivos preparados. Faça o commit ou retire-os antes de juntar os dois lados.")]
+    StagedLeft,
+    #[error("\"{0}\" já tem todos estes commits.")]
+    NothingToMerge(String),
+    #[error("\"{0}\" tem commits próprios, então não dá para só avançar. Crie um commit de merge.")]
+    CannotForward(String),
+    /// Nothing was changed.
+    #[error(
+        "Os dois lados mudaram as mesmas linhas em {} ({}). Nada mudou. Crie um commit de merge \
+         para resolver.",
+        files_of(.0), names(.0).trim_end_matches('.')
+    )]
+    MergeConflicts(Vec<PathBuf>),
     #[error("Não há mais uma operação parada neste repositório.")]
     NoOperation,
     #[error("Este commit ficou sem nenhuma alteração. Use \"Pular commit\" para deixá-lo de fora.")]
@@ -132,6 +145,10 @@ impl GitError {
             Self::BadBranchName(_) => "bad-branch-name",
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
+            Self::StagedLeft => "staged-left",
+            Self::NothingToMerge(_) => "nothing-to-merge",
+            Self::CannotForward(_) => "cannot-forward",
+            Self::MergeConflicts(_) => "merge-conflicts",
             Self::NoOperation => "no-operation",
             Self::EmptyStep => "empty-step",
             Self::UnstagedLeft => "unstaged-left",

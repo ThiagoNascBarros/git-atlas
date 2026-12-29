@@ -9,6 +9,12 @@
 - A menu with the right button on every branch, tag, stash and commit, and on the local changes (Atlas-022)
 - Says what is only in this computer, what is only on the remote and how far apart the two are, in the panel, in the
   graph and in the status bar (Atlas-022)
+- A new commit panel: only what was not committed yet, the size of the title and of the description always in sight and
+  with a limit, the types of Conventional Commits explained, and what is needed now and then in a menu of tools
+  (Atlas-078)
+- The message of a commit in its own box, with who helped beside the author and the rest under "Mais detalhes", and
+  always a way back to what was not committed (Atlas-078)
+- Icons only move in the toolbar (Atlas-078)
 - Solves conflicts with the two sides, the base and the result on screen: by block, by line or writing. What was solved
   in part is kept for later without touching the repository, and files deleted on one side or that are not text are a
   choice of the whole file (Atlas-034)
@@ -18,6 +24,8 @@
 - Takes a branch to the top of another, of a tag or of a commit. Before it starts, shows the commits that are made again,
   warns about the ones that were sent, and keeps the local changes until the end. Undone in a single go (Atlas-036)
 - Messages show up at the bottom of the window, away from the buttons (Atlas-035)
+- Joins a branch with another from its menu: says which files will have conflicts before anything changes, and makes a
+  merge commit, a single commit or only moves forward (Atlas-023)
 
 ## 0.3.0 - 2026-12-28
 

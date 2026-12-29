@@ -6,6 +6,7 @@ mod conflicts;
 mod copies;
 mod ignore;
 mod journal;
+mod merge;
 mod operation;
 mod rebase;
 mod rewrite;
@@ -34,6 +35,7 @@ pub use self::{
     branches::{Carry, Place},
     ignore::{IGNORE_FILE, Ignore},
     journal::{Entry, EntryKind, Failure},
+    merge::{Joining, MergeWay},
     runner::{Command, Runner},
     state::Direction,
 };

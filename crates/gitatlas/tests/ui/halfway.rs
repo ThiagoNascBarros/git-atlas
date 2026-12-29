@@ -42,8 +42,8 @@ fn a_merge_from_the_terminal_is_finished_here() {
     ui.wait_until("ver o merge", |ui| {
         ui.shows("Merge parado: fix/abas em main · 1 arquivo em conflito")
     });
-    ui.click("Alterações");
-    assert!(ui.shows("Resolva os conflitos antes"));
+    ui.click("Ver alterações");
+    assert!(ui.shows("Resolva os conflitos antes de confirmar."));
     ui.shot("parado-merge");
     solve(&mut ui);
     ui.wait_until("resolver", |ui| ui.shows("Conflitos resolvidos: Merge de fix/abas em main"));
