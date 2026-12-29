@@ -4,6 +4,7 @@ use std::{
 };
 
 use super::{AppDirs, Layout, Session, Settings};
+use crate::accounts::Computer;
 
 /// Everything the first window needs from the disk, read before there is an interface to block.
 #[derive(Debug, Clone, PartialEq)]
@@ -12,6 +13,10 @@ pub struct Startup {
     pub settings: Settings,
     pub layout: Layout,
     pub session: Session,
+    /// The SSH of the user.
+    pub computer: Computer,
+    /// The executable of the app, that Git runs to ask for a password. Without it, Git does not ask.
+    pub program: Option<PathBuf>,
     /// The folder asked for in the command line.
     pub open: Option<PathBuf>,
     /// What could not be read. The defaults took its place.
@@ -24,7 +29,8 @@ impl Startup {
         let settings = or_default(Settings::load, &dirs.settings_file(), &mut problems);
         let layout = or_default(Layout::load, &dirs.layout_file(), &mut problems);
         let session = or_default(Session::load, &dirs.session_file(), &mut problems);
-        Self { dirs, settings, layout, session, open: None, problems }
+        let computer = Computer::new(&dirs.home);
+        Self { computer, dirs, settings, layout, session, program: None, open: None, problems }
     }
 }
 

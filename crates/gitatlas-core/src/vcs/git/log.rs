@@ -68,11 +68,22 @@ impl Repository {
     /// Commits of every branch, here and on the servers, of every tag and of `more`. The newest come
     /// first, but never before the ones that came from them.
     pub fn log(&self, more: &[&str], skip: usize, limit: usize) -> Result<Vec<Commit>, GitError> {
+        // Not `--all`, which would bring what other programs keep.
+        let mut revisions = vec!["--branches", "--remotes", "--tags"];
+        revisions.extend(more);
+        self.log_of(&revisions, skip, limit)
+    }
+
+    /// The same, but only of these.
+    pub(super) fn log_of(
+        &self,
+        revisions: &[&str],
+        skip: usize,
+        limit: usize,
+    ) -> Result<Vec<Commit>, GitError> {
         let (skip, limit) = (format!("--skip={skip}"), format!("--max-count={limit}"));
         let mut arguments = vec!["log", "--date-order", "-z", &skip, &limit, FORMAT];
-        // Not `--all`, which would bring what other programs keep.
-        arguments.extend(["--branches", "--remotes", "--tags"]);
-        arguments.extend(more);
+        arguments.extend(revisions);
         arguments.push("--");
         Ok(parse_all(&self.run(arguments)?))
     }

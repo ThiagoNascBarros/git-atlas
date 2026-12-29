@@ -2,10 +2,36 @@
 
 use std::borrow::Cow;
 
+use gitatlas_core::accounts::Site;
 use gpui_kit::{App, AssetSource, Result, SharedString, component::IconNamed};
 
 /// The brand's symbol, a path for [`gpui_kit::img`].
 pub const SYMBOL: &str = "brand/icon.png";
+
+const GITHUB: &str = "icons/logo-github.svg";
+const GITLAB: &str = "icons/logo-gitlab.svg";
+const BITBUCKET: &str = "icons/logo-bitbucket.svg";
+
+/// The brand of a site, from Simple Icons, in the color of the surrounding text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Logo(Site);
+
+impl Logo {
+    pub fn of(site: Site) -> Self {
+        Self(site)
+    }
+}
+
+impl IconNamed for Logo {
+    fn path(self) -> SharedString {
+        match self.0 {
+            Site::GitHub => GITHUB,
+            Site::GitLab => GITLAB,
+            Site::Bitbucket => BITBUCKET,
+        }
+        .into()
+    }
+}
 
 macro_rules! app_icons {
     ($($(#[$about:meta])* $name:ident => $file:literal,)*) => {
@@ -21,6 +47,9 @@ macro_rules! app_icons {
 
         const FILES: &[(&str, &[u8])] = &[
             (SYMBOL, include_bytes!("../assets/icon.png")),
+            (GITHUB, include_bytes!("../assets/icons/logo-github.svg")),
+            (GITLAB, include_bytes!("../assets/icons/logo-gitlab.svg")),
+            (BITBUCKET, include_bytes!("../assets/icons/logo-bitbucket.svg")),
             $((
                 concat!("icons/fluent-", $file, ".svg"),
                 include_bytes!(concat!("../assets/icons/fluent-", $file, ".svg")),
@@ -46,29 +75,36 @@ app_icons! {
     /// The two parts of the one before, for when only the arrow moves.
     CloudArrowDownBack => "cloud-arrow-down-back",
     CloudArrowDownFront => "cloud-arrow-down-front",
+    Compare => "branch-compare",
     Copy => "copy",
     Delete => "delete",
     Desktop => "desktop",
     Dismiss => "dismiss",
     Document => "document",
     DocumentSettings => "document-settings",
+    DocumentText => "document-text",
     Edit => "edit",
     Error => "error-circle",
     Eye => "eye",
     Filter => "filter",
+    Flow => "branch-fork",
     Folder => "folder",
     FolderOpen => "folder-open",
     Globe => "globe",
+    GlobeForward => "globe-arrow-forward",
     History => "history",
     Info => "info",
+    Link => "link",
     List => "text-bullet-list",
     Paste => "clipboard-paste",
     Pause => "pause",
     Merge => "merge",
     Moon => "weather-moon",
     Person => "person",
+    PersonKey => "person-key",
     Pin => "pin",
     PinOff => "pin-off",
+    PlugDisconnected => "plug-disconnected",
     Redo => "arrow-redo",
     Rename => "rename",
     Save => "save",
@@ -78,6 +114,7 @@ app_icons! {
     SplitVertical => "split-vertical",
     Subtract => "subtract",
     Sun => "weather-sunny",
+    Swap => "arrow-swap",
     Tag => "tag",
     Undo => "arrow-undo",
     Warning => "warning",

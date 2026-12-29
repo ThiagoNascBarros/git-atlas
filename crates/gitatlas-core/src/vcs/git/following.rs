@@ -128,6 +128,9 @@ impl Repository {
     pub fn last_fetch(&self) -> Option<Timestamp> {
         let path = self.run(["rev-parse", "--git-path", "FETCH_HEAD"]).ok()?;
         let path = self.root().join(String::from_utf8_lossy(&path).trim_end());
-        path.metadata().ok()?.modified().ok()?.try_into().ok()
+        let file = path.metadata().ok()?;
+        // Git empties it before starting, and it stays like that when nothing came.
+        (file.len() > 0).then_some(())?;
+        file.modified().ok()?.try_into().ok()
     }
 }

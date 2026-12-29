@@ -5,7 +5,7 @@ use std::{
     ffi::OsStr,
     io,
     os::unix::ffi::OsStrExt as _,
-    path::PathBuf,
+    path::{Path, PathBuf},
     thread,
 };
 
@@ -79,7 +79,9 @@ impl Name {
     }
 }
 
-const TAGS: &str = "refs/tags/";
+const BRANCHES: &str = "refs/heads/";
+/// The copies of the branches of the servers. Any fetch changes them.
+const SERVERS: &str = "refs/remotes/";
 
 /// Maps as lists of pairs: a key of JSON can only be a text.
 mod pairs {
@@ -114,7 +116,8 @@ pub struct State {
     index: BTreeMap<Name, Vec<String>>,
     /// The newest comes first.
     stashes: Vec<Stash>,
-    /// What the configuration says of each branch, such as the one of the server that it follows.
+    /// What the configuration says of each branch, such as the one of the server that it follows, of
+    /// each server, and the names of Git Flow.
     branches: BTreeMap<String, Vec<String>>,
     /// Only what was before an operation goes to the disk.
     #[serde(skip)]
@@ -132,6 +135,27 @@ impl State {
         repository: &Repository,
         files: &[PathBuf],
         copies: &Copies,
+    ) -> Result<Self, GitError> {
+        Self::read_with(repository, files, |path| copies.keep(path))
+    }
+
+    /// The same, after something was done: a folder may have come in the place of a file, which is
+    /// then not there anymore.
+    pub fn read_after(
+        repository: &Repository,
+        files: &[PathBuf],
+        copies: &Copies,
+    ) -> Result<Self, GitError> {
+        Self::read_with(repository, files, |path| match copies.keep(path) {
+            Err(GitError::NotAFile(_)) if path.is_dir() => Ok(None),
+            copy => copy,
+        })
+    }
+
+    fn read_with(
+        repository: &Repository,
+        files: &[PathBuf],
+        keep: impl Fn(&Path) -> Result<Option<Copy>, GitError>,
     ) -> Result<Self, GitError> {
         // Most of the time goes to starting each process, so they start together.
         let mut state = thread::scope(|scope| {
@@ -155,7 +179,7 @@ impl State {
         })?;
         for file in files {
             let name = Name::new(file.as_os_str().as_bytes());
-            let copy = copies.keep(&name.in_repository(repository))?;
+            let copy = keep(&name.in_repository(repository))?;
             state.files.insert(name, copy);
         }
         Ok(state)
@@ -190,10 +214,14 @@ impl State {
 
     /// This same state, with the references that others changed since then. `mine` is what the
     /// operation changed, besides the branch that it is about.
-    pub fn with_others(mut self, after: &Self, mine: &Delta) -> Self {
-        let is_mine = |name: &String| {
-            *name == self.head || mine.references.iter().any(|(changed, _)| changed == name)
-        };
+    pub fn with_others<'a>(
+        mut self,
+        after: &Self,
+        mine: impl IntoIterator<Item = &'a Delta>,
+    ) -> Self {
+        let changed = mine.into_iter().flat_map(|delta| &delta.references);
+        let changed: BTreeSet<_> = changed.map(|(name, _)| name).collect();
+        let is_mine = |name: &String| *name == self.head || changed.contains(name);
         let others = after.references.iter().filter(|(name, _)| !is_mine(name));
         let mut references: BTreeMap<_, _> =
             others.map(|(name, hash)| (name.clone(), hash.clone())).collect();
@@ -204,20 +232,20 @@ impl State {
     }
 
     /// The same for two states that are the same, without the files. What the configuration says of a
-    /// branch is not here, and neither are the tags, that come along with any fetch: they only matter
+    /// branch is not here, and neither is what any fetch changes, such as the tags: they only matter
     /// to who changes them, and the delta tells.
     pub fn digest(&self) -> String {
-        let is_branch = |(name, _): &(&String, &String)| !name.starts_with(TAGS);
+        let is_branch = |(name, _): &(&String, &String)| name.starts_with(BRANCHES);
         let branches: BTreeMap<_, _> = self.references.iter().filter(is_branch).collect();
         let all = (&self.head, branches, &self.index, &self.stashes, &self.operation);
         let digest = Sha256::digest(format!("{all:?}"));
         digest.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
-    /// The tags that the delta changed are as it left them.
-    pub fn has_tags_of(&self, delta: &Delta, direction: Direction) -> bool {
-        let mut tags = delta.references.iter().filter(|(name, _)| name.starts_with(TAGS));
-        tags.all(|(name, pair)| self.references.get(name) == pair.along(direction).0.as_ref())
+    /// The tags, and what is known of the servers, are as the delta left them.
+    pub fn has_others_of(&self, delta: &Delta, direction: Direction) -> bool {
+        let mut others = delta.references.iter().filter(|(name, _)| !name.starts_with(BRANCHES));
+        others.all(|(name, pair)| self.references.get(name) == pair.along(direction).0.as_ref())
     }
 
     /// With `moves`, what changed in the index also changed in the work tree.
@@ -227,11 +255,17 @@ impl State {
             let changed: BTreeSet<_> = files.iter().map(|(name, _)| name).collect();
             self.files.keys().filter(|name| !changed.contains(name)).cloned().collect()
         };
+        let branches = differences(&self.branches, &after.branches);
+        let mut references = differences(&self.references, &after.references);
+        // It was a fetch, that may run at the same time, and not what is being done.
+        if !branches.iter().any(|(name, _)| name.starts_with("remote.")) {
+            references.retain(|(name, _)| !name.starts_with(SERVERS));
+        }
         Delta {
             still: moves.then(copied),
-            branches: differences(&self.branches, &after.branches),
+            branches,
             head: Pair::new(&self.head, &after.head),
-            references: differences(&self.references, &after.references),
+            references,
             index: differences(&self.index, &after.index),
             stashes: Pair::new(&self.stashes, &after.stashes),
             files: files
@@ -259,9 +293,12 @@ fn read_head(repository: &Repository) -> Result<String, GitError> {
 }
 
 fn read_references(repository: &Repository) -> Result<BTreeMap<String, String>, GitError> {
-    let format = "--format=%(refname) %(objectname)";
-    let output = text(&repository.run(["for-each-ref", format, "refs/heads", "refs/tags"])?);
+    let format = "--format=%(refname) %(objectname)%(symref)";
+    let kinds = [BRANCHES, "refs/tags/", SERVERS];
+    let output = text(&repository.run(["for-each-ref", format].into_iter().chain(kinds))?);
     let pairs = output.lines().filter_map(|line| line.split_once(' '));
+    // The ones that point to another, such as `origin/HEAD`, go along with it.
+    let pairs = pairs.filter(|(_, hash)| !hash.contains('/'));
     Ok(pairs.map(|(name, hash)| (name.to_owned(), hash.to_owned())).collect())
 }
 
@@ -283,8 +320,9 @@ fn read_stashes(repository: &Repository) -> Result<Vec<Stash>, GitError> {
 }
 
 fn read_branches(repository: &Repository) -> Result<BTreeMap<String, Vec<String>>, GitError> {
-    let output = match repository.run(["config", "--local", "-z", "--get-regexp", r"^branch\."]) {
-        // Quiet: there is nothing about any branch.
+    let names = r"^((branch|gitflow|remote)\.|fetch\.prune$)";
+    let output = match repository.run(["config", "--local", "-z", "--get-regexp", names]) {
+        // Quiet: there is nothing about any of them.
         Err(GitError::Failed(text)) if text.is_empty() => return Ok(BTreeMap::new()),
         output => text(&output?),
     };
@@ -330,6 +368,25 @@ pub struct Delta {
     still: Option<BTreeSet<Name>>,
 }
 
+/// Nothing is where this file has to come, or in the way to it, besides these ones.
+fn is_free(path: &Path, files: &BTreeSet<PathBuf>, root: &Path) -> bool {
+    let is_file = |path: &Path| path.symlink_metadata().is_ok_and(|it| !it.is_dir());
+    let mut folders = path.ancestors().skip(1).take_while(|folder| *folder != root);
+    folders.all(|folder| !is_file(folder) || files.contains(folder)) && has_only(path, files)
+}
+
+/// There is nothing in this path, or only a folder with some of these files.
+fn has_only(path: &Path, files: &BTreeSet<PathBuf>) -> bool {
+    let Ok(about) = path.symlink_metadata() else { return true };
+    if !about.is_dir() {
+        return files.contains(path);
+    }
+    let Ok(inside) = path.read_dir() else { return false };
+    let mut inside = inside.peekable();
+    // An empty one was made by someone else: Git has none.
+    inside.peek().is_some() && inside.all(|it| it.is_ok_and(|it| has_only(&it.path(), files)))
+}
+
 /// A repository inside this one: its files are its own.
 fn is_inner(entry: &Option<Vec<String>>) -> bool {
     entry.iter().flatten().any(|entry| entry.starts_with("160000 "))
@@ -338,6 +395,10 @@ fn is_inner(entry: &Option<Vec<String>>) -> bool {
 impl Delta {
     pub fn is_empty(&self) -> bool {
         Self { still: None, ..self.clone() } == Self::default()
+    }
+
+    pub fn has_references(&self) -> bool {
+        !self.references.is_empty()
     }
 
     /// Nothing changed besides what is ready for the next commit.
@@ -357,8 +418,18 @@ impl Delta {
         })
     }
 
+    /// The files that are there now, and may leave.
+    fn there(&self, direction: Direction, repository: &Repository) -> BTreeSet<PathBuf> {
+        let copied = self.files.iter().filter(|(_, pair)| pair.along(direction).0.is_some());
+        let copied = copied.map(|(name, _)| name);
+        let moved = self.moved(direction).filter(|(_, was_there, _)| *was_there);
+        let names = copied.chain(moved.map(|(name, _, _)| name));
+        names.map(|name| name.in_repository(repository)).collect()
+    }
+
     /// Nobody touched the files that will go along with the index.
     fn moved_match(&self, direction: Direction, repository: &Repository) -> Result<bool, GitError> {
+        let there = self.there(direction, repository);
         let mut moved = self.moved(direction).peekable();
         if moved.peek().is_none() {
             return Ok(true);
@@ -367,7 +438,7 @@ impl Delta {
         let changed: BTreeSet<_> = changed.split(|byte| *byte == 0).collect();
         Ok(moved.all(|(name, was_there, _)| match was_there {
             true => !changed.contains(name.bytes()),
-            false => name.in_repository(repository).symlink_metadata().is_err(),
+            false => is_free(&name.in_repository(repository), &there, repository.root()),
         }))
     }
 
@@ -393,9 +464,17 @@ impl Delta {
         direction: Direction,
         repository: &Repository,
     ) -> Result<bool, GitError> {
+        let there = self.there(direction, repository);
         for (name, pair) in &self.files {
+            let from = pair.along(direction).0;
+            if from.is_none() {
+                match is_free(&name.in_repository(repository), &there, repository.root()) {
+                    true => continue,
+                    false => return Ok(false),
+                }
+            }
             match look(&name.in_repository(repository), io::sink()) {
-                Ok(now) if now == *pair.along(direction).0 => {}
+                Ok(now) if now == *from => {}
                 Ok(_) | Err(GitError::NotAFile(_)) => return Ok(false),
                 Err(error) => return Err(error),
             }
@@ -417,12 +496,11 @@ impl Delta {
         for (name, _, _) in self.moved(direction).filter(|(_, _, stays)| !stays) {
             copies.put(None, &name.in_repository(runner.repository()), root)?;
         }
-        for (name, pair) in &self.files {
-            copies.put(
-                pair.along(direction).1.as_ref(),
-                &name.in_repository(runner.repository()),
-                root,
-            )?;
+        let files =
+            || self.files.iter().map(|(name, pair)| (name, pair.along(direction).1.as_ref()));
+        let (stay, leave): (Vec<_>, Vec<_>) = files().partition(|(_, copy)| copy.is_some());
+        for (name, copy) in leave.into_iter().chain(stay) {
+            copies.put(copy, &name.in_repository(runner.repository()), root)?;
         }
         self.apply_references(direction, runner)?;
         if let Some((from, to)) = self.stashes.as_ref().map(|pair| pair.along(direction)) {
@@ -449,6 +527,28 @@ impl Delta {
             }
             for value in to.iter().flatten() {
                 runner.run(["config", "--local", "--add", name, value])?;
+            }
+        }
+        self.forget_servers(direction, runner)?;
+        Ok(())
+    }
+
+    /// What was fetched after the server came would stay without it.
+    fn forget_servers(
+        &self,
+        direction: Direction,
+        runner: &mut Runner<'_>,
+    ) -> Result<(), GitError> {
+        let left = self.branches.iter().filter(|(_, pair)| pair.along(direction).1.is_none());
+        let names = left.filter_map(|(name, _)| {
+            name.strip_prefix("remote.").and_then(|it| it.strip_suffix(".url"))
+        });
+        for name in names {
+            let format = "--format=delete %(refname)";
+            let all = format!("{SERVERS}{name}/");
+            let lines = runner.repository().run(["for-each-ref", format, &all])?;
+            if !lines.is_empty() {
+                runner.run_with(["update-ref", "--no-deref", "--stdin"], &lines)?;
             }
         }
         Ok(())

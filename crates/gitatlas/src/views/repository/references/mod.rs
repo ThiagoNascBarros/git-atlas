@@ -7,10 +7,9 @@ use std::ops::Range;
 use gitatlas_core::{config::ClosedGroups, vcs::git::References};
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    ParentElement as _, Render, Role, ScrollStrategy, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, UniformListScrollHandle,
-    Window,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
+    Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled,
+    TestSupportExt as _, UniformListScrollHandle, Window,
     component::{
         Icon, StyledExt as _, h_flex,
         input::{Input, InputEvent, InputState},
@@ -27,7 +26,7 @@ use gpui_kit::{
 use self::rows::{Group, Item, Key, Row, Sign, rows};
 use super::{
     drag::with_drag,
-    menu::{self, Around, Menu, Request, Shortcut},
+    menu::{self, Around, Menu, Request, Shortcut, Target},
 };
 use crate::{
     assets::AppIcon,
@@ -218,7 +217,7 @@ impl ReferencesView {
     ) -> AnyElement {
         let colors = colors(cx);
         let chevron = if is_open { AppIcon::ChevronDown } else { AppIcon::ChevronRight };
-        h_flex()
+        let row = h_flex()
             .id(("reference", at))
             .role(Role::TreeItem)
             .aria_label(format!("{name}, {count}"))
@@ -230,6 +229,13 @@ impl ReferencesView {
             .cursor_pointer()
             .hover(|row| row.bg(colors.hover))
             .when(is_selected, |row| row.bg(colors.selected))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, window, cx| {
+                    this.focus_handle.focus(window, cx);
+                    this.choose(at, cx);
+                }),
+            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.focus_handle.focus(window, cx);
                 this.choose(at, cx);
@@ -239,8 +245,42 @@ impl ReferencesView {
             .child(div().font_semibold().child(name.to_owned()))
             .child(div().flex_1().text_color(colors.secondary).child(count.to_string()))
             .child(Icon::new(chevron).size(ui(14.)).text_color(colors.secondary))
-            .test_support()
-            .into_any_element()
+            .test_support();
+        match group {
+            Group::Remote => self.with_menu(row, &Target::Server(name.to_owned()), cx),
+            _ => row.into_any_element(),
+        }
+    }
+
+    /// What a right click on the row offers.
+    fn with_menu(
+        &self,
+        row: impl ParentElement + Styled + InteractiveElement + IntoElement + 'static,
+        target: &Target,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let groups = menu::items(target, &self.around);
+        if groups.is_empty() {
+            return row.into_any_element();
+        }
+        let ask = self.ask(cx);
+        row.context_menu(move |it, window, cx| {
+            menu::build(it, &groups, true, ask.clone(), window, cx)
+        })
+        .into_any_element()
+    }
+
+    /// Hands to the window what a menu asks for.
+    fn ask(&self, cx: &Context<Self>) -> impl Fn(Request, &mut App) + Clone + use<> {
+        let this = cx.weak_entity();
+        move |request, cx| {
+            this.update(cx, |this, cx| {
+                // The tooltip of the row would be over the menu that comes.
+                this.has_menu |= matches!(request, Request::Drop { .. });
+                cx.emit(ReferencesEvent::Ask(request));
+            })
+            .ok();
+        }
     }
 
     fn render_item(
@@ -321,28 +361,11 @@ impl ReferencesView {
                     .text_color(if item.is_current { colors.info_text } else { colors.secondary })
                     .children(signs(item.sign)),
             );
-        let groups = menu::items(&item.target, &self.around);
-        if groups.is_empty() {
-            return row.test_support().into_any_element();
-        }
-        let this = cx.weak_entity();
-        let ask = move |request, cx: &mut App| {
-            this.update(cx, |this, cx| {
-                // The tooltip of the row would be over the menu that comes.
-                this.has_menu |= matches!(request, Request::Drop { .. });
-                cx.emit(ReferencesEvent::Ask(request));
-            })
-            .ok();
-        };
         let row = match self.around.is_read_only {
             true => row,
-            false => with_drag(row, &item.target, ask.clone()),
+            false => with_drag(row, &item.target, self.ask(cx)),
         };
-        row.test_support()
-            .context_menu(move |it, window, cx| {
-                menu::build(it, &groups, true, ask.clone(), window, cx)
-            })
-            .into_any_element()
+        self.with_menu(row.test_support(), &item.target, cx)
     }
 
     /// The field that filters, made the first time.

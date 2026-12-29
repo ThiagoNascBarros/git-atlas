@@ -1,11 +1,16 @@
 //! Wiring: carries screen events to the backend and its answers back.
 
+mod accounts;
 mod branches;
 mod commits;
+mod create;
+mod flow;
 mod merge;
 mod notice;
 mod photos;
 mod push;
+mod questions;
+mod remotes;
 mod saver;
 mod session;
 mod settings;
@@ -17,10 +22,11 @@ mod templates;
 use std::cell::Cell;
 
 use gitatlas_core::{
+    accounts::{AccountStore, Computer},
     config::{AppDirs, Layout, RecentStore, Settings, Startup, ThemeChoice},
     vcs::{
         engine::Direction,
-        git::{Git, GitVersion, PullMode},
+        git::{Cancel, Git, GitVersion, PullMode},
     },
 };
 use gpui_kit::{
@@ -32,7 +38,9 @@ use gpui_kit::{
 };
 
 use self::{
+    accounts::Connecting,
     notice::Notice,
+    questions::{Asker, Askings},
     session::RepositorySession,
     tabs::{Content, Tab},
 };
@@ -73,6 +81,15 @@ pub struct Workspace {
     focus_handle: FocusHandle,
     opening: Task<()>,
     reading_recents: Task<()>,
+    /// For what talks to a server.
+    asker: Asker,
+    askings: Askings,
+    /// The SSH of the user.
+    computer: Computer,
+    accounts: AccountStore,
+    connecting: Option<Connecting>,
+    /// Stops the clone that is running.
+    cloning: Option<Cancel>,
     /// Waiting for the window to show them.
     notices: Vec<Notice>,
     saving: Task<()>,
@@ -82,7 +99,8 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(startup: Startup, git: Git, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let Startup { dirs, settings, layout, session, open, problems } = startup;
+        let Startup { dirs, settings, layout, session, computer, program, open, problems } =
+            startup;
         theme::apply(settings.theme, window, cx);
         cx.set_reduce_motion(settings.reduce_motion);
         let git = settings.git_program.as_ref().map_or(git, Git::new);
@@ -96,10 +114,17 @@ impl Workspace {
                     theme::apply(ThemeChoice::System, window, cx);
                 }
             }),
-            cx.on_app_quit(|this, _| this.finish_saving()),
+            cx.on_app_quit(|this, _| {
+                // Git cleans up what did not finish.
+                this.cloning.iter().for_each(Cancel::cancel);
+                this.finish_saving()
+            }),
         ];
+        let (asker, heard) = Asker::new(program, computer.vault.clone());
+        Self::listen_to_questions(heard, window, cx);
         let mut this = Self {
             recents: RecentStore::new(dirs.recent_file()),
+            accounts: AccountStore::new(dirs.accounts_file()),
             dirs,
             settings,
             layout,
@@ -113,6 +138,11 @@ impl Workspace {
             focus_handle: cx.focus_handle(),
             opening: Task::ready(()),
             reading_recents: Task::ready(()),
+            asker,
+            askings: Askings::new(),
+            computer,
+            connecting: None,
+            cloning: None,
             notices: problems.into_iter().map(|it| Notice::Problem(it.into())).collect(),
             saving: Task::ready(()),
             finding_photos: Vec::new(),
@@ -233,7 +263,9 @@ impl Workspace {
             }
             // For the session.
             RepositoryEvent::Abort => self.ask_abort(window, cx),
-            RepositoryEvent::Resolve
+            RepositoryEvent::CloseComparison
+            | RepositoryEvent::BackToComparison
+            | RepositoryEvent::Resolve
             | RepositoryEvent::LeaveConflicts
             | RepositoryEvent::Continue
             | RepositoryEvent::Skip => {}

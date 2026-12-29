@@ -41,6 +41,22 @@
   server and only while nobody sent anything newer (Atlas-030)
 - Enter in the message of a stash puts the changes away also with "Reduzir movimento" on. Before, it only closed the
   window (Atlas-030)
+- Asks for the user and the password or token, for the passphrase of an SSH key and whether to trust a new server, in a
+  window of its own. What is typed only goes to Git or SSH, and Git keeps a password only when asked to (Atlas-031)
+- Clones a repository, with the progress and a way to stop, all of it or only the last commits, and creates one with the
+  files to ignore, a license and the name of the first branch (Atlas-029)
+- Shows the servers of a repository, tests whether they answer, and adds, changes and removes them, with a way back. A
+  fetch can forget the branches that left the server (Atlas-032)
+- Looks for news in the servers every 5 or 15 minutes, or never. It never asks for a password, gives way to what the
+  user asks for and stops when the server refuses it (Atlas-033)
+- Accounts of GitHub, GitLab and Bitbucket by SSH: creates the key, helps to send the public part, shows what changes in
+  `~/.ssh/config` and keeps a copy of it, and tests the connection. The key can be changed and the account disconnected.
+  The private key never leaves the computer (Atlas-076)
+- Compares two branches, tags or commits, or a commit with the files as they are now: the commits that only one side has
+  and the files that are different, one click away from the lines (Atlas-027)
+- Git Flow from the toolbar and from the menu of a branch: starts features, releases and hotfixes with the next number
+  already written, and finishes them with every step in sight, the tag of the version included. All of it is undone in a
+  single go. The names are the ones of the `git-flow` tool and can be changed (Atlas-028)
 - Makes a commit and sends it in one go, with "Confirmar e enviar" or Ctrl+Shift+Enter. When the server refuses it, the
   commit stays and the way out is the same as with any other push (Atlas-079)
 

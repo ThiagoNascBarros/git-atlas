@@ -2,17 +2,23 @@
 
 #![expect(clippy::unwrap_used, reason = "tests")]
 
+mod accounts;
+mod auto_fetch;
 mod avatars;
 mod blocks;
 mod branches;
 mod commit;
 mod commits;
 mod common;
+mod compare;
 mod conflicts;
+mod create;
+mod credentials;
 mod details;
 mod diff;
 mod discard;
 mod drag;
+mod flow;
 mod halfway;
 mod history;
 mod ignore;
@@ -20,6 +26,7 @@ mod merge;
 mod references;
 mod refresh;
 mod remote;
+mod remotes;
 mod search;
 mod send;
 mod settings;

@@ -4,7 +4,7 @@ use std::thread;
 
 use gitatlas_core::vcs::{
     engine::{Engine, Pulled, Sent},
-    git::{Cancel, Changed, GitError, Network, OnlyThere, Progress, PullMode, Repository},
+    git::{Askpass, Cancel, Changed, GitError, Network, OnlyThere, Progress, PullMode, Repository},
 };
 use gpui_kit::{App, AppContext as _, Context, Task};
 
@@ -17,6 +17,12 @@ use crate::{
 /// Closing the repository stops what is running.
 pub(super) struct Running(Cancel);
 
+impl Running {
+    pub(super) fn new(cancel: Cancel) -> Self {
+        Self(cancel)
+    }
+}
+
 impl Drop for Running {
     fn drop(&mut self) {
         self.0.cancel();
@@ -26,6 +32,7 @@ impl Drop for Running {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Online {
     Fetch,
+    FetchFrom(String),
     Pull(String),
     PullAll,
     Push(String),
@@ -56,7 +63,7 @@ enum Message {
 impl Online {
     fn kind(&self) -> WorkKind {
         match self {
-            Self::Fetch => WorkKind::Fetch,
+            Self::Fetch | Self::FetchFrom(_) => WorkKind::Fetch,
             Self::Pull(_) | Self::PullAll => WorkKind::Pull,
             Self::Push(_) | Self::PullAndPush(_) | Self::ForcePush(..) => WorkKind::Push,
         }
@@ -64,11 +71,24 @@ impl Online {
 
     fn branch(&self) -> Option<&str> {
         match self {
-            Self::Fetch | Self::PullAll => None,
+            Self::Fetch | Self::FetchFrom(_) | Self::PullAll => None,
             Self::Pull(branch)
             | Self::Push(branch)
             | Self::PullAndPush(branch)
             | Self::ForcePush(branch, _) => Some(branch),
+        }
+    }
+
+    /// For who is asked something in the middle of it.
+    fn purpose(&self, name: &str) -> String {
+        match self {
+            Self::Fetch => format!("Para buscar em {name}."),
+            Self::FetchFrom(remote) => format!("Para buscar de {remote} em {name}."),
+            Self::PullAll => format!("Para puxar as branches de {name}."),
+            Self::Pull(branch) => format!("Para puxar {branch} em {name}."),
+            Self::Push(branch) | Self::PullAndPush(branch) | Self::ForcePush(branch, _) => {
+                format!("Para enviar {branch} de {name}.")
+            }
         }
     }
 
@@ -84,6 +104,10 @@ impl Online {
         Ok(match self {
             Self::Fetch => {
                 engine.fetch(network)?;
+                Outcome::Fetched
+            }
+            Self::FetchFrom(remote) => {
+                engine.fetch_from(network, remote)?;
                 Outcome::Fetched
             }
             Self::Pull(branch) => Outcome::Pulled(engine.pull(network, branch, mode(branch))?),
@@ -143,6 +167,10 @@ impl RepositorySession {
         self.go_online(Online::Pull(branch), cx);
     }
 
+    pub fn fetch_from(&mut self, remote: String, cx: &mut Context<Self>) {
+        self.go_online(Online::FetchFrom(remote), cx);
+    }
+
     pub fn push(&mut self, branch: String, cx: &mut Context<Self>) {
         self.go_online(Online::Push(branch), cx);
     }
@@ -170,20 +198,35 @@ impl RepositorySession {
         cx.background_spawn(async move { repository.only_on_server(&branch) })
     }
 
+    fn askpass(&self, purpose: String, cancel: &Cancel) -> Option<Askpass> {
+        self.asker.askpass(purpose, self.repository.root().to_path_buf(), cancel.clone())
+    }
+
+    /// For what has a place of its own to tell how it went.
+    pub(super) fn network(&self, purpose: String) -> Network {
+        let mut network = Network::silent();
+        network.askpass = self.askpass(purpose, &network.cancel);
+        network
+    }
+
     fn go_online(&mut self, what: Online, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
         }
+        let wait = self.stop_auto_fetch();
         let cancel = Cancel::default();
         let (sender, receiver) = async_channel::unbounded();
         let (engine, pull) = (self.engine.clone(), self.view.read(cx).pull());
+        let askpass = self.askpass(what.purpose(&self.repository.name()), &cancel);
         let started = thread::Builder::new().name("network".into()).spawn({
             let (what, cancel) = (what.clone(), cancel.clone());
             move || {
                 let tell = sender.clone();
-                let network = Network::new(cancel, move |progress| {
+                let mut network = Network::new(cancel, move |progress| {
                     tell.try_send(Message::Progress(progress)).ok();
                 });
+                network.askpass = askpass;
+                wait();
                 let outcome = what.run(&engine, &network, pull);
                 sender.try_send(Message::Ended(Box::new(outcome))).ok();
             }
@@ -222,6 +265,7 @@ impl RepositorySession {
         let server = |branch| server_of(references, branch);
         match what {
             Online::Fetch => "Buscando".to_owned(),
+            Online::FetchFrom(remote) => format!("Buscando em {remote}"),
             Online::PullAll => "Puxando todas as branches".to_owned(),
             Online::Pull(branch) => format!("Puxando {branch}"),
             Online::Push(branch) | Online::PullAndPush(branch) | Online::ForcePush(branch, _) => {
@@ -244,9 +288,13 @@ impl RepositorySession {
         let view = self.view.read(cx);
         let current = view.status().branch.clone();
         let branch = what.branch();
+        if matches!(outcome, Some(Ok(_))) {
+            self.trust_server_again(cx);
+        }
         match (outcome, branch) {
             // The user asked for it to stop, and a thread that broke has nothing to tell.
             (Some(Ok(Outcome::Fetched)) | Some(Err(GitError::Cancelled)) | None, _) => {}
+            (Some(Err(GitError::NoRemote)), _) => cx.emit(SessionEvent::NoRemote),
             (Some(Err(error)), _) => report(&error, cx),
             (Some(Ok(Outcome::Pulled(pulled))), _) => {
                 let text = told(&pulled, branch, current.as_deref()).into();

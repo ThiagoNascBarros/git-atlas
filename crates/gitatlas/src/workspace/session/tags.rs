@@ -1,9 +1,12 @@
 //! Making tags, sending them and deleting them.
 
-use gitatlas_core::vcs::{engine::Engine, git::GitError};
+use gitatlas_core::vcs::{
+    engine::Engine,
+    git::{GitError, Network},
+};
 use gpui_kit::{App, Context};
 
-use super::{RepositorySession, SessionEvent};
+use super::{RepositorySession, SessionEvent, report};
 
 /// A tag to be made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +19,10 @@ pub struct NewTag {
 }
 
 impl RepositorySession {
+    fn network_for_tag(&self, verb: &str, name: &str) -> Network {
+        self.network(format!("Para {verb} a tag {name} de {}.", self.repository.name()))
+    }
+
     /// `then` gets the problem when it was not made. When it was made and not sent, that is another
     /// message.
     pub fn create_tag(
@@ -26,12 +33,13 @@ impl RepositorySession {
     ) {
         let NewTag { name, target, message, remote } = tag;
         let (label, server) = (name.clone(), remote.clone());
+        let network = self.network_for_tag("enviar", &name);
         let act = move |engine: &Engine| {
             let entry = engine.create_tag(&name, &target, &message)?;
-            let sent = remote.map(|remote| engine.push_tag(&remote, &name));
+            let sent = remote.map(|remote| engine.push_tag(&network, &remote, &name));
             Ok((entry, sent.transpose().err()))
         };
-        self.perform(
+        self.perform_online(
             act,
             move |_, result, cx| {
                 let problem = match (result, server) {
@@ -62,14 +70,15 @@ impl RepositorySession {
 
     pub fn send_tag(&mut self, remote: String, name: String, cx: &mut Context<Self>) {
         let text = format!("A tag {name} foi enviada para {remote}.");
-        let act = move |engine: &Engine| engine.push_tag(&remote, &name);
-        self.perform(
+        let network = self.network_for_tag("enviar", &name);
+        let act = move |engine: &Engine| engine.push_tag(&network, &remote, &name);
+        self.perform_online(
             act,
-            move |_, result: Result<_, GitError>, cx| {
-                cx.emit(match result {
-                    Ok(_) => SessionEvent::Told(text.into()),
-                    Err(error) => SessionEvent::Problem(error.to_string().into()),
-                });
+            move |_, result, cx| match result {
+                Ok(()) => cx.emit(SessionEvent::Told(text.into())),
+                // The user gave up when asked for the password.
+                Err(GitError::Cancelled) => {}
+                Err(error) => report(&error, cx),
             },
             cx,
         );
@@ -85,19 +94,20 @@ impl RepositorySession {
         cx: &mut Context<Self>,
     ) {
         let label = name.clone();
+        let network = self.network_for_tag("excluir", &name);
         let act = move |engine: &Engine| {
-            let there =
-                match remote.map(|remote| (engine.delete_remote_tag(&remote, &name), remote)) {
-                    None => None,
-                    Some((Ok(_), remote)) => Some(format!("daqui e do {remote}")),
-                    Some((Err(GitError::TagNotThere(..)), remote)) => {
-                        Some(format!("daqui. No {remote} ela não estava"))
-                    }
-                    Some((Err(error), _)) => return Err(error),
-                };
+            let there = match remote.map(|it| (engine.delete_remote_tag(&network, &it, &name), it))
+            {
+                None => None,
+                Some((Ok(_), remote)) => Some(format!("daqui e do {remote}")),
+                Some((Err(GitError::TagNotThere(..)), remote)) => {
+                    Some(format!("daqui. No {remote} ela não estava"))
+                }
+                Some((Err(error), _)) => return Err(error),
+            };
             Ok((engine.delete_tag(&name)?, there))
         };
-        self.perform(
+        self.perform_online(
             act,
             move |_, result, cx| {
                 let problem = match result {

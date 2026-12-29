@@ -122,10 +122,14 @@ impl Workspace {
         let Opened { repository, status } = opened;
         let layout = self.layout;
         let engine = Engine::new(repository.clone(), self.dirs.journal_folder(repository.root()));
-        let session = cx.new(|cx| RepositorySession::new(engine, status, layout, window, cx));
+        let asker = self.asker.clone();
+        let session =
+            cx.new(|cx| RepositorySession::new(engine, asker, status, layout, window, cx));
         let view = session.read(cx).view().clone();
         let pull = self.settings.pull;
         view.update(cx, |view, cx| view.set_pull(pull, cx));
+        let every = self.settings.auto_fetch;
+        session.update(cx, |it, cx| it.set_auto_fetch(every, cx));
         cx.subscribe_in(&view, window, Self::on_repository).detach();
         self.read_templates(&view, repository.root(), cx);
         cx.subscribe_in(&session, window, |this, session, event, window, cx| {
@@ -138,6 +142,9 @@ impl Workspace {
                 SessionEvent::Rejected { branch, remote, commits } => {
                     let workspace = cx.weak_entity();
                     Notice::Rejected { branch, remote, commits, session: from, workspace }
+                }
+                SessionEvent::NoRemote => {
+                    Notice::NoRemote { session: from, workspace: cx.weak_entity() }
                 }
                 SessionEvent::InTheWay { trip, files } => {
                     return Self::ask_carry(session, trip, files, window, cx);

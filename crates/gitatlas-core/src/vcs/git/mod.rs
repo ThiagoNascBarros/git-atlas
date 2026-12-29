@@ -1,9 +1,15 @@
 //! Git, always through the `git` program installed on the system, so that the user's credentials
 //! and configuration apply.
 
+mod address;
+mod askpass;
+mod compare;
 mod conflicts;
+mod create;
+mod credentials;
 mod diff;
 mod error;
+mod flow;
 mod following;
 mod graph;
 mod hunks;
@@ -17,6 +23,7 @@ mod operation;
 mod parse;
 mod progress;
 mod refs;
+mod remotes;
 mod repository;
 mod search;
 mod show;
@@ -28,10 +35,17 @@ mod version;
 mod watch;
 mod words;
 
+pub use address::{check_address, name_in, without_password};
+pub use askpass::{Askpass, Question, Reply, Request, SOCKET, ask};
+pub use compare::Comparison;
 pub(crate) use conflicts::Stage;
 pub use conflicts::{ConflictFile, ConflictKind, SideNames, Versions};
+pub use create::{Ignore, License, NewRepository};
+pub use credentials::Keeper;
 pub use diff::{DiffSource, FileDiff, OnlyChange};
 pub use error::GitError;
+pub(crate) use flow::ReceiverState;
+pub use flow::{FinishPlan, Flow, FlowKind, FlowOrigin, Receiver};
 pub use following::{Following, OnlyThere, PullMode};
 pub use graph::{Edge, Graph, GraphRow};
 pub use hunks::{Block, LineAction, Lines, blocks};
@@ -40,10 +54,12 @@ pub use log::{HistoryPage, HistoryReader};
 pub use merge::{Merge, MergeSide, Pick, Picked, Region, RegionKind};
 pub use message::{Message, Person, Trailers};
 pub use model::*;
+pub(crate) use network::explain;
 pub use network::{Cancel, Network};
 pub use operation::{Operation, OperationKind};
 pub use progress::Progress;
 pub use refs::{LocalBranch, References, RemoteBranch, Tag};
+pub use remotes::Remote;
 pub use repository::Repository;
 pub use search::{Canceller, NotADate, SearchQuery, filters};
 pub use show::CommitDetails;
@@ -101,7 +117,7 @@ impl Git {
 
     /// A command that asks nothing, runs no program the repository picked and takes paths as they
     /// are written.
-    fn command(&self, folder: &Path) -> Command {
+    pub(crate) fn command(&self, folder: &Path) -> Command {
         let mut command = Command::new(&self.program);
         command
             .current_dir(folder)

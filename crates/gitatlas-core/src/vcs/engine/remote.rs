@@ -1,7 +1,9 @@
 //! Fetching, pulling and pushing. What talks to the server runs without the lock, as it may take
 //! minutes. Only joining what came with what is here can be undone.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
+
+use jiff::Timestamp;
 
 use super::{
     super::git::{Following, GitError, Network, OperationKind, PullMode, Repository},
@@ -52,6 +54,25 @@ impl Engine {
     pub fn fetch_from(&self, network: &Network, remote: &str) -> Result<(), GitError> {
         let label = format!("Buscar de {remote}");
         self.online(network, &label, &["fetch", "--progress", remote])
+    }
+
+    /// The same as `fetch`, for when nobody asked: only if the last one is older than `age`, and
+    /// without going to the journal. Tells whether it went.
+    pub fn fetch_quietly(&self, network: &Network, age: Duration) -> Result<bool, GitError> {
+        self.check_can_write()?;
+        let last = self.repository().last_fetch();
+        // A clock that went back does not stop it.
+        let is_recent = last.is_some_and(|last| {
+            let passed = Timestamp::now().duration_since(last).unsigned_abs();
+            passed < age
+        });
+        if is_recent || self.repository().run(["remote"])?.is_empty() {
+            return Ok(false);
+        }
+        let mut git = self.repository().command();
+        // Cleaning up may take long, and is for when the user is waiting anyway.
+        git.args(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--all"]);
+        network.run(&git).map(|()| true)
     }
 
     /// Brings what the server has in this branch, that may not be the one that is checked out.
@@ -154,6 +175,22 @@ impl Engine {
         let verb = if over.is_some() { "Forçar envio de" } else { "Enviar" };
         self.online(network, &format!("{verb} {branch} para {remote}"), &arguments)?;
         Ok(Sent { remote, is_new, had_all })
+    }
+
+    /// There is no way back from this one: it is not on this computer.
+    pub fn delete_remote_branch(
+        &self,
+        network: &Network,
+        remote: &str,
+        name: &str,
+    ) -> Result<(), GitError> {
+        let branch = format!("refs/heads/{name}");
+        let arguments = ["push", "--progress", "--delete", remote, &branch];
+        match self.online(network, &format!("Excluir {name} de {remote}"), &arguments) {
+            // Someone else was faster.
+            Err(GitError::AlreadyGone) => Ok(()),
+            result => result,
+        }
     }
 
     fn check_nothing_left(&self) -> Result<(), GitError> {

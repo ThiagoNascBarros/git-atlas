@@ -12,6 +12,6 @@ pub use dirs::AppDirs;
 pub use layout::{ClosedGroups, Layout};
 pub use recent::{RecentEntry, RecentStore};
 pub use session::Session;
-pub use settings::{Settings, ThemeChoice};
+pub use settings::{AutoFetch, Settings, ThemeChoice};
 pub use startup::Startup;
 pub use templates::{Template, Templates};

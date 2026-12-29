@@ -177,7 +177,7 @@ fn draw(icon: AppIcon, side: f32, time: f32) -> AnyElement {
 }
 
 /// Something without a button is going on.
-pub fn working(id: &'static str, side: f32, cx: &App) -> AnyElement {
+pub fn working(id: impl Into<ElementId>, side: f32, cx: &App) -> AnyElement {
     let icon = Icon::new(AppIcon::ArrowSync).size(ui(side)).flex_none();
     if cx.reduce_motion() {
         return icon.into_any_element();

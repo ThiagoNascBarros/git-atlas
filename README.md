@@ -91,8 +91,10 @@ contains no GitKraken code or visual assets and is not affiliated with GitKraken
 trademark of its owners.
 
 The interface uses [GPUI Kit](https://github.com/longbridge/gpui-kit) (Apache-2.0), the
-[Fluent](https://github.com/microsoft/fluentui-system-icons) icons (MIT) and the Inter and
-Cascadia Code fonts (OFL). Their licenses sit next to the files in `crates/gitatlas/assets`.
+[Fluent](https://github.com/microsoft/fluentui-system-icons) icons (MIT), the logos of
+[Simple Icons](https://github.com/simple-icons/simple-icons) (CC0) and the Inter and Cascadia Code
+fonts (OFL). Their licenses sit next to the files in `crates/gitatlas/assets`. The GitHub, GitLab and
+Bitbucket logos are trademarks of their owners and only name each service.
 
 ## License
 

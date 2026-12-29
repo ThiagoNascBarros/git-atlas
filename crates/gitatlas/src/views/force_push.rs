@@ -73,6 +73,8 @@ impl Render for ForcePushView {
             self.lost.commits.iter().map(|it| Self::render_commit(it, cx)).collect();
         v_flex()
             .gap(ui(14.))
+            .text_size(ui(13.))
+            .line_height(ui(20.))
             .child(text)
             .when(!commits.is_empty(), |it| {
                 it.child(

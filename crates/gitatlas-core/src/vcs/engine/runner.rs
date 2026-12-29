@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 
 use serde::{Deserialize, Serialize};
 
-use super::super::git::{GitError, Repository};
+use super::super::git::{GitError, Repository, without_password};
 
 /// The journal keeps the start of what a command reads. The rest would only fill the disk.
 const MOST_INPUT: usize = 4_000;
@@ -19,7 +19,7 @@ pub struct Command {
 impl From<&std::process::Command> for Command {
     fn from(git: &std::process::Command) -> Self {
         let line = git.get_args().fold("git".to_owned(), |line, argument| {
-            line + " " + &quoted(&argument.to_string_lossy())
+            line + " " + &quoted(&without_password(&argument.to_string_lossy()))
         });
         Self { line, input: None }
     }
