@@ -135,6 +135,11 @@ impl Workspace {
                         close(&dialog, window, cx);
                         return this.open(folder, window, cx);
                     }
+                    Err(error @ GitError::FilesMissing(_)) => {
+                        close(&dialog, window, cx);
+                        this.report(error.to_string(), cx);
+                        return this.open(folder, window, cx);
+                    }
                     Err(GitError::Cancelled) => None,
                     Err(error) => Some(error.to_string()),
                 };

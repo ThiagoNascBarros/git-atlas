@@ -1,8 +1,8 @@
 //! Cloning and creating repositories (Atlas-029).
 
-use std::{fs, net::TcpListener};
+use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt as _};
 
-use gitatlas_core::vcs::git::testing::Sandbox;
+use gitatlas_core::vcs::git::{Git, testing::Sandbox};
 
 use crate::common::Ui;
 
@@ -16,6 +16,7 @@ fn open_name(ui: &mut Ui) -> Option<String> {
 fn clones_a_repository_and_opens_it() {
     let sandbox = Sandbox::new();
     sandbox.commit("a.txt", "um\n", "Início");
+    sandbox.commit("a.txt", "dois\n", "Segundo");
     let folder = tempfile::tempdir().unwrap();
     let server = folder.path().join("loja.git");
     sandbox.git(&["clone", "-q", "--bare", ".", server.to_str().unwrap()]);
@@ -42,6 +43,37 @@ fn clones_a_repository_and_opens_it() {
     ui.wait_until("abrir", |ui| open_name(ui).as_deref() == Some("outra"));
     assert!(ui.dirs.home.join("Projetos/outra/a.txt").exists());
     assert!(!ui.shows("Clonar"));
+    // The keyboard is already in the history.
+    let history = ui.history();
+    let chosen = |ui: &mut Ui| ui.with(|_, cx| format!("{:?}", history.read(cx).selected()));
+    ui.wait_until("os commits aparecerem", |ui| ui.shows("Commit: Segundo"));
+    let before = chosen(&mut ui);
+    ui.press("down");
+    assert_ne!(chosen(&mut ui), before);
+}
+
+/// The filter of a file does not work here, as when Git LFS is missing.
+#[test]
+fn a_clone_that_only_missed_the_files_opens() {
+    let sandbox = Sandbox::new();
+    sandbox.commit("a.txt", "um\n", "Início");
+    let programs = tempfile::tempdir().unwrap();
+    let program = programs.path().join("git");
+    let missing = "warning: Clone succeeded, but checkout failed.";
+    let script = format!(
+        "#!/bin/sh\ngit \"$@\" || exit\ncase \"$*\" in *clone*) echo '{missing}' >&2; exit 128; esac\n"
+    );
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut ui = Ui::open(tempfile::tempdir().unwrap(), Git::new(&program), 1440.);
+    ui.click("Clonar repositório");
+    ui.fill("clone-address", sandbox.path().to_str().unwrap());
+    ui.fill("clone-folder", "~/Projetos/loja");
+    ui.click("Clonar");
+    ui.wait_until("abrir", |ui| open_name(ui).as_deref() == Some("loja"));
+    let told = "O repositório foi clonado, mas faltou escrever arquivos. Corrija a causa e \
+                descarte as alterações para tentar de novo.\n";
+    assert!(ui.shows(told));
 }
 
 #[test]

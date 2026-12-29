@@ -39,6 +39,7 @@
   configured or as the user picks (Atlas-030)
 - When the server refuses a branch, offers to pull first or to force it, after showing the commits that would leave the
   server and only while nobody sent anything newer (Atlas-030)
+- Sends to the fork when Git is configured that way, and pulls the first commits of a server that had none (Atlas-030)
 - Enter in the message of a stash puts the changes away also with "Reduzir movimento" on. Before, it only closed the
   window (Atlas-030)
 - Asks for the user and the password or token, for the passphrase of an SSH key and whether to trust a new server, in a
@@ -47,6 +48,11 @@
   files to ignore, a license and the name of the first branch (Atlas-029)
 - Shows the servers of a repository, tests whether they answer, and adds, changes and removes them, with a way back. A
   fetch can forget the branches that left the server (Atlas-032)
+- The password or the key in the address of a server is not shown and goes to no file of the app, and what the app writes
+  about a repository is only for the user to read (Atlas-032)
+- With several servers, a fetch goes on after one that fails and tells which one it was (Atlas-032)
+- A copy that only missed its files, as when Git LFS is not installed, stays and opens (Atlas-029)
+- The arrows go around the commits as soon as a repository opens (Atlas-029)
 - Looks for news in the servers every 5 or 15 minutes, or never. It never asks for a password, gives way to what the
   user asks for and stops when the server refuses it (Atlas-033)
 - Compares two branches, tags or commits, or a commit with the files as they are now: the commits that only one side has

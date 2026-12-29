@@ -60,10 +60,14 @@ impl Engine {
         {
             return Err(GitError::BadRemoteName(name.clone()));
         }
-        for address in [Some(&remote.fetch), remote.push.as_ref()].into_iter().flatten() {
-            check_address(address)?;
-        }
         let mut remotes = self.repository().remotes()?;
+        let old = remotes.iter().find(|it| Some(it.name.as_str()) == current);
+        // Git takes others, such as `../loja.git`: one that was already there stays.
+        let stays = |address: &&String| {
+            old.is_some_and(|old| old.fetch == **address || old.push.as_ref() == Some(*address))
+        };
+        let addresses = [Some(&remote.fetch), remote.push.as_ref()].into_iter().flatten();
+        addresses.filter(|it| !stays(it)).try_for_each(|it| check_address(it))?;
         if Some(name.as_str()) != current && remotes.iter().any(|it| it.name == *name) {
             return Err(GitError::RemoteExists(name.clone()));
         }

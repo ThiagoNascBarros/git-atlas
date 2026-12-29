@@ -28,16 +28,61 @@ pub fn check_address(address: &str) -> Result<(), GitError> {
     if is_ssh { Ok(()) } else { wrong() }
 }
 
-/// For showing: the password that may be in it is not for who looks at the screen.
+/// Takes the place of a secret.
+const HIDDEN: &str = "***";
+/// How the keys start in the services that people use the most.
+const KEYS: [&str; 13] = [
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "glpat-",
+    "gldt-",
+    "glrt-",
+    "gloas-",
+    "ATBB",
+    "ATCTT",
+    "ATATT",
+];
+/// No service has names as long as the keys that start in no special way.
+const LONGEST_NAME: usize = 39;
+
+/// An address in parts: the scheme, who enters, and the rest, that starts with `@`.
+fn parts(address: &str) -> Option<(&str, &str, &str)> {
+    let (scheme, rest) = address.split_once("://")?;
+    let end = rest.find('/').unwrap_or(rest.len());
+    let (user, _) = rest[..end].rsplit_once('@')?;
+    Some((scheme, user, &rest[user.len()..]))
+}
+
+/// Many services take a key in the place of the name.
+fn is_key(name: &str) -> bool {
+    KEYS.iter().any(|start| name.starts_with(start))
+        || name.len() > LONGEST_NAME && name.chars().all(|it| it.is_ascii_alphanumeric())
+}
+
+/// For showing and for keeping: the password or the key that may be in it is not for who looks at
+/// the screen, nor for a file.
 pub fn without_password(address: &str) -> String {
-    let hidden = || {
-        let (scheme, rest) = address.split_once("://")?;
-        let end = rest.find('/').unwrap_or(rest.len());
-        let (user, _) = rest[..end].rsplit_once('@')?;
-        let (name, _) = user.split_once(':')?;
-        Some(format!("{scheme}://{name}:***{}", &rest[user.len()..]))
+    let Some((scheme, user, rest)) = parts(address) else { return address.to_owned() };
+    let (name, password) = match user.split_once(':') {
+        Some((name, _)) => (name, ":***"),
+        None => (user, ""),
     };
-    hidden().unwrap_or_else(|| address.to_owned())
+    let name = if is_key(name) { HIDDEN } else { name };
+    format!("{scheme}://{name}{password}{rest}")
+}
+
+/// The same address without what was hidden in it, so that Git asks for it. `None` when nothing was.
+pub(crate) fn without_hidden(address: &str) -> Option<String> {
+    let (scheme, user, rest) = parts(address)?;
+    let name = user.strip_suffix(":***");
+    match name.unwrap_or(user) {
+        HIDDEN => Some(format!("{scheme}://{}", &rest[1..])),
+        _ => name.map(|name| format!("{scheme}://{name}{rest}")),
+    }
 }
 
 /// The name of the folder for a clone, as Git picks it.
@@ -60,10 +105,31 @@ mod tests {
             ("https://ana:segredo@servidor/loja.git", "https://ana:***@servidor/loja.git"),
             ("https://ana:a@b@servidor/loja.git", "https://ana:***@servidor/loja.git"),
             ("https://ana@servidor/loja.git", "https://ana@servidor/loja.git"),
+            ("https://ghp_x1@github.com/a/b.git", "https://***@github.com/a/b.git"),
+            ("https://github_pat_x1:@github.com/b.git", "https://***:***@github.com/b.git"),
+            ("https://glpat-x1:x-oauth-basic@servidor/b", "https://***:***@servidor/b"),
+            (
+                "https://0123456789abcdef0123456789abcdef01234567@servidor/b",
+                "https://***@servidor/b",
+            ),
             ("https://servidor:8080/a@b", "https://servidor:8080/a@b"),
             ("git@servidor:ana/loja.git", "git@servidor:ana/loja.git"),
         ] {
             assert_eq!(without_password(address), shown);
+            assert_eq!(without_password(shown), shown);
+        }
+    }
+
+    #[test]
+    fn an_address_works_without_what_was_hidden() {
+        for (shown, address) in [
+            ("https://ana:***@servidor/b", Some("https://ana@servidor/b")),
+            ("https://***@servidor/b", Some("https://servidor/b")),
+            ("https://***:***@servidor/b", Some("https://servidor/b")),
+            ("https://ana@servidor/b", None),
+            ("git@servidor:b", None),
+        ] {
+            assert_eq!(without_hidden(shown).as_deref(), address, "{shown}");
         }
     }
 

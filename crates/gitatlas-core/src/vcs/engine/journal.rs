@@ -2,8 +2,9 @@
 
 use std::{
     collections::HashSet,
-    fs::{self, File},
+    fs::{self, File, Metadata, Permissions},
     io::{self, Write as _},
+    os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
 };
 
@@ -89,6 +90,8 @@ impl Journal {
     }
 
     pub fn start(&self, started: &Started) -> io::Result<()> {
+        // The new one gets the permissions of this one.
+        Self::open(&self.started)?;
         write_atomic(&self.started, &serde_json::to_vec(started)?)
     }
 
@@ -109,8 +112,18 @@ impl Journal {
         self.entries.last().map_or(1, |entry| entry.id + 1)
     }
 
+    /// The names and the messages in it are not for the other users of the computer.
+    fn open(path: &Path) -> io::Result<File> {
+        let file = File::options().create(true).append(true).mode(0o600).open(path)?;
+        close_to_others(path, &file.metadata()?);
+        Ok(file)
+    }
+
     /// Reads the file, if it is not what is in memory.
     pub fn load(&mut self) -> io::Result<()> {
+        if let Ok(about) = fs::metadata(&self.file) {
+            close_to_others(&self.file, &about);
+        }
         let text = match fs::metadata(&self.file) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(error),
@@ -137,7 +150,7 @@ impl Journal {
             needed.extend(before.into_iter().flat_map(State::copies));
             copies.clean(&needed);
         } else if let Some(entry) = self.entries.last() {
-            let mut file = File::options().create(true).append(true).open(&self.file)?;
+            let mut file = Self::open(&self.file)?;
             // After a line left in half, this one must start on its own.
             let is_whole = fs::read(&self.file)?.last().is_none_or(|byte| *byte == b'\n');
             if !is_whole {
@@ -179,6 +192,14 @@ impl Entry {
 
     fn copies(&self) -> impl Iterator<Item = &str> {
         self.delta.copies().map(|copy| copy.content.as_str())
+    }
+}
+
+/// Takes the permissions that only the user should have. Some disks have none, and there it stays.
+pub fn close_to_others(path: &Path, about: &Metadata) {
+    let mode = about.permissions().mode();
+    if mode & 0o077 != 0 {
+        fs::set_permissions(path, Permissions::from_mode(mode & 0o700)).ok();
     }
 }
 
