@@ -187,6 +187,13 @@ impl Workspace {
         self.show(active, window, cx);
     }
 
+    /// Leaves everything, as when the window goes away.
+    pub fn close_all(&mut self, cx: &mut Context<Self>) {
+        self.tabs.clear();
+        self.active = None;
+        cx.notify();
+    }
+
     /// Goes around the tabs.
     pub(super) fn step_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.tabs.len() as isize;

@@ -69,7 +69,11 @@ impl RepositorySession {
             carry,
             move |problem, cx| {
                 if let Some(problem) = problem {
-                    this.update(cx, |_, cx| cx.emit(SessionEvent::Problem(problem.into()))).ok();
+                    // This runs while the session is being updated.
+                    cx.defer(move |cx| {
+                        this.update(cx, |_, cx| cx.emit(SessionEvent::Problem(problem.into())))
+                            .ok();
+                    });
                 }
             },
             cx,
