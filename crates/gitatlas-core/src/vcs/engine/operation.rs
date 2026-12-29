@@ -54,7 +54,7 @@ impl Engine {
                 entry.since = Some(started.as_ref().map_or(entry.id, |it| it.id));
                 match started.and_then(|it| Some((it.before?, it.label))) {
                     Some((start, label)) => {
-                        let after = State::read(&self.repository, &start.files(), copies)?;
+                        let after = State::read_after(&self.repository, &start.files(), copies)?;
                         let start = start.with_others(&after, &entry.delta);
                         let delta = start.delta(&after, true);
                         entry.delta = Default::default();

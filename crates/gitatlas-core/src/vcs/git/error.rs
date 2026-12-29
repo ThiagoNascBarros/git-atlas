@@ -61,6 +61,11 @@ pub enum GitError {
     BranchExists(String),
     #[error("\"{0}\" não serve como nome de branch. Use letras, números, - _ . e / sem espaços.")]
     BadBranchName(String),
+    #[error(
+        "O repositório ainda não tem commits. Faça o primeiro antes de criar uma branch sem mudar \
+         para ela."
+    )]
+    NoCommits,
     #[error("\"{0}\" é a branch atual. Mude para outra antes de excluir.")]
     BranchInUse(String),
     #[error(
@@ -75,6 +80,11 @@ pub enum GitError {
     NothingToMerge(String),
     #[error("\"{0}\" tem commits próprios, então não dá para só avançar. Crie um commit de merge.")]
     CannotForward(String),
+    #[error(
+        "As duas branches não têm nenhum commit em comum, então não dá para mesclar. Confira se \
+         escolheu a branch certa."
+    )]
+    Unrelated,
     /// Nothing was changed.
     #[error(
         "Os dois lados mudaram as mesmas linhas em {} ({}). Nada mudou. Crie um commit de merge \
@@ -134,12 +144,14 @@ impl GitError {
             Self::ChangesInTheWay(_) => "changes-in-the-way",
             Self::BranchExists(_) => "branch-exists",
             Self::BadBranchName(_) => "bad-branch-name",
+            Self::NoCommits => "no-commits",
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
             Self::StagedLeft => "staged-left",
             Self::NothingToCopy => "nothing-to-copy",
             Self::NothingToMerge(_) => "nothing-to-merge",
             Self::CannotForward(_) => "cannot-forward",
+            Self::Unrelated => "unrelated",
             Self::MergeConflicts(_) => "merge-conflicts",
             Self::NoOperation => "no-operation",
             Self::EmptyStep => "empty-step",
