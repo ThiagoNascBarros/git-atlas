@@ -222,7 +222,8 @@ impl Workspace {
             | RepositoryEvent::PullAll
             | RepositoryEvent::Push
             | RepositoryEvent::Cancel
-            | RepositoryEvent::StopHook => {}
+            | RepositoryEvent::StopHook
+            | RepositoryEvent::Reflog => {}
             RepositoryEvent::Theme(choice) => self.set_theme(choice, window, cx),
             RepositoryEvent::Ask(request) => self.on_request(request, window, cx),
             RepositoryEvent::CreateBranch { name, from, switch } => {

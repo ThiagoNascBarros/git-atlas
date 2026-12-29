@@ -9,6 +9,7 @@ pub mod history;
 mod hook;
 pub mod menu;
 pub mod references;
+pub mod reflog;
 mod seal;
 pub mod search;
 pub mod seen;
@@ -16,6 +17,7 @@ mod server;
 mod side;
 mod status_bar;
 mod toolbar;
+mod tools;
 
 use gitatlas_core::{
     config::{Layout, ThemeChoice},
@@ -35,7 +37,7 @@ use gpui_kit::{
 
 use self::{
     commit_box::{CommitBox, CommitEvent},
-    details::DetailsView,
+    details::{DetailsEvent, DetailsView},
     diff::DiffView,
     file::FileView,
     files::{FilesEvent, FilesView, Section, SectionKind},
@@ -43,6 +45,7 @@ use self::{
     hook::RunningHook,
     menu::{Origin, Request},
     references::{ReferencesEvent, ReferencesView},
+    reflog::{ReflogEvent, ReflogView},
     search::SearchView,
     seen::Seen,
     server::Server,
@@ -95,6 +98,8 @@ pub enum RepositoryEvent {
     Stash,
     /// Show what was done.
     Journal,
+    /// Show where the references have been.
+    Reflog,
     EditIgnore,
     /// Show the templates of messages.
     Templates,
@@ -137,6 +142,8 @@ pub struct RepositoryView {
     shows_diff: bool,
     /// In the place of the graph, while there is one open.
     file: Entity<FileView>,
+    /// There too.
+    reflog: Entity<ReflogView>,
     /// While someone writes the name of a new branch.
     branch_form: Option<Entity<BranchForm>>,
     /// What the user did last, in their words, and what they undid last.
@@ -169,6 +176,14 @@ impl RepositoryView {
         .detach();
         let file = cx.new(FileView::new);
         cx.observe(&file, |_, _, cx| cx.notify()).detach();
+        let reflog = cx.new(ReflogView::new);
+        cx.observe(&reflog, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&reflog, |_, _, event, cx| {
+            if let ReflogEvent::Ask(request) = event {
+                cx.emit(RepositoryEvent::Ask(request.clone()));
+            }
+        })
+        .detach();
         let references = cx.new(|cx| ReferencesView::new(layout.closed_groups, cx));
         cx.subscribe(&references, |this, _, event, cx| match event {
             ReferencesEvent::Closed(closed) => {
@@ -201,6 +216,13 @@ impl RepositoryView {
             }
         })
         .detach();
+        let details = cx.new(|cx| DetailsView::new(as_tree, cx));
+        cx.subscribe(&details, |_, _, event, cx| {
+            if let DetailsEvent::Ask(request) = event {
+                cx.emit(RepositoryEvent::Ask(request.clone()));
+            }
+        })
+        .detach();
         let mut this = Self {
             name,
             status: Status::default(),
@@ -211,10 +233,11 @@ impl RepositoryView {
             side: SideTab::default(),
             files,
             commit_box,
-            details: cx.new(|cx| DetailsView::new(as_tree, cx)),
+            details,
             diff,
             shows_diff: false,
             file,
+            reflog,
             branch_form: None,
             next_undo: None,
             next_redo: None,
@@ -280,6 +303,10 @@ impl RepositoryView {
         &self.file
     }
 
+    pub fn reflog(&self) -> &Entity<ReflogView> {
+        &self.reflog
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -291,6 +318,7 @@ impl RepositoryView {
     /// The branches and tags, and what the graph has of them.
     pub fn set_references(&mut self, references: References, seen: Seen, cx: &mut Context<Self>) {
         self.history.update(cx, |it, cx| it.set_references(&references, seen.clone(), cx));
+        self.reflog.update(cx, |it, cx| it.set_references(&references, cx));
         self.references.update(cx, |it, cx| it.set(references, seen.clone(), cx));
         self.seen = seen;
         cx.notify();
@@ -310,6 +338,7 @@ impl RepositoryView {
         self.diff.update(cx, |diff, cx| diff.set_read_only(version.is_some(), cx));
         self.details.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         self.references.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
+        self.reflog.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         self.history.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         cx.notify();
     }
@@ -447,13 +476,13 @@ impl RepositoryView {
                     .child(card("references", "Referências", cx).child(self.references.clone())),
             );
         let is_open = self.shows_diff;
-        let graph = match self.file.read(cx).subject() {
-            Some(_) => card("file", "Arquivo", cx).child(self.file.clone()),
-            None => card("graph", "Histórico", cx).child(self.history.clone()),
-        };
-        let seen = match self.file.read(cx).subject() {
-            Some(_) => None,
-            None => self.render_seen(cx),
+        let (graph, seen) = if self.file.read(cx).subject().is_some() {
+            (card("file", "Arquivo", cx).child(self.file.clone()), None)
+        } else if self.reflog.read(cx).is_open() {
+            (card("reflog-card", "Reflog", cx).child(self.reflog.clone()), None)
+        } else {
+            let graph = card("graph", "Histórico", cx).child(self.history.clone());
+            (graph, self.render_seen(cx))
         };
         let graph = resizable_panel().child(
             v_flex()

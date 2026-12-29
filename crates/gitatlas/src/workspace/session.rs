@@ -7,6 +7,7 @@ mod graph;
 mod look;
 mod network;
 mod operations;
+mod reflog;
 mod search;
 
 use std::{
@@ -20,8 +21,8 @@ use gitatlas_core::{
     vcs::{
         engine::{Engine, NewCommit},
         git::{
-            Cancel, Change, ChangeKind, Changed, DiffSource, GitError, HistoryReader, Repository,
-            SigningProblem, Status, Watcher,
+            Cancel, Change, ChangeKind, Changed, DiffSource, GitError, Repository, SigningProblem,
+            Status, Watcher,
         },
     },
 };
@@ -40,13 +41,10 @@ use crate::views::repository::{
     files::{FilesView, SectionKind},
     history::{HistoryEvent, HistoryView, Selection},
     references::ReferencesEvent,
+    reflog::ReflogView,
     search::SearchView,
 };
 
-/// Enough for the first screen, so that it shows at once.
-const FIRST_PAGE: usize = 1_000;
-/// What comes after it, without anyone having to scroll.
-const NEXT_PAGE: usize = 50_000;
 /// Programs change many files at once: how long to wait for the others.
 const SETTLING: Duration = Duration::from_millis(200);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -82,6 +80,7 @@ pub struct RepositorySession {
     details: Entity<DetailsView>,
     diff: Entity<DiffView>,
     file: Entity<FileView>,
+    reflog: Entity<ReflogView>,
     search: Entity<SearchView>,
     /// What the user chose to see in the graph, even what does not exist now.
     graph: GraphFilter,
@@ -104,6 +103,7 @@ pub struct RepositorySession {
     reading_revisions: Task<()>,
     /// Apart from the one of the file, that is read again whenever the folder changes.
     reading_lines: Task<()>,
+    reading_reflog: Task<()>,
     reading_ways_back: Task<()>,
     /// Dropping it stops the search.
     searching: Task<()>,
@@ -134,8 +134,8 @@ impl RepositorySession {
         let details = view.read(cx).details().clone();
         cx.subscribe(&history, |this, _, event, cx| match event {
             HistoryEvent::Select(selection) => this.show_selection(selection, cx),
-            // Who is looking at a file goes on.
-            HistoryEvent::Fall(_) if this.file.read(cx).subject().is_some() => {}
+            // Who is looking at something else goes on.
+            HistoryEvent::Fall(_) if this.is_graph_covered(cx) => {}
             HistoryEvent::Fall(selection) => this.show_selection(selection, cx),
             // For who has the window.
             HistoryEvent::Ask(_) => {}
@@ -144,6 +144,8 @@ impl RepositorySession {
         cx.subscribe(&details, |this, _, event, cx| match event {
             DetailsEvent::GoTo(hash) => this.go_to(hash, cx),
             DetailsEvent::Stash(action, hash) => this.on_stash(*action, hash.clone(), cx),
+            // For who has the window.
+            DetailsEvent::Ask(_) => {}
         })
         .detach();
         let references = view.read(cx).references().clone();
@@ -162,6 +164,8 @@ impl RepositorySession {
         cx.subscribe(&diff, Self::on_diff_event).detach();
         let file = view.read(cx).file().clone();
         cx.subscribe(&file, Self::on_file_event).detach();
+        let reflog = view.read(cx).reflog().clone();
+        cx.subscribe(&reflog, Self::on_reflog_event).detach();
         let search = view.read(cx).search().clone();
         cx.subscribe_in(&search, window, Self::on_search).detach();
         let mut this = Self {
@@ -172,6 +176,7 @@ impl RepositorySession {
             details,
             diff,
             file,
+            reflog,
             search,
             graph,
             looks: 0,
@@ -187,6 +192,7 @@ impl RepositorySession {
             reading_blame: Task::ready(()),
             reading_revisions: Task::ready(()),
             reading_lines: Task::ready(()),
+            reading_reflog: Task::ready(()),
             reading_ways_back: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,
@@ -219,19 +225,6 @@ impl RepositorySession {
 
     pub fn view(&self) -> &Entity<RepositoryView> {
         &self.view
-    }
-
-    fn go_to(&mut self, hash: &str, cx: &mut Context<Self>) {
-        if self.history.update(cx, |history, cx| history.go_to(hash, cx)) {
-            return;
-        }
-        if self.view.read(cx).seen().filter.is_active() {
-            // The graph does not have it because the user asked, but it still can be seen.
-            let selection = Selection::Commit(hash.to_owned());
-            self.history.update(cx, |history, cx| history.select(selection, cx));
-        } else {
-            cx.emit(SessionEvent::Problem("O histórico não tem este commit.".into()));
-        }
     }
 
     /// The files with local changes and the files of the commit.
@@ -334,8 +327,9 @@ impl RepositorySession {
 
     fn show_selection(&mut self, selection: &Selection, cx: &mut Context<Self>) {
         self.close_diff(cx);
-        // It is in the place of the graph, and someone went to a commit there.
+        // They are in the place of the graph, and someone went to a commit there.
         self.file.update(cx, |it, cx| it.close(cx));
+        self.reflog.update(cx, |it, cx| it.close(cx));
         self.update_search_status(cx);
         let hash = match selection {
             Selection::Local => {
@@ -484,18 +478,6 @@ impl RepositorySession {
         self.refresh_history(cx);
     }
 
-    /// Reads the list of commits again, if it is not the same.
-    fn refresh_history(&mut self, cx: &mut Context<Self>) {
-        let view = self.view.read(cx);
-        let files = view.status().changed_files();
-        let references = view.references().read(cx).references();
-        let history_of = HistoryOf::new(references, &self.graph, files > 0);
-        if self.history_of.as_ref() != Some(&history_of) {
-            self.history_of = Some(history_of.clone());
-            self.read_history(history_of, cx);
-        }
-    }
-
     /// The open file may have other changes now, or none.
     fn refresh_diff(&mut self, cx: &mut Context<Self>) {
         let status = self.view.read(cx).status();
@@ -515,75 +497,6 @@ impl RepositorySession {
             Some(source) => self.read_diff(source, cx),
             None => self.close_diff(cx),
         }
-    }
-
-    /// The list on screen stays until the first page of the new one arrives.
-    fn read_history(&mut self, history_of: HistoryOf, cx: &mut Context<Self>) {
-        let mut reader =
-            HistoryReader::new(self.repository.clone(), history_of.head, history_of.stashes)
-                .starting_at(history_of.tips);
-        // The commits in sight are in the first page, or else the list would jump.
-        let first = self.history.read(cx).top_row() + FIRST_PAGE;
-        let start = cx.background_spawn(async move {
-            let local = history_of.has_local_changes.then(|| reader.local_changes());
-            reader.next(first).map(|page| (local, page, reader))
-        });
-        self.reading = cx.spawn(async move |this, cx| {
-            let (local, page, mut reader) = match start.await {
-                Ok(start) => start,
-                Err(error) => return this.update(cx, |_, cx| report(&error, cx)).unwrap_or(()),
-            };
-            let shown = this.update(cx, |this, cx| {
-                let files = this.view.read(cx).status().changed_files();
-                this.history.update(cx, |it, cx| {
-                    it.set(local.map(|row| (files, row)), page, cx);
-                    let is_gone = match it.selected() {
-                        // What someone opens a repository to see.
-                        None => true,
-                        Some(Selection::Local) => !it.has_local_changes(),
-                        // It may be in the next pages.
-                        Some(Selection::Commit(_)) => false,
-                    };
-                    if is_gone {
-                        it.select_first(cx);
-                    }
-                });
-                this.show_people(cx);
-                this.read_git_template(cx);
-            });
-            if shown.is_err() {
-                return;
-            }
-            while !reader.is_complete() {
-                let next = cx.background_spawn(async move {
-                    let page = reader.next(NEXT_PAGE);
-                    (reader, page)
-                });
-                let (read, page) = next.await;
-                reader = read;
-                let added = this.update(cx, |this, cx| match page {
-                    Ok(page) => {
-                        this.history.update(cx, |it, cx| it.add_page(page, cx));
-                        true
-                    }
-                    Err(error) => {
-                        report(&error, cx);
-                        false
-                    }
-                });
-                if !added.unwrap_or(false) {
-                    return;
-                }
-            }
-            this.update(cx, |this, cx| {
-                this.history.update(cx, |it, cx| {
-                    if it.selected().is_some() && !it.has_selected() {
-                        it.select_first(cx);
-                    }
-                });
-            })
-            .ok();
-        });
     }
 }
 

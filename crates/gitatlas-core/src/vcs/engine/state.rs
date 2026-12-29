@@ -13,13 +13,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::{
-    super::git::{GitError, OperationKind, Repository},
+    super::git::{GitError, OperationKind, Repository, UNDO},
     copies::{Copies, Copy, look},
     runner::Runner,
 };
-
-/// What update-ref writes in the reflog.
-const REASON: &str = "gitatlas: volta";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -412,14 +409,14 @@ impl Delta {
             false => vec![leave + &others],
         };
         for lines in steps.iter().filter(|lines| !lines.is_empty()) {
-            runner.run_with(["update-ref", "-m", REASON, "--stdin"], lines.as_bytes())?;
+            runner.run_with(["update-ref", "-m", UNDO, "--stdin"], lines.as_bytes())?;
         }
         match self.head.as_ref().map(|pair| pair.along(direction).1) {
             Some(to) if to.starts_with("refs/") => {
-                runner.run(["symbolic-ref", "-m", REASON, "HEAD", to])?;
+                runner.run(["symbolic-ref", "-m", UNDO, "HEAD", to])?;
             }
             Some(to) => {
-                runner.run(["update-ref", "-m", REASON, "--no-deref", "HEAD", to])?;
+                runner.run(["update-ref", "-m", UNDO, "--no-deref", "HEAD", to])?;
             }
             None => {}
         }

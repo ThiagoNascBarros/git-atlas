@@ -133,6 +133,7 @@ impl RepositorySession {
                 }
             }
             RepositoryEvent::StopHook => self.stop_hook(),
+            RepositoryEvent::Reflog => self.open_reflog(cx),
             // For who has the window.
             _ => {}
         }

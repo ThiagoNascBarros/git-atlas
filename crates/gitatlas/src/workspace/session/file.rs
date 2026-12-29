@@ -45,6 +45,7 @@ impl RepositorySession {
         let is_empty = is_gone && matches!(source, DiffSource::Commit { .. });
         let tab = if is_empty { FileTab::History } else { tab };
         self.close_diff(cx);
+        self.reflog.update(cx, |it, cx| it.close(cx));
         self.file.update(cx, |it, cx| it.open(subject, tab, cx));
     }
 
@@ -88,11 +89,7 @@ impl RepositorySession {
         self.reading_revisions = Task::ready(());
         self.reading_lines = Task::ready(());
         self.file.update(cx, |it, cx| it.close(cx));
-        // The panel on the right goes back to what the graph has selected.
-        match self.history.read(cx).selected().cloned() {
-            Some(selection) => self.show_selection(&selection, cx),
-            None => self.close_diff(cx),
-        }
+        self.back_to_graph(cx);
     }
 
     fn read_blame(&mut self, version: FileVersion, cx: &mut Context<Self>) {

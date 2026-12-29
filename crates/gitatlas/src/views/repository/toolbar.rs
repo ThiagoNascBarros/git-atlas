@@ -58,6 +58,8 @@ impl RepositoryView {
                 icon_button("journal", AppIcon::History, "Diário de operações")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Journal))),
             )
+            .child(separator())
+            .child(self.render_tools(narrow, cx))
             .child(div().flex_1())
             .child(
                 h_flex()

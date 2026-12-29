@@ -10,6 +10,8 @@
   what to do about it, and that commit can go without a signature (Atlas-045)
 - Shows what a hook says while a commit waits for it, with a way to stop it. When a hook says no, all of its answer shows,
   and going without hooks is a choice for that commit only (Atlas-046)
+- The reflog of what is checked out and of each branch, in plain words, marking the commits that no branch has any more
+  and making a branch from any of them (Atlas-047)
 - Switches to branches, remote branches, tags and commits, from the menu, with two clicks or with Enter. Changes in the
   way are put away, taken along or left alone, as the user picks (Atlas-022)
 - Creates branches from the toolbar or from any place in the history, renames them and deletes them here and on the

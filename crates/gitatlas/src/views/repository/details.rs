@@ -1,12 +1,12 @@
 //! What the selected commit is: its message, who made it, where it came from and its files.
 
-use gitatlas_core::vcs::git::{CommitDetails, Signature};
+use gitatlas_core::vcs::git::{Commit, CommitDetails, Signature};
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    AnyElement, AppContext as _, ClipboardItem, Context, Entity, EventEmitter,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::{
-        ActiveTheme as _, Sizable as _, StyledExt as _, WindowExt as _,
+        ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         h_flex,
         notification::NotificationType,
@@ -21,6 +21,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use super::{
     StashAction,
     files::{FilesView, Section, SectionKind},
+    menu::{Origin, Request},
     seal::seal,
 };
 use crate::{
@@ -39,12 +40,15 @@ pub enum DetailsEvent {
     GoTo(String),
     /// Do this with the stash on screen, by its hash.
     Stash(StashAction, String),
+    Ask(Request),
 }
 
 pub struct DetailsView {
     details: Option<CommitDetails>,
     /// Checking takes longer, so it comes later.
     signature: Option<Signature>,
+    /// The hash of a commit that no branch has.
+    lost: Option<String>,
     files: Entity<FilesView>,
     is_read_only: bool,
 }
@@ -56,6 +60,7 @@ impl DetailsView {
         Self {
             details: None,
             signature: None,
+            lost: None,
             files: cx.new(|cx| FilesView::new(as_tree, cx)),
             is_read_only: false,
         }
@@ -94,6 +99,47 @@ impl DetailsView {
     pub fn set_signature(&mut self, signature: Option<Signature>, cx: &mut Context<Self>) {
         self.signature = signature;
         cx.notify();
+    }
+
+    /// The commit with this hash is one that no branch has, if it is the one on screen.
+    pub fn set_lost(&mut self, lost: Option<String>, cx: &mut Context<Self>) {
+        self.lost = lost;
+        cx.notify();
+    }
+
+    fn render_lost(&self, commit: &Commit, cx: &mut Context<Self>) -> Option<AnyElement> {
+        const LOST: &str =
+            "Nenhuma branch tem este commit. O Git o apaga depois de algumas semanas.";
+        self.lost.as_ref().filter(|hash| **hash == commit.hash)?;
+        let from = Origin {
+            revision: commit.hash.clone(),
+            name: format!("commit {}", commit.short_hash()),
+        };
+        let button = Button::new("branch-from-lost")
+            .primary()
+            .small()
+            .w_full()
+            .icon(Icon::new(AppIcon::Branch).size(ui(14.)))
+            .label("Criar branch daqui")
+            .accessibility_label("Criar branch daqui")
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(DetailsEvent::Ask(Request::CreateBranch(Some(from.clone()))));
+            }));
+        let warning = Icon::new(AppIcon::Warning).flex_none().size(ui(16.));
+        let notice = v_flex()
+            .gap(ui(8.))
+            .child(
+                h_flex()
+                    .id("lost-commit")
+                    .aria_label(LOST)
+                    .items_start()
+                    .gap(ui(6.))
+                    .child(warning.text_color(colors(cx).warning))
+                    .child(div().flex_1().min_w_0().child(LOST))
+                    .test_support(),
+            )
+            .when(!self.is_read_only, |notice| notice.child(button));
+        Some(notice.into_any_element())
     }
 
     fn copy_hash(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -226,6 +272,7 @@ impl DetailsView {
                         )
                     }),
             )
+            .children(self.render_lost(commit, cx))
     }
 }
 

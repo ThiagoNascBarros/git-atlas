@@ -16,6 +16,7 @@ mod history;
 mod hooks;
 mod ignore;
 mod references;
+mod reflog;
 mod refresh;
 mod remote;
 mod search;

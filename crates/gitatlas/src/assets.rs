@@ -36,6 +36,7 @@ app_icons! {
     ArrowDown => "arrow-down",
     ArrowLeft => "arrow-left",
     ArrowRight => "arrow-right",
+    ArrowSwap => "arrow-swap",
     ArrowSync => "arrow-sync",
     ArrowUp => "arrow-up",
     Branch => "branch",
@@ -82,6 +83,7 @@ app_icons! {
     Undo => "arrow-undo",
     Warning => "warning",
     Whitespace => "text-paragraph",
+    Wrench => "wrench",
 }
 
 /// GitAtlas's files and, where they are missing, the ones the kit's components use.
