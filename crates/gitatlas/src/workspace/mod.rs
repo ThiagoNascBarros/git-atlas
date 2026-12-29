@@ -99,6 +99,8 @@ impl Workspace {
                     theme::apply(ThemeChoice::System, window, cx);
                 }
             }),
+            // Without this, shortcuts stop working when what had the keyboard leaves the screen.
+            cx.on_focus_lost(window, |this, window, cx| this.focus_handle.focus(window, cx)),
             cx.on_app_quit(|this, _| this.finish_saving()),
         ];
         let mut this = Self {
@@ -361,7 +363,7 @@ impl Render for Workspace {
         for notice in std::mem::take(&mut self.notices) {
             window.defer(cx, move |window, cx| window.push_notification(notice.toast(), cx));
         }
-        // Without this, shortcuts stop working once the focused element leaves the screen.
+        // The same when nothing has it yet.
         if window.focused(cx).is_none() {
             self.focus_handle.focus(window, cx);
         }

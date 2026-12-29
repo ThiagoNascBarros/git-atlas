@@ -161,6 +161,67 @@ fn everything_may_be_left_out() {
 }
 
 #[test]
+fn commits_are_left_out_and_reworded_whatever_git_checks() {
+    use StepAction::*;
+    for check in ["warn", "error"] {
+        let (bench, hashes) = four();
+        bench.sandbox.git(&["config", "rebase.missingCommitsCheck", check]);
+        let [one, two, three, four] = &hashes[..] else { panic!() };
+        let steps =
+            steps(&[(one, Keep), (two, Drop), (three, Reword("Outra".into())), (four, Keep)]);
+        let entry = bench.engine.rebase_steps("main", "main", four, &steps).unwrap();
+        assert!(entry.can_undo && !entry.is_halfway && entry.notice.is_none(), "{check}");
+        assert_eq!(titles(&bench), ["Quatro", "Outra", "Um", "Main", "Base"]);
+    }
+}
+
+/// `x`, with a first commit that does to `a.txt` what `main` also did, among other things.
+fn done_there_too() -> (Bench, Vec<String>) {
+    let bench = bench();
+    let git = |arguments: &[&str]| bench.sandbox.git(arguments);
+    bench.sandbox.commit("a.txt", "um\n", "Base");
+    git(&["switch", "-qc", "x"]);
+    bench.sandbox.commit("a.txt", "dois\n", "Igual");
+    bench.sandbox.commit("b.txt", "um\n", "Um");
+    bench.sandbox.commit("c.txt", "um\n", "Dois");
+    git(&["switch", "-q", "main"]);
+    bench.sandbox.write("a.txt", "dois\n");
+    git(&["add", "a.txt"]);
+    bench.sandbox.commit("z.txt", "um\n", "Main");
+    git(&["switch", "-q", "x"]);
+    let hashes = git(&["rev-list", "--reverse", "main..x"]);
+    let hashes = hashes.lines().map(str::to_owned).collect();
+    (bench, hashes)
+}
+
+#[test]
+fn a_commit_that_has_nothing_left_goes_away() {
+    use StepAction::Keep;
+    let (bench, hashes) = done_there_too();
+    let steps: Vec<_> = hashes.iter().map(|it| (it, Keep)).collect();
+    bench.goes_back_and_forth(|engine| {
+        let entry = engine.rebase_steps("main", "main", &hashes[2], &self::steps(&steps)).unwrap();
+        assert!(entry.can_undo && !entry.is_halfway && entry.notice.is_none());
+    });
+    assert_eq!(titles(&bench), ["Dois", "Um", "Main", "Base"]);
+}
+
+#[test]
+fn what_joins_a_commit_that_has_nothing_left_does_not_go_into_the_other_branch() {
+    use StepAction::*;
+    let (bench, hashes) = done_there_too();
+    let [same, one, two] = &hashes[..] else { panic!() };
+    let main = bench.sandbox.git(&["rev-parse", "main"]);
+    let steps = steps(&[(same, Keep), (one, Join), (two, Keep)]);
+    let entry = bench.engine.rebase_steps("main", "main", two, &steps).unwrap();
+    assert!(entry.can_undo && !entry.is_halfway);
+    assert_eq!(titles(&bench), ["Dois", "Igual", "Main", "Base"]);
+    assert_eq!(bench.sandbox.git(&["rev-parse", "x~2"]), main);
+    let files = bench.sandbox.git(&["show", "--format=", "--name-only", "x~1"]);
+    assert_eq!(files.trim(), "b.txt");
+}
+
+#[test]
 fn a_conflict_while_joining_is_solved_and_undone_whole() {
     use StepAction::*;
     let bench = apart();
