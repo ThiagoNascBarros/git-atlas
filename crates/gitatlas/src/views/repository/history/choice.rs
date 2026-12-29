@@ -1,5 +1,7 @@
 //! Which commits are chosen: one, that is open, or several to do something with all of them.
 
+use std::collections::HashSet;
+
 use gpui_kit::{Context, KeyDownEvent, ScrollStrategy, Window, point};
 
 use super::{
@@ -28,6 +30,32 @@ impl HistoryView {
         self.selected = Some(selection.clone());
         cx.emit(HistoryEvent::Select(selection));
         cx.notify();
+    }
+
+    /// Two commits, or one and the local changes, that are being compared.
+    pub fn show_compared(&mut self, old: String, new: Option<String>, cx: &mut Context<Self>) {
+        let open = match &new {
+            None if self.local.is_some() => Selection::Local,
+            new => Selection::Commit(new.as_ref().unwrap_or(&old).clone()),
+        };
+        self.other_of = None;
+        self.anchor = Some(new.clone().unwrap_or_else(|| old.clone()));
+        self.chosen = [old].into_iter().chain(new).collect();
+        self.selected = Some(open);
+        cx.notify();
+    }
+
+    /// While a comparison waits for a commit, the keyboard goes through the list without choosing any
+    /// of them.
+    pub fn wait_for_other(&mut self, of: Option<String>, cx: &mut Context<Self>) {
+        self.other_of = of;
+        cx.notify();
+    }
+
+    /// The color of the line where a commit is.
+    pub fn lane_of(&self, hash: &str) -> Option<usize> {
+        let index = self.commits.iter().position(|commit| commit.hash == hash)?;
+        Some(self.rows.get(index)?.color)
     }
 
     /// The local changes or, without any, what is checked out.
@@ -163,15 +191,30 @@ impl HistoryView {
             "pagedown" => page,
             "home" => isize::MIN,
             "end" => isize::MAX,
+            "enter" if self.other_of.is_some() => {
+                cx.stop_propagation();
+                if let Some(selection) = self.selected.clone() {
+                    self.select(selection, cx);
+                }
+                return;
+            }
             _ => return,
         };
         cx.stop_propagation();
         let last = (self.commits.len() + self.before()).saturating_sub(1);
         let to = self.selected_row().map_or(0, |row| row.saturating_add_signed(step).min(last));
-        if self.at(to).is_some() {
+        let Some(selection) = self.at(to) else { return };
+        if let Some(of) = self.other_of.clone() {
+            self.chosen = HashSet::from([of]);
+            if let Selection::Commit(hash) = &selection {
+                self.chosen.insert(hash.clone());
+            }
+            self.selected = Some(selection);
+            cx.notify();
+        } else {
             let reach = if event.keystroke.modifiers.shift { Reach::UpTo } else { Reach::Alone };
             self.pick(to, reach, cx);
-            self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
         }
+        self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
     }
 }

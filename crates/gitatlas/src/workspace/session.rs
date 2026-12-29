@@ -2,7 +2,9 @@
 
 mod branches;
 mod commits;
+mod compare;
 mod conflicts;
+mod flow;
 mod halfway;
 mod look;
 mod merge;
@@ -29,7 +31,7 @@ use gitatlas_core::{
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, Window};
 
-pub use self::{branches::Trip, tags::NewTag};
+pub use self::{branches::Trip, flow::Finish, tags::NewTag};
 use self::{
     conflicts::Drafts,
     look::{HistoryOf, News, look},
@@ -38,6 +40,7 @@ use self::{
 use super::questions::Asker;
 use crate::views::repository::{
     RepositoryEvent, RepositoryView, Side,
+    comparison::ComparisonView,
     conflicts::ConflictsView,
     details::{DetailsEvent, DetailsView},
     diff::{DiffContent, DiffPanelEvent, DiffView},
@@ -83,6 +86,7 @@ pub struct RepositorySession {
     view: Entity<RepositoryView>,
     history: Entity<HistoryView>,
     details: Entity<DetailsView>,
+    comparison: Entity<ComparisonView>,
     diff: Entity<DiffView>,
     conflicts: Entity<ConflictsView>,
     /// What was solved in part, to be kept as it is made.
@@ -103,6 +107,7 @@ pub struct RepositorySession {
     reading: Task<()>,
     reading_details: Task<()>,
     reading_diff: Task<()>,
+    reading_comparison: Task<()>,
     reading_conflict: Task<()>,
     reading_notes: Task<()>,
     reading_ways_back: Task<()>,
@@ -142,6 +147,9 @@ impl RepositorySession {
             DetailsEvent::Stash(action, hash) => this.on_stash(*action, hash.clone(), cx),
         })
         .detach();
+        let comparison = view.read(cx).comparison().clone();
+        cx.subscribe(&comparison, |this, _, event, cx| this.on_comparison_event(event, cx))
+            .detach();
         let references = view.read(cx).references().clone();
         cx.subscribe(&references, |this, _, event, cx| match event {
             ReferencesEvent::GoTo(hash) => this.go_to(hash, cx),
@@ -159,6 +167,8 @@ impl RepositorySession {
         let conflicts = view.read(cx).conflicts().clone();
         cx.subscribe(&conflicts, Self::on_conflicts_event).detach();
         cx.subscribe(&view, |this, _, event, cx| match event {
+            RepositoryEvent::CloseComparison => this.close_comparison(cx),
+            RepositoryEvent::BackToComparison => this.back_to_comparison(cx),
             RepositoryEvent::Resolve => this.resolve(cx),
             RepositoryEvent::LeaveConflicts => this.leave_conflicts(cx),
             RepositoryEvent::Continue => this.continue_operation(cx),
@@ -178,6 +188,7 @@ impl RepositorySession {
             view,
             history,
             details,
+            comparison,
             diff,
             conflicts,
             search,
@@ -191,6 +202,7 @@ impl RepositorySession {
             reading: Task::ready(()),
             reading_details: Task::ready(()),
             reading_diff: Task::ready(()),
+            reading_comparison: Task::ready(()),
             reading_conflict: Task::ready(()),
             reading_notes: Task::ready(()),
             reading_ways_back: Task::ready(()),
@@ -232,10 +244,11 @@ impl RepositorySession {
         }
     }
 
-    /// The files with local changes and the files of the commit.
-    fn file_lists(view: &Entity<RepositoryView>, cx: &App) -> [Entity<FilesView>; 2] {
+    /// The files with local changes, the files of the commit and the ones of the comparison.
+    fn file_lists(view: &Entity<RepositoryView>, cx: &App) -> [Entity<FilesView>; 3] {
         let view = view.read(cx);
-        [view.files().clone(), view.details().read(cx).files().clone()]
+        let of_commit = view.details().read(cx).files().clone();
+        [view.files().clone(), of_commit, view.comparison().read(cx).files().clone()]
     }
 
     fn open_file(
@@ -253,6 +266,10 @@ impl RepositorySession {
         let source = match kind {
             SectionKind::Staged => DiffSource::Staged(change),
             SectionKind::Unstaged | SectionKind::Conflicts => DiffSource::Unstaged(change),
+            SectionKind::Compared => {
+                let Some((_, it)) = self.comparison.read(cx).ready() else { return };
+                DiffSource::Between { old: it.old.clone(), new: it.new.clone(), change }
+            }
             SectionKind::Commit => {
                 let Some(details) = self.details.read(cx).details() else { return };
                 match &details.new_files {
@@ -325,6 +342,9 @@ impl RepositorySession {
     fn show_selection(&mut self, selection: &Selection, cx: &mut Context<Self>) {
         self.close_diff(cx);
         self.update_search_status(cx);
+        if self.takes_selection(selection, cx) {
+            return;
+        }
         let hash = match selection {
             Selection::Local => {
                 return self.view.update(cx, |it, cx| it.show_side(Side::Changes, cx));
@@ -506,6 +526,7 @@ impl RepositorySession {
     }
 
     fn show_news(&mut self, look: usize, news: News, cx: &mut Context<Self>) {
+        self.refresh_comparison(news.status.is_some(), news.references.is_some(), cx);
         if let Some(status) = news.status.filter(|_| look > self.shown_status) {
             self.shown_status = look;
             let shown = self.view.read(cx).status();
@@ -545,7 +566,7 @@ impl RepositorySession {
             files.iter().find(|it| it.path == change.path).cloned()
         };
         let source = match self.diff.read(cx).source() {
-            None | Some(DiffSource::Commit { .. }) => return,
+            None | Some(DiffSource::Commit { .. } | DiffSource::Between { .. }) => return,
             Some(DiffSource::Staged(change)) => {
                 find(&status.staged, change).map(DiffSource::Staged)
             }

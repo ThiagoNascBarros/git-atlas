@@ -97,6 +97,10 @@ impl Journal {
         fs::remove_file(&self.started).ok();
     }
 
+    pub fn entry(&self, id: u64) -> Option<&Entry> {
+        self.entries().iter().rfind(|entry| entry.id == id)
+    }
+
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }

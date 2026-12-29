@@ -5,6 +5,7 @@ mod branches;
 mod commits;
 mod conflicts;
 mod copies;
+mod flow;
 mod ignore;
 mod journal;
 mod merge;
@@ -112,7 +113,14 @@ impl Engine {
             let before = State::read(&self.repository, files, copies)?;
             let mut runner = Runner::new(&self.repository);
             let result = act(&mut runner);
-            let after = State::read(&self.repository, files, copies)?;
+            let (result, after) = match State::read_after(&self.repository, files, copies) {
+                Ok(after) => (result, after),
+                // Without knowing what became of the files, all of them go back.
+                Err(error) => {
+                    let after = State::read(&self.repository, &[], copies)?;
+                    (result.and(Err(error)), after)
+                }
+            };
             let delta = before.delta(&after, how != How::InPlace);
             let kind = EntryKind::Do;
             let mut entry = Entry {
@@ -145,8 +153,12 @@ impl Engine {
             if result.is_ok() {
                 let states = (before, &after);
                 let missing = self.follow_operation(journal, copies, states, how, &mut entry)?;
-                if let Some(index) = missing {
-                    index.apply_index(Direction::Back, &mut runner)?;
+                match missing {
+                    Some(index) if index.is_only_index() => {
+                        index.apply_index(Direction::Back, &mut runner)?;
+                    }
+                    Some(all) => all.apply(Direction::Back, &mut runner, copies)?,
+                    None => {}
                 }
             }
             entry.commands = runner.into_commands();

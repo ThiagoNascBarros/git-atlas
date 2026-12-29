@@ -1,6 +1,6 @@
 //! Branches, remote branches and tags, each with the commit it points to.
 
-use super::{GitError, Repository, Stash};
+use super::{Flow, GitError, Repository, Stash};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct References {
@@ -13,6 +13,8 @@ pub struct References {
     pub head: Option<String>,
     /// What was put away, starting with the newest.
     pub stashes: Vec<Stash>,
+    /// The names that Git Flow uses here.
+    pub flow: Flow,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -56,6 +58,19 @@ impl References {
         self.local.iter().find(|branch| branch.is_current)
     }
 
+    /// Here or on a server.
+    pub fn has_branch(&self, name: &str) -> bool {
+        self.local.iter().any(|it| it.name == name) || self.on_server(name).is_some()
+    }
+
+    /// The branch with this name on a server, as in `origin/main`.
+    pub fn on_server(&self, name: &str) -> Option<String> {
+        let mut there = self.remote.iter().filter(|it| it.name == name);
+        let main = self.main_remote();
+        let first = there.clone().find(|it| Some(it.remote.as_str()) == main);
+        first.or_else(|| there.next()).map(RemoteBranch::full_name)
+    }
+
     /// The server that people mean when they do not say which one.
     pub fn main_remote(&self) -> Option<&str> {
         let upstream = self.current().and_then(|branch| branch.upstream.as_deref());
@@ -85,6 +100,7 @@ impl Repository {
         references.remotes = remotes.lines().map(str::to_owned).collect();
         references.head = self.head()?;
         references.stashes = self.stashes()?;
+        references.flow = self.flow(&references)?;
         Ok(references)
     }
 
@@ -107,8 +123,8 @@ impl Repository {
         count.parse().map_err(|_| GitError::Unexpected(count))
     }
 
-    /// Changes whenever a branch, a tag, a stash or what is checked out does. Cheaper than reading them,
-    /// because it does not compare each branch with its server.
+    /// Changes whenever a branch, a tag, a stash, what is checked out or a name of Git Flow does.
+    /// Cheaper than reading them, because it does not compare each branch with its server.
     pub fn references_state(&self) -> Result<String, GitError> {
         let format = "--format=%(HEAD)%(objectname)%(refname)%(upstream)";
         let kinds = ["refs/heads", "refs/remotes", "refs/tags"];
@@ -116,7 +132,8 @@ impl Repository {
         let head = self.head()?.unwrap_or_default();
         let stashes = self.run(["stash", "list", "--format=%H%gs"])?;
         let text = |output: &[u8]| String::from_utf8_lossy(output).into_owned();
-        Ok(format!("{head}\n{}\n{}", text(&output), text(&stashes)))
+        let flow = self.flow_config()?;
+        Ok(format!("{head}\n{}\n{}\n{flow}", text(&output), text(&stashes)))
     }
 }
 

@@ -3,6 +3,7 @@
 mod branches;
 mod commits;
 mod create;
+mod flow;
 mod merge;
 mod notice;
 mod photos;
@@ -251,7 +252,9 @@ impl Workspace {
             }
             // For the session.
             RepositoryEvent::Abort => self.ask_abort(window, cx),
-            RepositoryEvent::Resolve
+            RepositoryEvent::CloseComparison
+            | RepositoryEvent::BackToComparison
+            | RepositoryEvent::Resolve
             | RepositoryEvent::LeaveConflicts
             | RepositoryEvent::Continue
             | RepositoryEvent::Skip => {}

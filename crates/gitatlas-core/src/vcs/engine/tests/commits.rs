@@ -188,3 +188,64 @@ fn keeps_a_copy_of_new_files_that_the_other_place_has() {
     bench.engine.undo().unwrap();
     assert_eq!(bench.sandbox.read("d.txt"), "minha\n");
 }
+
+/// `main` has the file `p`, and `pasta` a folder in its place.
+fn file_and_folder() -> Bench {
+    let bench = bench();
+    let sandbox = &bench.sandbox;
+    sandbox.commit("p", "um\n", "Arquivo");
+    sandbox.git(&["switch", "-qc", "pasta"]);
+    sandbox.git(&["rm", "-q", "p"]);
+    sandbox.commit("p/q", "um\n", "Pasta");
+    sandbox.git(&["switch", "-q", "main"]);
+    bench
+}
+
+#[test]
+fn a_changed_file_where_a_folder_comes_is_not_lost() {
+    let bench = file_and_folder();
+    bench.sandbox.write("p", "trabalho de horas\n");
+    let target = hash(&bench, "pasta");
+    assert_eq!(bench.engine.reset_preview(&target).unwrap().files, 1);
+    bench.goes_back_and_forth(|engine| {
+        engine.reset(&target, Reset::Hard).unwrap();
+    });
+    assert_eq!(bench.sandbox.read("p/q"), "um\n");
+    bench.engine.undo().unwrap().unwrap();
+    assert_eq!(bench.sandbox.read("p"), "trabalho de horas\n");
+}
+
+#[test]
+fn a_new_file_where_a_folder_comes_is_not_lost() {
+    let bench = file_and_folder();
+    bench.sandbox.git(&["rm", "-q", "p"]);
+    bench.sandbox.git(&["commit", "-qm", "Sem p"]);
+    bench.sandbox.write("p", "novo\n");
+    let target = hash(&bench, "pasta");
+    assert_eq!(bench.engine.reset_preview(&target).unwrap().files, 1);
+    bench.goes_back_and_forth(|engine| {
+        engine.reset(&target, Reset::Hard).unwrap();
+    });
+    assert_eq!(bench.sandbox.read("p/q"), "um\n");
+    bench.engine.undo().unwrap().unwrap();
+    assert_eq!(bench.sandbox.read("p"), "novo\n");
+}
+
+#[test]
+fn what_is_in_a_folder_where_a_file_comes_is_not_lost() {
+    let bench = file_and_folder();
+    bench.sandbox.git(&["switch", "-q", "pasta"]);
+    bench.sandbox.write(".git/info/exclude", "*.log\n");
+    bench.sandbox.write("p/q", "alterado\n");
+    bench.sandbox.write("p/novo", "novo\n");
+    bench.sandbox.write("p/x/um.log", "ignorado\n");
+    let target = hash(&bench, "main");
+    assert_eq!(bench.engine.reset_preview(&target).unwrap().files, 3);
+    bench.goes_back_and_forth(|engine| {
+        engine.reset(&target, Reset::Hard).unwrap();
+    });
+    assert_eq!(bench.sandbox.read("p"), "um\n");
+    bench.engine.undo().unwrap().unwrap();
+    let read = ["p/q", "p/novo", "p/x/um.log"].map(|file| bench.sandbox.read(file));
+    assert_eq!(read, ["alterado\n", "novo\n", "ignorado\n"]);
+}
