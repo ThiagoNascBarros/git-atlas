@@ -184,3 +184,26 @@ fn a_file_without_lines_says_why() {
     ui.click("Blame do arquivo");
     assert!(ui.shows("Arquivo binário, sem linhas para mostrar de quem são."));
 }
+
+#[test]
+fn the_keyboard_goes_back_to_the_graph() {
+    let sandbox = sandbox();
+    let mut ui = open(&sandbox);
+    ui.right_click("Modificado tabs.rs");
+    ui.click("Blame do arquivo");
+    ui.press("escape");
+    ui.press("down down");
+    assert_eq!(subject(&mut ui), "Abre repositórios em abas");
+    ui.right_click("Novo tabs.rs");
+    ui.click("Histórico do arquivo");
+    ui.press("escape");
+    ui.press("up");
+    assert_eq!(subject(&mut ui), "Separa as abas da janela");
+    ui.press("home");
+    ui.right_click("Modificado tabs.rs");
+    ui.click("Blame do arquivo");
+    ui.press("escape");
+    ui.press("ctrl-k");
+    ui.type_text("Avisa");
+    ui.wait_until("the search", |ui| ui.shows("1 de 1"));
+}
