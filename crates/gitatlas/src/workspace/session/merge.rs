@@ -1,7 +1,7 @@
 //! Joining a branch with another.
 
 use gitatlas_core::vcs::{
-    engine::{Joining, MergeWay, Place},
+    engine::{Entry, Joining, MergeWay, Place},
     git::{GitError, MergePreview},
 };
 use gpui_kit::{App, AppContext as _, Context, Task};
@@ -14,6 +14,28 @@ fn joined(joining: &Joining) -> String {
         MergeWay::Commit => format!("{from} foi mesclada em {into}."),
         MergeWay::Squash => format!("{from} virou um commit só em {into}."),
         MergeWay::OnlyForward => format!("{into} avançou até {from}."),
+    }
+}
+
+/// What may have stopped halfway. `text` is for when it did not.
+pub(super) fn told(entry: Entry, text: String, cx: &mut Context<RepositorySession>) {
+    match (entry.can_undo, entry.notice) {
+        (true, notice) => {
+            let text = [Some(text), notice].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            cx.emit(SessionEvent::Done { text: text.into(), entry: entry.id });
+        }
+        (false, Some(notice)) => cx.emit(SessionEvent::Problem(notice.into())),
+        // The strip over the panels tells what is left to do.
+        (false, None) => {}
+    }
+}
+
+pub(super) fn why_not(error: &GitError, verb: &str) -> String {
+    match error {
+        GitError::ChangesInTheWay(_) => {
+            format!("{error} Faça um commit, guarde em um stash ou descarte antes de {verb}.")
+        }
+        error => error.to_string(),
     }
 }
 
@@ -41,20 +63,11 @@ impl RepositorySession {
             move |engine| engine.merge(&joining),
             move |_, result, cx| {
                 let problem = match result {
-                    // The strip over the panels tells what is left to do.
-                    Ok(entry) if !entry.can_undo => {
-                        let notice = entry.notice.map(|it| SessionEvent::Problem(it.into()));
-                        notice.into_iter().for_each(|it| cx.emit(it));
-                        None
-                    }
                     Ok(entry) => {
-                        cx.emit(SessionEvent::Done { text: text.into(), entry: entry.id });
+                        told(entry, text, cx);
                         None
                     }
-                    Err(error @ GitError::ChangesInTheWay(_)) => Some(format!(
-                        "{error} Faça um commit, guarde em um stash ou descarte antes de mesclar."
-                    )),
-                    Err(error) => Some(error.to_string()),
+                    Err(error) => Some(why_not(&error, "mesclar")),
                 };
                 then(problem, cx);
             },

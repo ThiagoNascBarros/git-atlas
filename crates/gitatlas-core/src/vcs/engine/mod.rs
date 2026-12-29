@@ -2,6 +2,7 @@
 //! the exact commands and with what it takes to go back.
 
 mod branches;
+mod commits;
 mod conflicts;
 mod copies;
 mod ignore;
@@ -31,6 +32,7 @@ use super::git::{Change, ChangeKind, DiffSource, GitError, LineAction, Lines, Re
 
 pub use self::{
     branches::{Carry, Place},
+    commits::{Reset, ResetPreview},
     ignore::{IGNORE_FILE, Ignore},
     journal::{Entry, EntryKind, Failure},
     merge::{Joining, MergeWay},

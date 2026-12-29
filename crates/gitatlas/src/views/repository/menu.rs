@@ -2,7 +2,7 @@
 //! lists come from here too, so that both always do the same.
 
 use gitatlas_core::vcs::{
-    engine::{Joining, MergeWay, Place},
+    engine::{Joining, MergeWay, Place, Reset},
     git::{MergePreview, References},
 };
 use gpui_kit::{
@@ -32,6 +32,8 @@ pub enum Target {
         hash: String,
     },
     Commit(String),
+    /// From the newest to the oldest.
+    Commits(Vec<String>),
     Stash(String),
     /// What no commit has yet.
     Changes,
@@ -44,6 +46,8 @@ pub struct Around {
     pub is_read_only: bool,
     /// The branch that is checked out.
     pub current: Option<String>,
+    /// Its last commit.
+    pub head: Option<String>,
     /// All the ones that are here.
     pub branches: Vec<String>,
 }
@@ -52,6 +56,7 @@ impl Around {
     pub fn set_references(&mut self, references: &References) {
         let current = references.local.iter().find(|branch| branch.is_current);
         self.current = current.map(|branch| branch.name.clone());
+        self.head = current.map(|branch| branch.hash.clone());
         self.branches = references.local.iter().map(|branch| branch.name.clone()).collect();
     }
 }
@@ -80,6 +85,12 @@ pub enum Request {
         into: String,
         at: Point<Pixels>,
     },
+    /// Make these commits again on what is checked out. The newest comes first.
+    Apply(Vec<String>),
+    /// Undo them with other commits.
+    Revert(Vec<String>),
+    /// Take the branch back to a commit.
+    Reset(String, Reset),
     /// Show this menu.
     Open(Menu),
     Stash(StashAction, String),
@@ -136,8 +147,8 @@ enum Does {
     Ask(Request),
     /// Copies this and says so.
     Copy(String, &'static str),
-    /// Shows others beside it.
-    Open(Vec<Item>),
+    /// Shows others beside it, under a title.
+    Open(Option<&'static str>, Vec<Item>),
     Nothing,
 }
 
@@ -181,7 +192,7 @@ impl Item {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                 Request::Copied(told)
             }
-            Does::Open(_) | Does::Nothing => return None,
+            Does::Open(..) | Does::Nothing => return None,
         })
     }
 }
@@ -210,7 +221,7 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
         });
         let others: Vec<_> = others.collect();
         let label = "Mesclar em outra branch";
-        (!others.is_empty()).then(|| item_that(AppIcon::Merge, label, Does::Open(others)))
+        (!others.is_empty()).then(|| item_that(AppIcon::Merge, label, Does::Open(None, others)))
     };
     let merges = |from: Place| merge(from.clone()).into_iter().chain(merge_in_other(from));
     let copy_name = |name: &str| copy("Copiar nome", name, "Nome copiado");
@@ -224,7 +235,7 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
                 others(vec![go.on(Shortcut::Switch)]),
                 merges(Place::Branch(name.clone()))
                     // Not in itself.
-                    .filter(|item| !*is_current || matches!(item.does, Does::Open(_)))
+                    .filter(|item| !*is_current || matches!(item.does, Does::Open(..)))
                     .collect(),
                 vec![
                     create("Criar branch daqui", format!("refs/heads/{name}"), name.clone()),
@@ -261,13 +272,48 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
         ],
         Target::Commit(hash) => {
             let short = hash.get(..7).unwrap_or(hash).to_owned();
+            let is_head = around.head.as_ref() == Some(hash);
+            let one = || vec![hash.clone()];
+            // What is already the last one has nowhere to go.
+            let apply = around.current.as_ref().filter(|_| !is_head).map(|branch| {
+                let label = format!("Aplicar em {branch}");
+                item(AppIcon::Paste, label, Request::Apply(one()))
+            });
+            let back = around.current.as_ref().filter(|_| !is_head).map(|_| {
+                let how = |icon, label, how| item(icon, label, Request::Reset(hash.clone(), how));
+                let ways = vec![
+                    how(AppIcon::Subtract, "Voltam a ficar preparados", Reset::Soft),
+                    how(AppIcon::Edit, "Voltam como alterações", Reset::Mixed),
+                    how(AppIcon::Delete, "Saem da branch e dos arquivos", Reset::Hard).danger(),
+                ];
+                let does = Does::Open(Some("Os commits depois deste"), ways);
+                item_that(AppIcon::History, "Voltar a branch até aqui", does)
+            });
+            let revert = around
+                .current
+                .as_ref()
+                .map(|_| item(AppIcon::Undo, "Reverter commit", Request::Revert(one())));
             vec![
                 vec![
                     switch("Mudar para este commit", Place::Commit(hash.clone())),
                     create("Criar branch aqui", hash.clone(), format!("commit {short}")),
                 ],
+                apply.into_iter().chain(revert).chain(back).collect(),
                 vec![copy("Copiar hash", hash, "Hash copiado")],
             ]
+        }
+        Target::Commits(hashes) => {
+            let number = hashes.len();
+            let on_branch = around.current.as_ref().map(|branch| {
+                let apply = format!("Aplicar {number} em {branch}");
+                let revert = format!("Reverter {number} commits");
+                vec![
+                    item(AppIcon::Paste, apply, Request::Apply(hashes.clone())),
+                    item(AppIcon::Undo, revert, Request::Revert(hashes.clone())),
+                ]
+            });
+            let copy = copy("Copiar hashes", &hashes.join("\n"), "Hashes copiados");
+            vec![on_branch.unwrap_or_default(), vec![copy]]
         }
         Target::Stash(hash) => {
             let of = |action: StashAction| {
@@ -343,11 +389,13 @@ pub fn build(
     groups.iter().enumerate().fold(menu, |menu, (at, items)| {
         let menu = if at > 0 { menu.separator() } else { menu };
         items.iter().fold(menu, |menu, item| {
-            if let Does::Open(others) = &item.does {
+            if let Does::Open(title, others) = &item.does {
                 let (icon, others, ask) = (Icon::new(item.icon), others.clone(), ask.clone());
+                let title = *title;
                 return menu.submenu_with_icon(Some(icon), &item.label, window, cx, {
                     move |menu, window, cx| {
                         let groups = std::slice::from_ref(&others);
+                        let menu = title.into_iter().fold(menu, PopupMenu::label);
                         build(menu.scrollable(true), groups, false, ask.clone(), window, cx)
                     }
                 });
@@ -407,7 +455,8 @@ mod tests {
 
     fn around(is_read_only: bool) -> Around {
         let branches = ["main", "x"].map(str::to_owned).to_vec();
-        Around { is_read_only, current: Some("main".into()), branches }
+        let (current, head) = (Some("main".into()), Some("abc".into()));
+        Around { is_read_only, current, head, branches }
     }
 
     fn labels(target: &Target, is_read_only: bool) -> Vec<String> {
@@ -466,7 +515,7 @@ mod tests {
         let others = |target| {
             let groups = items(&target, &around);
             let opens = |item: &Item| match &item.does {
-                Does::Open(items) => Some(items.iter().map(|it| it.label.clone()).collect()),
+                Does::Open(_, items) => Some(items.iter().map(|it| it.label.clone()).collect()),
                 _ => None,
             };
             groups.iter().flatten().find_map(opens).unwrap_or(Vec::new())

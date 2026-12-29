@@ -32,9 +32,10 @@ use gpui_kit::{
     px, uniform_list,
 };
 
+pub(super) use self::selection::Reach;
 use self::{
     rows::{Row, rows},
-    selection::{Reach, Selection},
+    selection::Selection,
 };
 use crate::{
     assets::AppIcon,

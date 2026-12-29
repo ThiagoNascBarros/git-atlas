@@ -70,6 +70,9 @@ impl Workspace {
                 };
                 session.update(cx, |it, cx| it.merge(joining, then, cx));
             }
+            Request::Apply(commits) => session.update(cx, |it, cx| it.apply(commits, cx)),
+            Request::Revert(commits) => session.update(cx, |it, cx| it.revert(commits, cx)),
+            Request::Reset(target, how) => Self::ask_reset(session, target, how, window, cx),
             Request::Drop { from, into, at } => {
                 Self::ask_dropped(session, from, into, at, window, cx);
             }
@@ -188,7 +191,7 @@ impl Workspace {
         });
     }
 
-    fn open_question(
+    pub(super) fn open_question(
         form: Entity<DeleteForm>,
         title: String,
         window: &mut Window,
@@ -272,7 +275,7 @@ impl Workspace {
 }
 
 /// Gets the problem, if there is one.
-type Then = dyn FnOnce(Option<String>, &mut App);
+pub(super) type Then = dyn FnOnce(Option<String>, &mut App);
 
 /// Closes the question once it is done. With a problem, the question stays and shows it.
 pub(super) fn close_or(
