@@ -1,6 +1,10 @@
 //! The folders where the same repository is open, each with a branch of its own.
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    os::unix::ffi::OsStrExt as _,
+    path::{Path, PathBuf},
+};
 
 use super::{Change, GitError, Repository};
 
@@ -31,6 +35,8 @@ pub struct Leaving {
     pub files: Vec<Change>,
     /// Commits made there that no branch or tag has.
     pub lonely: usize,
+    /// What Git ignores there, for who has to be told: with a folder in place of all that is in it.
+    pub ignored: Vec<PathBuf>,
 }
 
 impl Worktree {
@@ -102,13 +108,21 @@ impl Repository {
         Ok(all)
     }
 
+    /// What Git ignores here and would not bring back, with only the folder when all of it is.
+    pub(crate) fn ignored(&self) -> Result<Vec<PathBuf>, GitError> {
+        let list = ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"];
+        let output = self.run(list)?;
+        let paths = output.split(|byte| *byte == 0).filter(|path| !path.is_empty());
+        Ok(paths.map(|path| PathBuf::from(OsStr::from_bytes(path))).collect())
+    }
+
     /// What goes away with one of its folders.
     pub fn leaving(&self, worktree: &Worktree) -> Result<Leaving, GitError> {
         match worktree.is_missing {
             false => self.at(&worktree.path).leaving_here(None),
             true => {
                 let head = worktree.head.as_deref().filter(|_| worktree.branch.is_none());
-                Ok(Leaving { files: Vec::new(), lonely: self.lonely(head, None)? })
+                Ok(Leaving { lonely: self.lonely(head, None)?, ..Leaving::default() })
             }
         }
     }
@@ -121,7 +135,7 @@ impl Repository {
         let mut files = [status.conflicts, status.staged, status.changes].concat();
         files.sort_by(|a, b| a.path.cmp(&b.path));
         files.dedup_by(|a, b| a.path == b.path);
-        Ok(Leaving { files, lonely })
+        Ok(Leaving { files, lonely, ignored: Vec::new() })
     }
 
     /// How many commits only this one has.

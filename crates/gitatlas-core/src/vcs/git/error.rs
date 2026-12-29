@@ -116,11 +116,29 @@ pub enum GitError {
     WorktreeGone(PathBuf),
     #[error("A worktree está travada{}. Destrave com git worktree unlock antes.", reason(.0))]
     WorktreeLocked(String),
+    /// Going back would delete it.
+    #[error(
+        "Desfazer apagaria {0}, que tem arquivos ou commits só dela. Confira e remova essa pasta \
+         pelo painel primeiro."
+    )]
+    FolderFirst(PathBuf),
     /// Since the user saw what would be lost.
     #[error("A pasta mudou enquanto você olhava. Confira de novo o que vai se perder.")]
     WorktreeChanged,
     #[error("\"{0}\" não serve. Escolha uma pasta dentro do projeto, como vendor/temas.")]
     OutsideTheProject(PathBuf),
+    #[error(
+        "Este repositório não tem a branch {0}. Confira o nome, ou deixe em branco para usar a \
+         principal."
+    )]
+    BranchMissing(String),
+    #[error(
+        "Este repositório ainda não tem commits, então não há o que trazer. Faça o primeiro commit \
+         nele e tente de novo."
+    )]
+    RepositoryEmpty,
+    #[error("O Git ignora {0} neste projeto. Escolha outra pasta ou mude o .gitignore.")]
+    PathIgnored(PathBuf),
     #[error("{0} não é mais um submódulo deste projeto.")]
     SubmoduleGone(PathBuf),
     #[error(
@@ -242,8 +260,12 @@ impl GitError {
             Self::WorktreeStays => "worktree-stays",
             Self::WorktreeGone(_) => "worktree-gone",
             Self::WorktreeLocked(_) => "worktree-locked",
+            Self::FolderFirst(_) => "folder-first",
             Self::WorktreeChanged => "worktree-changed",
             Self::OutsideTheProject(_) => "outside-the-project",
+            Self::BranchMissing(_) => "branch-missing",
+            Self::RepositoryEmpty => "repository-empty",
+            Self::PathIgnored(_) => "path-ignored",
             Self::SubmoduleGone(_) => "submodule-gone",
             Self::SubmoduleChanged => "submodule-changed",
             Self::SubmoduleLonely(_) => "submodule-lonely",

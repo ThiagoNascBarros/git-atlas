@@ -23,7 +23,7 @@ use std::{
 use gitatlas_core::{
     config::{GraphFilter, Layout},
     vcs::{
-        engine::{Engine, NewCommit},
+        engine::{Engine, Entry, NewCommit},
         git::{
             Cancel, Change, ChangeKind, Changed, DiffSource, GitError, Repository, SigningProblem,
             Status, Watcher,
@@ -73,6 +73,17 @@ pub enum SessionEvent {
     NotSigned { commit: NewCommit, problem: SigningProblem, output: String },
     /// A hook said no to the commit.
     HookRefused { commit: NewCommit, hook: String, code: i32, output: String },
+}
+
+impl SessionEvent {
+    /// Offers to take it back only when there is a way.
+    fn done(text: String, entry: Option<&Entry>) -> Self {
+        let text = text.into();
+        match entry.filter(|entry| entry.has_way_back()) {
+            Some(entry) => Self::Done { text, entry: entry.id },
+            None => Self::Told(text),
+        }
+    }
 }
 
 pub struct RepositorySession {
@@ -174,9 +185,9 @@ impl RepositorySession {
         let diff = view.read(cx).diff().clone();
         cx.subscribe(&diff, Self::on_diff_event).detach();
         let file = view.read(cx).file().clone();
-        cx.subscribe(&file, Self::on_file_event).detach();
+        cx.subscribe_in(&file, window, Self::on_file_event).detach();
         let reflog = view.read(cx).reflog().clone();
-        cx.subscribe(&reflog, Self::on_reflog_event).detach();
+        cx.subscribe_in(&reflog, window, Self::on_reflog_event).detach();
         let search = view.read(cx).search().clone();
         cx.subscribe_in(&search, window, Self::on_search).detach();
         let mut this = Self {

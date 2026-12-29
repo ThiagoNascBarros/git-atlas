@@ -8,10 +8,13 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use serde::{Deserialize, Serialize};
+
 use super::{
     super::git::{GitError, Leaving, Network, Submodule},
-    Engine, Entry,
+    Direction, Engine, Entry, Runner,
     copies::remove_empty_folders,
+    state::{Delta, State},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,11 +26,20 @@ pub struct NewSubmodule {
     pub branch: Option<String>,
 }
 
+/// How a submodule was in its folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Inner {
+    /// Where its history stays.
+    kept: String,
+    head: String,
+    branch: Option<String>,
+}
+
 const LIST: &str = ".gitmodules";
 
 impl Engine {
     /// Leaves it ready for the next commit.
-    pub fn add_submodule(&self, network: &Network, new: &NewSubmodule) -> Result<(), GitError> {
+    pub fn add_submodule(&self, network: &Network, new: &NewSubmodule) -> Result<Entry, GitError> {
         let root = self.repository().root();
         let path = inside_the_project(&new.path)?;
         let folder = root.join(&path);
@@ -52,6 +64,11 @@ impl Engine {
             arguments.extend([OsStr::new("--branch"), OsStr::new(branch)]);
         }
         arguments.extend([OsStr::new("--"), OsStr::new(&new.url), path.as_os_str()]);
+        let label = format!("Adicionar submódulo {}", path.display());
+        let (before, id) = self.alone(|journal, copies| {
+            let state = State::read(self.repository(), &[LIST.into()], copies)?;
+            Ok((state, journal.next_id()))
+        })?;
         // After the last one left, Git wants the list there while the last commit still has it.
         let list = root.join(LIST);
         let is_first =
@@ -59,8 +76,7 @@ impl Engine {
         if is_first {
             fs::write(&list, "")?;
         }
-        let label = format!("Adicionar submódulo {}", path.display());
-        let result = self.online(network, &label, &arguments);
+        let (command, result) = self.talk(network, &arguments)?;
         if result.is_err() && self.find(&path).is_err() {
             // Git leaves what it already brought, and it would be in the way of another try.
             if is_first {
@@ -74,7 +90,40 @@ impl Engine {
                 remove_empty_folders(&folder, root);
             }
         }
-        result
+        let result = result.map_err(|error| why_not(error, new, &path));
+        self.alone(|journal, copies| {
+            let mut entry = Entry::without_way_back(journal.next_id(), label, command, &result);
+            if result.is_ok() {
+                let after = State::read(self.repository(), &[LIST.into()], copies)?;
+                entry.delta = before.delta(&after, false);
+                // Others may have written meanwhile, and that is not for this one to take back.
+                entry.can_undo =
+                    entry.id == id && entry.delta.is_only_of(&[&path, Path::new(LIST)]);
+                (entry.before, entry.after) = (before.digest(), after.digest());
+                entry.delta.add_inner(self.inner(&path)?);
+            }
+            journal.add(entry.clone(), copies)?;
+            result.map(|()| entry)
+        })
+    }
+
+    /// How it is in its folder. `None` when it was not started.
+    fn inner(&self, path: &Path) -> Result<Option<(PathBuf, Inner)>, GitError> {
+        let Some(inside) = self.repository().inside(path) else { return Ok(None) };
+        let Some(head) = inside.head()? else { return Ok(None) };
+        let kept = inside.run(["rev-parse", "--absolute-git-dir"])?;
+        let kept = String::from_utf8_lossy(&kept).trim_end_matches('\n').to_owned();
+        let inner = Inner { kept, head, branch: inside.status()?.branch };
+        Ok(Some((path.to_owned(), inner)))
+    }
+
+    /// Nothing goes back over what is only in the folder of a submodule.
+    pub(super) fn check_inner(&self, delta: &Delta, direction: Direction) -> Result<(), GitError> {
+        let Some((path, _, true)) = delta.inner(direction) else { return Ok(()) };
+        match self.repository().leaving_submodule(&self.find(&path)?)? == Leaving::default() {
+            true => Ok(()),
+            false => Err(GitError::FolderFirst(path)),
+        }
     }
 
     /// Where the history of a submodule stays.
@@ -125,16 +174,11 @@ impl Engine {
         }
         let label = format!("Remover submódulo {}", path.display());
         self.perform(label, &[LIST.into()], |runner| {
-            let steps: [&[&str]; 3] = [
-                // An old one may have its history in the folder that will be deleted.
-                &["submodule", "absorbgitdirs", "--"],
-                &["submodule", "--quiet", "deinit", "--force", "--"],
-                &["rm", "-q", "--force", "--"],
-            ];
-            for step in steps {
-                let step = step.iter().map(OsStr::new);
-                runner.run(step.chain([path.as_os_str()]))?;
-            }
+            // An old one may have its history in the folder that will be deleted.
+            run_at(runner, &["submodule", "absorbgitdirs", "--"], path)?;
+            runner.inner = self.inner(path)?;
+            run_at(runner, DEINIT, path)?;
+            run_at(runner, &["rm", "-q", "--force", "--"], path)?;
             let root = runner.repository().root();
             remove_empty_folders(&root.join(path), root);
             if fs::metadata(root.join(LIST)).is_ok_and(|list| list.len() == 0) {
@@ -142,6 +186,64 @@ impl Engine {
             }
             Ok(())
         })
+    }
+}
+
+const DEINIT: &[&str] = &["submodule", "--quiet", "deinit", "--force", "--"];
+
+fn run_at(runner: &mut Runner<'_>, command: &[&str], path: &Path) -> Result<(), GitError> {
+    runner.run(command.iter().map(OsStr::new).chain([path.as_os_str()])).map(|_| ())
+}
+
+impl Delta {
+    /// While the project still knows it. The engine saw that nothing is lost.
+    pub(super) fn leave_inner(
+        &self,
+        direction: Direction,
+        runner: &mut Runner<'_>,
+    ) -> Result<(), GitError> {
+        match self.inner(direction) {
+            Some((path, _, true)) if runner.repository().inside(&path).is_some() => {
+                run_at(runner, DEINIT, &path)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Once the project knows it again: from what stayed in `.git`, without any server.
+    pub(super) fn bring_inner(
+        &self,
+        direction: Direction,
+        runner: &mut Runner<'_>,
+    ) -> Result<(), GitError> {
+        let Some((path, inner, false)) = self.inner(direction) else { return Ok(()) };
+        if !Path::new(&inner.kept).exists() {
+            return Ok(());
+        }
+        let update = ["submodule", "--quiet", "update", "--init", "--checkout", "--no-fetch", "--"];
+        run_at(runner, &update, &path)?;
+        let (inside, checkout) = (OsStr::new("-C"), ["checkout", "-q"].map(OsStr::new));
+        let place = match &inner.branch {
+            Some(branch) => vec![OsStr::new(branch)],
+            None => vec![OsStr::new("--detach"), OsStr::new(&inner.head)],
+        };
+        let there = [inside, path.as_os_str()].into_iter().chain(checkout).chain(place);
+        // Its branch may be gone by now. The commit of the project will do.
+        runner.run(there).map(|_| ()).or(Ok(()))
+    }
+}
+
+/// What Git says of the other repository, for who is in a window.
+fn why_not(error: GitError, new: &NewSubmodule, path: &Path) -> GitError {
+    match (error, &new.branch) {
+        (GitError::Failed(text), Some(branch)) if text.contains("is not a commit") => {
+            GitError::BranchMissing(branch.clone())
+        }
+        (GitError::Failed(text), _) if text.contains("yet to be born") => GitError::RepositoryEmpty,
+        (GitError::Failed(text), _) if text.contains("are ignored by") => {
+            GitError::PathIgnored(path.to_owned())
+        }
+        (error, _) => error,
     }
 }
 

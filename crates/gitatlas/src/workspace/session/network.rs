@@ -3,7 +3,7 @@
 use std::{path::PathBuf, thread};
 
 use gitatlas_core::vcs::{
-    engine::{Engine, NewSubmodule, Pulled, Sent},
+    engine::{Engine, Entry, NewSubmodule, Pulled, Sent},
     git::{Cancel, Changed, GitError, Network, OnlyThere, Progress, PullMode, Repository},
 };
 use gpui_kit::{App, AppContext as _, Context, Task};
@@ -52,8 +52,8 @@ enum Outcome {
     Pulled(Pulled),
     Sent(Sent),
     PulledAndSent(Pulled, Sent),
-    /// Something else, in words.
-    Told(String),
+    /// Something else, in words, and what takes it back.
+    Told(String, Option<Entry>),
     /// The server has commits that are not here.
     Rejected {
         remote: String,
@@ -126,25 +126,29 @@ impl Online {
                 Outcome::Sent(engine.push(network, branch, Some(over))?)
             }
             Self::AddSubmodule(new) => {
-                engine.add_submodule(network, new)?;
-                let path = new.path.display();
-                Outcome::Told(format!("{path} está pronto para o próximo commit."))
+                let entry = engine.add_submodule(network, new)?;
+                let text = format!("{} está pronto para o próximo commit.", new.path.display());
+                Outcome::Told(text, Some(entry))
             }
             Self::DownloadLarge => {
                 engine.download_large(network)?;
-                Outcome::Told("Os arquivos grandes estão neste computador.".to_owned())
+                Outcome::Told("Os arquivos grandes estão neste computador.".to_owned(), None)
             }
             Self::UploadLarge => {
                 let remote = engine.upload_large(network)?;
                 let branch = repository.status()?.branch.unwrap_or_else(|| "HEAD".to_owned());
-                Outcome::Told(format!("O {remote} tem todos os arquivos grandes de {branch}."))
+                Outcome::Told(
+                    format!("O {remote} tem todos os arquivos grandes de {branch}."),
+                    None,
+                )
             }
             Self::UpdateSubmodules(paths) => {
                 engine.update_submodules(network, paths)?;
-                Outcome::Told(match paths.as_slice() {
+                let text = match paths.as_slice() {
                     [path] => format!("{} está no commit do projeto.", path.display()),
                     _ => "Os submódulos estão nos commits do projeto.".to_owned(),
-                })
+                };
+                Outcome::Told(text, None)
             }
         })
     }
@@ -330,7 +334,9 @@ impl RepositorySession {
             // The user asked for it to stop, and a thread that broke has nothing to tell.
             (Some(Ok(Outcome::Fetched)) | Some(Err(GitError::Cancelled)) | None, _) => {}
             (Some(Err(error)), _) => report(&error, cx),
-            (Some(Ok(Outcome::Told(text))), _) => cx.emit(SessionEvent::Told(text.into())),
+            (Some(Ok(Outcome::Told(text, entry))), _) => {
+                cx.emit(SessionEvent::done(text, entry.as_ref()));
+            }
             (Some(Ok(Outcome::Pulled(pulled))), _) => {
                 let text = told(&pulled, branch, current.as_deref()).into();
                 let entry = pulled.entry.filter(|entry| entry.can_undo);

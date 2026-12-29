@@ -104,14 +104,14 @@ impl Repository {
     }
 
     /// The repository in the folder. Without it, Git would answer about the project.
-    fn inside(&self, submodule: &Submodule) -> Option<Self> {
-        let folder = self.root().join(&submodule.path);
+    pub(crate) fn inside(&self, path: &Path) -> Option<Self> {
+        let folder = self.root().join(path);
         folder.join(".git").symlink_metadata().is_ok().then(|| self.at(&folder))
     }
 
     /// One that cannot be read is still in the list.
     fn look_inside(&self, submodule: &mut Submodule) {
-        let Some(inside) = self.inside(submodule) else { return };
+        let Some(inside) = self.inside(&submodule.path) else { return };
         submodule.folder = inside.head().ok().flatten();
         if submodule.folder.is_some() {
             submodule.apart = inside.apart("HEAD", &submodule.project).ok();
@@ -120,7 +120,7 @@ impl Repository {
     }
 
     pub fn distance(&self, submodule: &Submodule) -> Result<Distance, GitError> {
-        let (Some(inside), Some(_)) = (self.inside(submodule), submodule.apart) else {
+        let (Some(inside), Some(_)) = (self.inside(&submodule.path), submodule.apart) else {
             return Ok(Distance::default());
         };
         let commits = |range: String| {
@@ -137,10 +137,10 @@ impl Repository {
 
     /// What nobody would find any more if the folder went to another commit, or away.
     pub fn leaving_submodule(&self, submodule: &Submodule) -> Result<Leaving, GitError> {
-        let Some(inside) = self.inside(submodule) else { return Ok(Leaving::default()) };
+        let Some(inside) = self.inside(&submodule.path) else { return Ok(Leaving::default()) };
         // What the project uses comes from somewhere else, or was already chosen.
         let known = submodule.apart.is_some().then_some(submodule.project.as_str());
-        inside.leaving_here(known)
+        Ok(Leaving { ignored: inside.ignored()?, ..inside.leaving_here(known)? })
     }
 }
 
