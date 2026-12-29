@@ -251,7 +251,9 @@ impl RepositorySession {
             (Some(Ok(Outcome::Sent(sent))), Some(branch)) => {
                 let is_forced = matches!(what, Online::ForcePush(..));
                 let text = match sent {
-                    Sent { remote, is_new: true } => format!("{branch} agora está em {remote}."),
+                    Sent { remote, is_new: true, .. } => {
+                        format!("{branch} agora está em {remote}.")
+                    }
                     Sent { remote, had_all: true, .. } if !is_forced => {
                         format!("{remote} já tem tudo de {branch}.")
                     }
