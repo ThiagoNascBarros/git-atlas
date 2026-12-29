@@ -238,6 +238,24 @@ fn a_merge_stops_at_the_conflicts() {
     assert_eq!((status.conflicts.len(), status.operation.is_some()), (1, true));
     let error = bench.engine.pull(&quiet(), "main", PullMode::Merge).unwrap_err();
     assert_eq!(error.code(), "operation-left");
+    bench.engine.cancel_operation().unwrap();
+    assert_eq!(bench.sandbox.read("a.txt"), "meu\n");
+    assert!(bench.sandbox.repository.status().unwrap().operation.is_none());
+}
+
+#[test]
+fn a_pull_that_a_hook_stops_says_why() {
+    let (bench, bruno, _server) = together();
+    bench.sandbox.commit("b.txt", "meu\n", "Meu");
+    bruno_sends(&bruno, "c.txt", "do Bruno\n");
+    let hook = bench.sandbox.path().join(".git/hooks/commit-msg");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\necho 'Falta o ticket.' >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let pulled = bench.engine.pull(&quiet(), "main", PullMode::Merge).unwrap();
+    let entry = pulled.entry.unwrap();
+    assert_eq!((pulled.conflicts, entry.can_undo), (0, false));
+    assert!(entry.notice.unwrap().contains("Falta o ticket."));
 }
 
 #[test]

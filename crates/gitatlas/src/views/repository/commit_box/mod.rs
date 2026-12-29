@@ -1,40 +1,21 @@
 //! The message of the next commit and the button that makes it.
 
 mod menus;
+mod view;
 
 use gitatlas_core::{
     config::Templates,
-    vcs::git::{Message, OperationKind, Person, Status},
+    vcs::git::{Message, OperationKind, Person, Status, split_type},
 };
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window,
-    component::{
-        Disableable as _, Icon,
-        button::{Button, ButtonVariants as _},
-        checkbox::Checkbox,
-        h_flex,
-        input::{Input, InputEvent, InputState, Textarea, TextareaState},
-        menu::{DropdownMenu as _, PopupMenuItem},
-        v_flex,
-    },
-    div,
-    prelude::FluentBuilder as _,
-    px,
-};
-
-use self::menus::tool;
-use crate::{
-    assets::AppIcon,
-    theme::{colors, ui},
-    views::{avatar::avatar, widgets::icon_button},
+    App, AppContext as _, Context, Entity, EventEmitter, Window,
+    component::input::{InputEvent, InputState, TextareaState},
 };
 
 /// Longer titles are cut in many places, such as the list of commits of GitHub.
 const TITLE: usize = 72;
-/// More than this do not fit in the menu.
-const MOST_PEOPLE: usize = 15;
+/// Enough for any explanation, and far from what servers refuse.
+const BODY: usize = 5000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommitEvent {
@@ -58,6 +39,8 @@ struct Fields {
 pub struct CommitBox {
     /// Made when they are first needed, because they need the window.
     fields: Option<Fields>,
+    /// Goes in front of what is in the field of the title, such as `feat(graph)!: `.
+    kind: String,
     /// To write in the fields as soon as there is a window.
     pending: Option<Message>,
     status: Status,
@@ -84,12 +67,20 @@ impl CommitBox {
         let suggested = |status: &Status| status.operation.as_ref()?.message.clone();
         let (before, now) = (suggested(&self.status), suggested(&status));
         self.status = status;
-        // Git already has the message of a merge.
-        if before != now
-            && let Some(message) = now
-            && self.is_untouched(cx)
-        {
-            self.fill(Message::parse(&message), cx);
+        if self.is_halfway() && self.amend {
+            self.set_amend(false, cx);
+        }
+        // Git already has the message of a merge, and of each step of a rebase.
+        let is_old = before.as_ref().is_some_and(|it| {
+            let suggested = trimmed(&Message::parse(it));
+            suggested == self.message(cx)
+        });
+        if before != now && (is_old || self.is_untouched(cx)) {
+            match now {
+                Some(message) => self.fill(Message::parse(&message), cx),
+                None if is_old => self.start_over(cx),
+                None => {}
+            }
         }
         cx.notify();
     }
@@ -121,9 +112,23 @@ impl CommitBox {
     }
 
     /// Nobody wrote anything: at most, there is a template.
-    fn is_untouched(&self, cx: &gpui_kit::App) -> bool {
+    fn is_untouched(&self, cx: &App) -> bool {
         let message = self.message(cx);
         message.is_empty() || self.applied.as_ref().is_some_and(|it| trimmed(it) == message)
+    }
+
+    /// Its commit is the end of a merge, or of a step of a rebase.
+    fn is_halfway(&self) -> bool {
+        self.status.operation.as_ref().is_some_and(|it| !it.is_paused)
+    }
+
+    /// Goes on with the operation, if its commit is made here.
+    pub fn end_step(&mut self, cx: &mut Context<Self>) -> bool {
+        let can_end = self.is_halfway() && self.can_commit(cx);
+        if can_end {
+            self.commit(cx);
+        }
+        can_end
     }
 
     /// The fields for a new message.
@@ -133,13 +138,13 @@ impl CommitBox {
     }
 
     /// What is written, without the co-authors.
-    pub fn message(&self, cx: &gpui_kit::App) -> Message {
+    pub fn message(&self, cx: &App) -> Message {
         if let Some(pending) = &self.pending {
             return trimmed(pending);
         }
         let Some(fields) = &self.fields else { return Message::default() };
         trimmed(&Message {
-            title: fields.title.read(cx).value().to_string(),
+            title: format!("{}{}", self.kind, fields.title.read(cx).value()),
             body: fields.body.read(cx).value().to_string(),
         })
     }
@@ -165,6 +170,8 @@ impl CommitBox {
             self.amend = false;
             self.last = None;
             self.coauthors.clear();
+            // The next step may suggest the same.
+            self.status.operation = None;
             self.start_over(cx);
         }
         cx.notify();
@@ -183,19 +190,45 @@ impl CommitBox {
     }
 
     /// Git refuses a message that is only its template.
-    fn is_only_template(&self, cx: &gpui_kit::App) -> bool {
+    fn is_only_template(&self, cx: &App) -> bool {
         self.git_template.as_ref().is_some_and(|it| trimmed(it) == self.message(cx))
     }
 
-    fn can_commit(&self, cx: &gpui_kit::App) -> bool {
+    fn can_commit(&self, cx: &App) -> bool {
         let status = &self.status;
-        let ends_merge = matches!(&status.operation, Some(it) if it.kind == OperationKind::Merge);
-        let has_what = self.amend || ends_merge || !status.staged.is_empty();
-        has_what
+        let message = self.message(cx);
+        self.has_what()
             && status.conflicts.is_empty()
             && !self.is_committing
-            && !self.message(cx).title.is_empty()
+            && !split_type(&message.title).1.is_empty()
+            && self.excess(&message) == (0, 0)
             && !self.is_only_template(cx)
+    }
+
+    /// There is something for a commit to be made of.
+    fn has_what(&self) -> bool {
+        self.amend || self.is_halfway() || !self.status.staged.is_empty()
+    }
+
+    /// How many letters the title and the description have over their limits.
+    fn excess(&self, message: &Message) -> (usize, usize) {
+        let suggested = self.status.operation.as_ref().and_then(|it| it.message.as_deref());
+        let given = suggested.map(Message::parse).into_iter().chain(self.last.clone());
+        let over = |text: &str, limit: usize, was: fn(&Message) -> &String| {
+            // What Git wrote, or a commit already has, does not stop anyone.
+            let is_given = given.clone().any(|it| was(&it) == text);
+            if is_given { 0 } else { text.chars().count().saturating_sub(limit) }
+        };
+        (over(&message.title, TITLE, |it| &it.title), over(&message.body, BODY, |it| &it.body))
+    }
+
+    /// Ends the title where it still fits, and the description goes on from there.
+    fn move_excess(&mut self, cx: &mut Context<Self>) {
+        let Message { title, body } = self.message(cx);
+        let (title, rest) = split_long(&title);
+        let body = if body.is_empty() { rest } else { format!("{rest}\n\n{body}") };
+        self.wants_focus = true;
+        self.fill(Message { title, body }, cx);
     }
 
     fn commit(&mut self, cx: &mut Context<Self>) {
@@ -211,9 +244,11 @@ impl CommitBox {
     fn fields(&mut self, window: &mut Window, cx: &mut Context<Self>) -> &Fields {
         let pending = self.pending.take();
         let fields = self.fields.get_or_insert_with(|| {
-            let title = cx.new(|cx| InputState::new(window, cx).placeholder("Título do commit"));
-            let body = cx
-                .new(|cx| TextareaState::new(window, cx).auto_grow(2, 6).placeholder("Descrição"));
+            let title =
+                cx.new(|cx| InputState::new(window, cx).placeholder("O que mudou, em uma frase"));
+            let body = cx.new(|cx| {
+                TextareaState::new(window, cx).auto_grow(3, 8).placeholder("Por que mudou")
+            });
             cx.subscribe_in(&title, window, {
                 let body = body.clone();
                 move |_, _, event: &InputEvent, window, cx| match event {
@@ -226,9 +261,18 @@ impl CommitBox {
                 }
             })
             .detach();
+            cx.subscribe(&body, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+            .detach();
             Fields { title, body }
         });
         if let Some(Message { title, body }) = pending {
+            let (kind, title) = split_type(&title);
+            self.kind = kind;
+            let title = title.to_owned();
             fields.title.update(cx, |it, cx| it.set_value(title, window, cx));
             fields.body.update(cx, |it, cx| it.set_value(body, window, cx));
         }
@@ -238,95 +282,54 @@ impl CommitBox {
         fields
     }
 
-    fn label(&self, cx: &gpui_kit::App) -> String {
+    /// What the button does, with everything that goes in.
+    fn label(&self) -> String {
         let staged = match self.status.staged.len() {
-            1 => "1 arquivo".to_owned(),
-            count => format!("{count} arquivos"),
+            0 => None,
+            1 => Some("1 arquivo".to_owned()),
+            count => Some(format!("{count} arquivos")),
         };
-        let has_staged = !self.status.staged.is_empty();
         if self.is_committing {
             return "Confirmando...".into();
         }
+        if let Some(operation) = self.status.operation.as_ref().filter(|it| !it.is_paused) {
+            let name = operation.kind.name();
+            return match operation.kind {
+                OperationKind::Merge => format!("Concluir {name}"),
+                _ => format!("Continuar {name}"),
+            };
+        }
+        match (self.amend, staged) {
+            (true, Some(staged)) => format!("Corrigir com {staged}"),
+            (true, None) => "Corrigir só a mensagem".into(),
+            (false, Some(staged)) => format!("Confirmar {staged}"),
+            (false, None) => "Confirmar".into(),
+        }
+    }
+
+    /// What is missing, when the fields do not tell it.
+    fn missing(&self, cx: &App) -> Option<&'static str> {
         if !self.status.conflicts.is_empty() {
-            return "Resolva os conflitos antes".into();
-        }
-        if (self.amend || has_staged) && self.is_only_template(cx) {
-            return "Complete o modelo da mensagem".into();
-        }
-        match (self.amend, has_staged) {
-            (true, true) => format!("Corrigir com {staged}"),
-            (true, false) => "Corrigir só a mensagem".into(),
-            (false, true) => format!("Confirmar {staged}"),
-            (false, false) if self.status.operation.is_some() => "Concluir a junção".into(),
-            (false, false) => "Nenhum arquivo preparado".into(),
+            Some("Resolva os conflitos antes de confirmar.")
+        } else if self.has_what() && self.is_only_template(cx) {
+            Some("Complete o modelo da mensagem.")
+        } else if !self.has_what() && !self.is_untouched(cx) {
+            Some("Nenhum arquivo preparado. Prepare o que vai no commit.")
+        } else {
+            None
         }
     }
+}
 
-    fn render_people(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let is_new = |person: &&Person| !self.coauthors.contains(person);
-        let people: Vec<_> = self.people.iter().filter(is_new).take(MOST_PEOPLE).cloned().collect();
-        let this = cx.weak_entity();
-        tool("add-coauthor", AppIcon::Person, "Adicionar coautor")
-            .disabled(people.is_empty())
-            .dropdown_menu(move |menu, _, _| {
-                people.iter().fold(menu, |menu, person| {
-                    let (this, name, person) = (this.clone(), person.name.clone(), person.clone());
-                    menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
-                        this.update(cx, |this, cx| {
-                            this.coauthors.push(person.clone());
-                            cx.notify();
-                        })
-                        .ok();
-                    }))
-                })
-            })
-    }
-
-    fn render_coauthor(
-        &self,
-        index: usize,
-        person: &Person,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let colors = colors(cx);
-        h_flex()
-            .id(("coauthor", index))
-            .aria_label(format!("Coautor {}", person.name))
-            .h(ui(26.))
-            .pl(ui(4.))
-            .pr(ui(2.))
-            .gap(ui(6.))
-            .rounded(px(4.))
-            .bg(colors.hover)
-            .child(avatar(&person.name, &person.email, 18., cx))
-            .child(div().max_w(ui(140.)).truncate().child(person.name.clone()))
-            .child(
-                icon_button(
-                    ("remove-coauthor", index),
-                    AppIcon::Dismiss,
-                    format!("Tirar {}", person.name),
-                )
-                .icon_size(12.)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.coauthors.remove(index);
-                    cx.notify();
-                })),
-            )
-            .test_support()
-    }
-
-    fn render_count(&self, count: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let colors = colors(cx);
-        let is_long = count > TITLE;
-        div()
-            .id("title-count")
-            .role(Role::Status)
-            .aria_label(format!("{count} de {TITLE} letras no título"))
-            .text_size(ui(12.))
-            .text_color(if is_long { colors.warning } else { colors.secondary })
-            .child(if is_long { format!("{count}/{TITLE}") } else { count.to_string() })
-            .test_support()
-    }
+/// Where a title that is too long ends, between two words, and what is left of it.
+fn split_long(title: &str) -> (String, String) {
+    let limit = title.char_indices().nth(TITLE).map_or(title.len(), |(at, _)| at);
+    let (fits, over) = title.split_at(limit);
+    let space = if over.starts_with(' ') { Some(limit) } else { fits.rfind(' ') };
+    let start = split_type(title).0.len();
+    let at = space.filter(|at| *at > start).unwrap_or(limit);
+    let (title, rest) = title.split_at(at);
+    (title.trim_end().to_owned(), rest.trim_start().to_owned())
 }
 
 fn trimmed(message: &Message) -> Message {
@@ -334,89 +337,20 @@ fn trimmed(message: &Message) -> Message {
     Message { title: text(&message.title), body: text(&message.body) }
 }
 
-impl Render for CommitBox {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Fields { title, body } = self.fields(window, cx);
-        let (title, body) = (title.clone(), body.clone());
-        let count = title.read(cx).value().chars().count();
-        let colors = colors(cx);
-        // On the server, the old one stays, and the two histories go apart.
-        let sent_to = self.status.upstream.as_ref();
-        let sent_to = sent_to.filter(|_| self.amend && self.status.ahead == 0);
-        let warning = sent_to.map(|upstream| {
-            let text =
-                format!("Este commit já está em {upstream}. Corrigir vai exigir um envio forçado.");
-            h_flex()
-                .id("amend-warning")
-                .role(Role::Status)
-                .aria_label(text.clone())
-                .items_start()
-                .gap(ui(6.))
-                .text_size(ui(12.))
-                .child(Icon::new(AppIcon::Warning).size(ui(16.)).text_color(colors.warning))
-                .child(div().flex_1().min_w_0().child(text))
-                .test_support()
-        });
-        let coauthors: Vec<_> = self
-            .coauthors
-            .iter()
-            .enumerate()
-            .map(|(index, person)| self.render_coauthor(index, person, cx))
-            .collect();
-        let label = self.label(cx);
-        v_flex()
-            .id("commit-box")
-            .flex_none()
-            .p(ui(12.))
-            .gap(ui(8.))
-            .border_t_1()
-            .border_color(colors.border)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                let key = &event.keystroke;
-                if key.key == "enter" && key.modifiers.secondary(cx) {
-                    cx.stop_propagation();
-                    this.commit(cx);
-                }
-            }))
-            .child(
-                Input::new(&title)
-                    .id("commit-title")
-                    .aria_label("Título do commit")
-                    .h(ui(28.))
-                    .bg(colors.editor)
-                    .when(count > 0, |input| input.suffix(self.render_count(count, cx))),
-            )
-            .child(Textarea::new(&body).aria_label("Descrição do commit").bg(colors.editor))
-            .when(!coauthors.is_empty(), |it| {
-                it.child(h_flex().flex_wrap().gap(ui(6.)).children(coauthors))
-            })
-            .child(
-                h_flex()
-                    .child(
-                        Checkbox::new("amend")
-                            .label("Corrigir o último commit")
-                            .checked(self.amend)
-                            .disabled(!self.status.has_commits || self.is_committing)
-                            .on_click(cx.listener(|this, amend: &bool, _, cx| {
-                                this.set_amend(*amend, cx);
-                            })),
-                    )
-                    .child(div().flex_1())
-                    .child(self.render_types(cx))
-                    .child(self.render_templates(cx))
-                    .child(self.render_people(cx)),
-            )
-            .children(warning)
-            .child(
-                Button::new("commit")
-                    .primary()
-                    .w_full()
-                    .h(ui(28.))
-                    .label(label.clone())
-                    .accessibility_label(label)
-                    .tooltip("Ctrl+Enter")
-                    .disabled(!self.can_commit(cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.commit(cx))),
-            )
+#[cfg(test)]
+mod tests {
+    use super::{TITLE, split_long};
+
+    #[test]
+    fn a_long_title_ends_between_two_words() {
+        let title = format!("feat: {} fim", "abc ".repeat(20).trim_end());
+        let (start, rest) = split_long(&title);
+        assert!(start.chars().count() <= TITLE && start.ends_with("abc"));
+        assert_eq!(format!("{start} {rest}"), title);
+        // A word that alone does not fit is cut, and letters with accents stay whole.
+        let (start, rest) = split_long(&format!("fix: {}", "ã".repeat(80)));
+        assert_eq!((start.chars().count(), rest.chars().count()), (TITLE, 85 - TITLE));
+        let fits = format!("{} b", "a".repeat(TITLE));
+        assert_eq!(split_long(&fits), ("a".repeat(TITLE), "b".into()));
     }
 }

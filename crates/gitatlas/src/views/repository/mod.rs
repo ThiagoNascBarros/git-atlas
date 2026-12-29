@@ -1,11 +1,16 @@
 //! A repository: what can be done, its references, its history and its changes.
 
 pub mod commit_box;
+pub mod comparison;
+pub mod conflicts;
 pub mod details;
 pub mod diff;
+mod drag;
 pub mod files;
+mod floating;
 pub mod history;
 pub mod menu;
+mod operation_bar;
 pub mod references;
 pub mod search;
 mod server;
@@ -29,23 +34,25 @@ use gpui_kit::{
     px,
 };
 
+pub use self::server::{Work, WorkKind, server_of};
+pub use self::side::Side;
 use self::{
     commit_box::{CommitBox, CommitEvent},
+    comparison::ComparisonView,
+    conflicts::ConflictsView,
     details::DetailsView,
     diff::DiffView,
     files::{FilesEvent, FilesView, Section, SectionKind},
+    floating::FloatingMenu,
     history::{HistoryEvent, HistoryView},
     menu::{Origin, Request},
     references::{ReferencesEvent, ReferencesView},
     search::SearchView,
     server::Server,
 };
-pub use self::{
-    server::{Work, WorkKind, server_of},
-    side::SideTab,
-};
 use super::{
     branch_form::{BranchForm, BranchFormEvent},
+    flow_form::{FlowForm, FlowFormEvent},
     widgets::{card, gap_handle},
 };
 use crate::theme::{colors, ui, ui_px};
@@ -109,6 +116,20 @@ pub enum RepositoryEvent {
         from: Option<String>,
         switch: bool,
     },
+    /// Go back to what is selected in the history.
+    CloseComparison,
+    /// Go back to the comparison, from one of its commits.
+    BackToComparison,
+    /// Show the files that Git could not join.
+    Resolve,
+    /// Go back from them to the history.
+    LeaveConflicts,
+    /// Go on with what stopped halfway.
+    Continue,
+    /// And leave out the commit where it stopped.
+    Skip,
+    /// Ask whether to throw it away.
+    Abort,
 }
 
 pub struct RepositoryView {
@@ -117,16 +138,26 @@ pub struct RepositoryView {
     references: Entity<ReferencesView>,
     history: Entity<HistoryView>,
     search: Entity<SearchView>,
-    side: SideTab,
+    side: Side,
     /// What no commit has yet.
     files: Entity<FilesView>,
     commit_box: Entity<CommitBox>,
     details: Entity<DetailsView>,
+    comparison: Entity<ComparisonView>,
     /// There is only a panel for it while a file is open.
     diff: Entity<DiffView>,
     shows_diff: bool,
     /// While someone writes the name of a new branch.
     branch_form: Option<Entity<BranchForm>>,
+    /// While someone starts something of Git Flow.
+    flow_form: Option<Entity<FlowForm>>,
+    /// A menu that no right click opened.
+    floating: Option<FloatingMenu>,
+    /// In place of everything else, while someone solves them.
+    conflicts: Entity<ConflictsView>,
+    shows_conflicts: bool,
+    /// The operation that stopped is going on.
+    is_working: bool,
     /// What the user did last, in their words, and what they undid last.
     next_undo: Option<String>,
     next_redo: Option<String>,
@@ -192,13 +223,19 @@ impl RepositoryView {
             references,
             history,
             search: cx.new(|_| SearchView::default()),
-            side: SideTab::default(),
+            side: Side::default(),
             files,
             commit_box,
             details: cx.new(|cx| DetailsView::new(as_tree, cx)),
+            comparison: cx.new(|cx| ComparisonView::new(as_tree, cx)),
             diff,
             shows_diff: false,
             branch_form: None,
+            flow_form: None,
+            floating: None,
+            conflicts: cx.new(ConflictsView::new),
+            shows_conflicts: false,
+            is_working: false,
             next_undo: None,
             next_redo: None,
             read_only: None,
@@ -225,6 +262,7 @@ impl RepositoryView {
         let sections = sections.collect();
         self.files.update(cx, |files, cx| files.set(sections, cx));
         self.commit_box.update(cx, |it, cx| it.set_status(status.clone(), cx));
+        self.conflicts.update(cx, |it, cx| it.set_status(&status, cx));
         self.status = status;
         cx.notify();
     }
@@ -250,12 +288,34 @@ impl RepositoryView {
         &self.details
     }
 
+    pub fn comparison(&self) -> &Entity<ComparisonView> {
+        &self.comparison
+    }
+
     pub fn search(&self) -> &Entity<SearchView> {
         &self.search
     }
 
     pub fn diff(&self) -> &Entity<DiffView> {
         &self.diff
+    }
+
+    pub fn conflicts(&self) -> &Entity<ConflictsView> {
+        &self.conflicts
+    }
+
+    pub fn shows_conflicts(&self) -> bool {
+        self.shows_conflicts
+    }
+
+    pub fn show_conflicts(&mut self, shows: bool, cx: &mut Context<Self>) {
+        self.shows_conflicts = shows;
+        cx.notify();
+    }
+
+    pub fn set_working(&mut self, is_working: bool, cx: &mut Context<Self>) {
+        self.is_working = is_working;
+        cx.notify();
     }
 
     pub fn name(&self) -> &str {
@@ -275,6 +335,7 @@ impl RepositoryView {
         self.files.update(cx, |files, cx| files.set_read_only(version.is_some(), cx));
         self.diff.update(cx, |diff, cx| diff.set_read_only(version.is_some(), cx));
         self.details.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
+        self.conflicts.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         self.references.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         self.history.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         cx.notify();
@@ -306,13 +367,50 @@ impl RepositoryView {
     /// The branch of the form was made, or there is a problem.
     pub fn branch_made(&mut self, problem: Option<String>, cx: &mut Context<Self>) {
         match problem {
-            None => self.branch_form = None,
+            None => {
+                self.branch_form = None;
+                // The one that was missing is there now, so what comes next is to start.
+                let is_done = |form: &Entity<FlowForm>| form.update(cx, |form, cx| form.done(cx));
+                if self.flow_form.as_ref().is_some_and(is_done) {
+                    self.flow_form = None;
+                }
+            }
             Some(problem) => {
                 if let Some(form) = &self.branch_form {
+                    form.update(cx, |form, cx| form.failed(problem.clone(), cx));
+                }
+                if let Some(form) = &self.flow_form {
                     form.update(cx, |form, cx| form.failed(problem, cx));
                 }
             }
         }
+        cx.notify();
+    }
+
+    fn ask_flow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let references = self.references.clone();
+        let form = cx.new(|cx| FlowForm::new(references, window, cx));
+        cx.subscribe(&form, |this, _, event, cx| {
+            let create = |name, from, switch| {
+                let from = Some(from);
+                RepositoryEvent::CreateBranch { name, from, switch }
+            };
+            match event.clone() {
+                FlowFormEvent::Start { name, from } => return cx.emit(create(name, from, true)),
+                FlowFormEvent::MakeDevelop { name, from } => {
+                    return cx.emit(create(name, from, false));
+                }
+                FlowFormEvent::Finish(branch) => {
+                    cx.emit(RepositoryEvent::Ask(Request::Finish(branch)));
+                }
+                FlowFormEvent::Names => cx.emit(RepositoryEvent::Ask(Request::FlowNames)),
+                FlowFormEvent::Close => {}
+            }
+            this.flow_form = None;
+            cx.notify();
+        })
+        .detach();
+        self.flow_form = Some(form);
         cx.notify();
     }
 
@@ -326,7 +424,8 @@ impl RepositoryView {
             let as_tree = layout.files_as_tree;
             if as_tree != self.layout.files_as_tree {
                 let of_commit = self.details.read(cx).files().clone();
-                for files in [&self.files, &of_commit] {
+                let compared = self.comparison.read(cx).files().clone();
+                for files in [&self.files, &of_commit, &compared] {
                     files.update(cx, |files, cx| files.set_as_tree(as_tree, cx));
                 }
             }
@@ -366,7 +465,7 @@ impl RepositoryView {
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let is_step = keystroke.key == "f8" && !keystroke.modifiers.control;
-        if is_step && self.shows_diff {
+        if is_step && self.shows_diff && !self.shows_conflicts {
             self.diff.update(cx, |diff, cx| diff.step(!keystroke.modifiers.shift, cx));
             cx.stop_propagation();
         }
@@ -452,18 +551,25 @@ fn sized(size: f32, (least, most): (f32, f32), cx: &gpui_kit::App) -> ResizableP
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = Self::is_narrow(window, cx);
+        let content = match self.shows_conflicts {
+            true => self.conflicts.clone().into_any_element(),
+            false => self.render_panels(window, cx).into_any_element(),
+        };
         v_flex()
             .size_full()
             .on_key_down(cx.listener(Self::on_key))
             .child(self.render_toolbar(narrow, cx))
             .child(
-                div()
+                v_flex()
                     .flex_1()
                     .min_h_0()
                     .px(px(8.))
                     .pt(ui(HALF_GAP * 2.))
-                    .child(self.render_panels(window, cx)),
+                    .gap(ui(HALF_GAP * 2.))
+                    .children(self.render_operation_bar(cx))
+                    .child(div().flex_1().min_h_0().child(content)),
             )
             .child(self.render_status_bar(cx))
+            .children(self.floating.as_ref().map(FloatingMenu::render))
     }
 }

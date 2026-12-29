@@ -165,6 +165,37 @@ eval "$command"
 "#;
 
 #[test]
+fn sending_a_tag_also_asks() {
+    let World { mut ui, title, _ana, _server } = with_password(None);
+    _ana.git(&["tag", "v1"]);
+    ui.wait_until("a tag aparecer", |ui| ui.shows("v1"));
+    ui.right_click("v1");
+    ui.click("Enviar tag");
+    ui.wait_until("pedir a senha", |ui| ui.shows(&title));
+    ui.press("escape");
+    ui.wait_until("parar", |ui| !ui.shows(&title));
+}
+
+#[test]
+fn sending_what_git_flow_finished_also_asks() {
+    let World { mut ui, title, _ana, _server } = with_password(None);
+    _ana.git(&["branch", "develop"]);
+    _ana.git(&["switch", "-q", "-c", "feature/frete"]);
+    _ana.commit("frete.txt", "um\n", "Frete");
+    ui.wait_until("a branch mudar", |ui| ui.shows("Branch atual: feature/frete"));
+    ui.click("Git Flow");
+    ui.click("Concluir feature");
+    ui.wait_until("a pergunta abrir", |ui| ui.shows("Mesclar em develop"));
+    ui.click("Enviar develop para origin");
+    ui.click("Concluir feature");
+    ui.wait_until("pedir a senha", |ui| ui.shows(&title));
+    ui.press("escape");
+    let told = "A branch feature/frete foi concluída em develop. Mas nada foi \
+                enviado: Cancelado.";
+    ui.wait_until("contar", |ui| ui.shows(told));
+}
+
+#[test]
 fn ssh_asks_about_the_server_and_the_key() {
     let ana = Sandbox::new();
     ana.commit("a.txt", "um\n", "Início");

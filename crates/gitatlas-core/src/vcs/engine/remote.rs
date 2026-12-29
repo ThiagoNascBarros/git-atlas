@@ -186,7 +186,11 @@ impl Engine {
     ) -> Result<(), GitError> {
         let branch = format!("refs/heads/{name}");
         let arguments = ["push", "--progress", "--delete", remote, &branch];
-        self.online(network, &format!("Excluir {name} de {remote}"), &arguments)
+        match self.online(network, &format!("Excluir {name} de {remote}"), &arguments) {
+            // Someone else was faster.
+            Err(GitError::AlreadyGone) => Ok(()),
+            result => result,
+        }
     }
 
     fn check_nothing_left(&self) -> Result<(), GitError> {
@@ -291,14 +295,10 @@ fn move_forward(runner: &mut Runner<'_>, branches: &[&Forward]) -> Result<(), Gi
     runner.run_with(arguments, lines.as_bytes()).map(|_| ())
 }
 
-/// With conflicts, it stays halfway for the user to join the two sides.
+/// With conflicts, it stops for the user to solve them.
 fn merge(runner: &mut Runner<'_>, how: &str, target: &str) -> Result<(), GitError> {
-    let quiet = ["-c", "merge.autoStash=false", "merge", "-q", "--no-edit"];
-    let Err(error) = runner.run(quiet.into_iter().chain([how, target])) else { return Ok(()) };
-    match conflicts(runner.repository())?.is_empty() {
-        true => Err(error),
-        false => Ok(()),
-    }
+    let merge = ["-c", "merge.autoStash=false", "merge", "-q", "--no-edit", how, target];
+    runner.may_stop(|runner| runner.run(merge).map(|_| ()))
 }
 
 /// With conflicts, nothing changes: a commit at a time, they need a screen of their own.

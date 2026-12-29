@@ -5,7 +5,7 @@ use std::{
     ffi::OsStr,
     io,
     os::unix::ffi::OsStrExt as _,
-    path::PathBuf,
+    path::{Path, PathBuf},
     thread,
 };
 
@@ -83,19 +83,49 @@ const BRANCHES: &str = "refs/heads/";
 /// The copies of the branches of the servers. Any fetch changes them.
 const SERVERS: &str = "refs/remotes/";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Maps as lists of pairs: a key of JSON can only be a text.
+mod pairs {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<K: Serialize, V: Serialize, S: Serializer>(
+        map: &BTreeMap<K, V>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(map)
+    }
+
+    pub fn deserialize<'de, K, V, D>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+    where
+        K: Deserialize<'de> + Ord,
+        V: Deserialize<'de>,
+        D: Deserializer<'de>,
+    {
+        Ok(Vec::<(K, V)>::deserialize(deserializer)?.into_iter().collect())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
     /// The full name of the branch, or a commit.
     head: String,
     references: BTreeMap<String, String>,
     /// Each path with `mode hash stage`. In a conflict, there are up to three.
+    #[serde(with = "pairs")]
     index: BTreeMap<Name, Vec<String>>,
     /// The newest comes first.
     stashes: Vec<Stash>,
-    /// What the configuration says of each branch, such as the one of the server that it follows, and
-    /// of each server.
+    /// What the configuration says of each branch, such as the one of the server that it follows, of
+    /// each server, and the names of Git Flow.
     branches: BTreeMap<String, Vec<String>>,
+    /// Only what was before an operation goes to the disk.
+    #[serde(skip)]
     pub operation: Option<OperationKind>,
+    /// To tell the operation from another one.
+    #[serde(skip)]
+    origin: Option<String>,
+    #[serde(with = "pairs")]
     files: BTreeMap<Name, Option<Copy>>,
 }
 
@@ -106,6 +136,27 @@ impl State {
         files: &[PathBuf],
         copies: &Copies,
     ) -> Result<Self, GitError> {
+        Self::read_with(repository, files, |path| copies.keep(path))
+    }
+
+    /// The same, after something was done: a folder may have come in the place of a file, which is
+    /// then not there anymore.
+    pub fn read_after(
+        repository: &Repository,
+        files: &[PathBuf],
+        copies: &Copies,
+    ) -> Result<Self, GitError> {
+        Self::read_with(repository, files, |path| match copies.keep(path) {
+            Err(GitError::NotAFile(_)) if path.is_dir() => Ok(None),
+            copy => copy,
+        })
+    }
+
+    fn read_with(
+        repository: &Repository,
+        files: &[PathBuf],
+        keep: impl Fn(&Path) -> Result<Option<Copy>, GitError>,
+    ) -> Result<Self, GitError> {
         // Most of the time goes to starting each process, so they start together.
         let mut state = thread::scope(|scope| {
             let references = scope.spawn(|| read_references(repository));
@@ -113,22 +164,71 @@ impl State {
             let stashes = scope.spawn(|| read_stashes(repository));
             let branches = scope.spawn(|| read_branches(repository));
             let operation = scope.spawn(|| repository.operation());
+            let head = read_head(repository)?;
+            let operation = finished(operation.join())?;
             Ok::<_, GitError>(Self {
-                head: read_head(repository)?,
+                head,
                 references: finished(references.join())?,
                 index: finished(index.join())?,
                 stashes: finished(stashes.join())?,
                 branches: finished(branches.join())?,
-                operation: finished(operation.join())?.map(|operation| operation.kind),
+                operation: operation.as_ref().map(|operation| operation.kind),
+                origin: operation.map(|operation| operation.origin),
                 files: BTreeMap::new(),
             })
         })?;
         for file in files {
             let name = Name::new(file.as_os_str().as_bytes());
-            let copy = copies.keep(&name.in_repository(repository))?;
+            let copy = keep(&name.in_repository(repository))?;
             state.files.insert(name, copy);
         }
         Ok(state)
+    }
+
+    /// The commit that is checked out. `None` before the first one.
+    pub fn commit(&self) -> Option<&String> {
+        match self.head.starts_with("refs/") {
+            true => self.references.get(&self.head),
+            false => Some(&self.head),
+        }
+    }
+
+    /// The same from the start to the end of an operation, and only for it.
+    pub fn origin(&self) -> Option<String> {
+        let origin = self.origin.as_ref()?;
+        // These two only move at the end.
+        let is_whole = origin.starts_with("rebase ") || origin.starts_with("sequence ");
+        let commit = self.commit().filter(|_| !is_whole);
+        Some(format!("{origin} {}", commit.map_or("", String::as_str)))
+    }
+
+    /// The files of which there is a copy.
+    pub fn files(&self) -> Vec<PathBuf> {
+        self.files.keys().map(|name| PathBuf::from(OsStr::from_bytes(name.bytes()))).collect()
+    }
+
+    /// The names of the copies.
+    pub fn copies(&self) -> impl Iterator<Item = &str> {
+        self.files.values().flatten().map(|copy| copy.content.as_str())
+    }
+
+    /// This same state, with the references that others changed since then. `mine` is what the
+    /// operation changed, besides the branch that it is about.
+    pub fn with_others<'a>(
+        mut self,
+        after: &Self,
+        mine: impl IntoIterator<Item = &'a Delta>,
+    ) -> Self {
+        let changed = mine.into_iter().flat_map(|delta| &delta.references);
+        let changed: BTreeSet<_> = changed.map(|(name, _)| name).collect();
+        let is_mine = |name: &String| *name == self.head || changed.contains(name);
+        let others = after.references.iter().filter(|(name, _)| !is_mine(name));
+        let mut references: BTreeMap<_, _> =
+            others.map(|(name, hash)| (name.clone(), hash.clone())).collect();
+        let kept = self.references.iter().filter(|(name, _)| is_mine(name));
+        references.extend(kept.map(|(name, hash)| (name.clone(), hash.clone())));
+        self.references = references;
+        self
     }
 
     /// The same for two states that are the same, without the files. What the configuration says of a
@@ -220,7 +320,7 @@ fn read_stashes(repository: &Repository) -> Result<Vec<Stash>, GitError> {
 }
 
 fn read_branches(repository: &Repository) -> Result<BTreeMap<String, Vec<String>>, GitError> {
-    let names = r"^(branch\.|remote\.|fetch\.prune$)";
+    let names = r"^((branch|gitflow|remote)\.|fetch\.prune$)";
     let output = match repository.run(["config", "--local", "-z", "--get-regexp", names]) {
         // Quiet: there is nothing about any of them.
         Err(GitError::Failed(text)) if text.is_empty() => return Ok(BTreeMap::new()),
@@ -268,6 +368,25 @@ pub struct Delta {
     still: Option<BTreeSet<Name>>,
 }
 
+/// Nothing is where this file has to come, or in the way to it, besides these ones.
+fn is_free(path: &Path, files: &BTreeSet<PathBuf>, root: &Path) -> bool {
+    let is_file = |path: &Path| path.symlink_metadata().is_ok_and(|it| !it.is_dir());
+    let mut folders = path.ancestors().skip(1).take_while(|folder| *folder != root);
+    folders.all(|folder| !is_file(folder) || files.contains(folder)) && has_only(path, files)
+}
+
+/// There is nothing in this path, or only a folder with some of these files.
+fn has_only(path: &Path, files: &BTreeSet<PathBuf>) -> bool {
+    let Ok(about) = path.symlink_metadata() else { return true };
+    if !about.is_dir() {
+        return files.contains(path);
+    }
+    let Ok(inside) = path.read_dir() else { return false };
+    let mut inside = inside.peekable();
+    // An empty one was made by someone else: Git has none.
+    inside.peek().is_some() && inside.all(|it| it.is_ok_and(|it| has_only(&it.path(), files)))
+}
+
 /// A repository inside this one: its files are its own.
 fn is_inner(entry: &Option<Vec<String>>) -> bool {
     entry.iter().flatten().any(|entry| entry.starts_with("160000 "))
@@ -276,6 +395,15 @@ fn is_inner(entry: &Option<Vec<String>>) -> bool {
 impl Delta {
     pub fn is_empty(&self) -> bool {
         Self { still: None, ..self.clone() } == Self::default()
+    }
+
+    pub fn has_references(&self) -> bool {
+        !self.references.is_empty()
+    }
+
+    /// Nothing changed besides what is ready for the next commit.
+    pub fn is_only_index(&self) -> bool {
+        Self { still: None, index: Vec::new(), ..self.clone() } == Self::default()
     }
 
     /// The files that go along with the index, and whether there is one before and after.
@@ -290,8 +418,18 @@ impl Delta {
         })
     }
 
+    /// The files that are there now, and may leave.
+    fn there(&self, direction: Direction, repository: &Repository) -> BTreeSet<PathBuf> {
+        let copied = self.files.iter().filter(|(_, pair)| pair.along(direction).0.is_some());
+        let copied = copied.map(|(name, _)| name);
+        let moved = self.moved(direction).filter(|(_, was_there, _)| *was_there);
+        let names = copied.chain(moved.map(|(name, _, _)| name));
+        names.map(|name| name.in_repository(repository)).collect()
+    }
+
     /// Nobody touched the files that will go along with the index.
     fn moved_match(&self, direction: Direction, repository: &Repository) -> Result<bool, GitError> {
+        let there = self.there(direction, repository);
         let mut moved = self.moved(direction).peekable();
         if moved.peek().is_none() {
             return Ok(true);
@@ -300,7 +438,7 @@ impl Delta {
         let changed: BTreeSet<_> = changed.split(|byte| *byte == 0).collect();
         Ok(moved.all(|(name, was_there, _)| match was_there {
             true => !changed.contains(name.bytes()),
-            false => name.in_repository(repository).symlink_metadata().is_err(),
+            false => is_free(&name.in_repository(repository), &there, repository.root()),
         }))
     }
 
@@ -326,9 +464,17 @@ impl Delta {
         direction: Direction,
         repository: &Repository,
     ) -> Result<bool, GitError> {
+        let there = self.there(direction, repository);
         for (name, pair) in &self.files {
+            let from = pair.along(direction).0;
+            if from.is_none() {
+                match is_free(&name.in_repository(repository), &there, repository.root()) {
+                    true => continue,
+                    false => return Ok(false),
+                }
+            }
             match look(&name.in_repository(repository), io::sink()) {
-                Ok(now) if now == *pair.along(direction).0 => {}
+                Ok(now) if now == *from => {}
                 Ok(_) | Err(GitError::NotAFile(_)) => return Ok(false),
                 Err(error) => return Err(error),
             }
@@ -350,12 +496,11 @@ impl Delta {
         for (name, _, _) in self.moved(direction).filter(|(_, _, stays)| !stays) {
             copies.put(None, &name.in_repository(runner.repository()), root)?;
         }
-        for (name, pair) in &self.files {
-            copies.put(
-                pair.along(direction).1.as_ref(),
-                &name.in_repository(runner.repository()),
-                root,
-            )?;
+        let files =
+            || self.files.iter().map(|(name, pair)| (name, pair.along(direction).1.as_ref()));
+        let (stay, leave): (Vec<_>, Vec<_>) = files().partition(|(_, copy)| copy.is_some());
+        for (name, copy) in leave.into_iter().chain(stay) {
+            copies.put(copy, &name.in_repository(runner.repository()), root)?;
         }
         self.apply_references(direction, runner)?;
         if let Some((from, to)) = self.stashes.as_ref().map(|pair| pair.along(direction)) {
@@ -368,21 +513,7 @@ impl Delta {
                 runner.run(["stash", "store", "-q", "-m", &stash.message, &stash.hash])?;
             }
         }
-        if !self.index.is_empty() {
-            let mut input = Vec::new();
-            for (name, pair) in &self.index {
-                let (from, to) = pair.along(direction);
-                // Without this, the other sides of a conflict would stay.
-                if from.is_some() {
-                    let none = "0".repeat(40);
-                    input.extend([format!("0 {none}\t").as_bytes(), name.bytes(), b"\0"].concat());
-                }
-                for entry in to.iter().flatten() {
-                    input.extend([entry.as_bytes(), b"\t", name.bytes(), b"\0"].concat());
-                }
-            }
-            runner.run_with(["update-index", "-z", "--index-info"], &input)?;
-        }
+        self.apply_index(direction, runner)?;
         let come = self.moved(direction).filter(|(_, _, comes)| *comes);
         let come: Vec<u8> = come.flat_map(|(name, _, _)| [name.bytes(), b"\0"].concat()).collect();
         if !come.is_empty() {
@@ -421,6 +552,30 @@ impl Delta {
             }
         }
         Ok(())
+    }
+
+    /// Only what is ready for the next commit.
+    pub fn apply_index(
+        &self,
+        direction: Direction,
+        runner: &mut Runner<'_>,
+    ) -> Result<(), GitError> {
+        if self.index.is_empty() {
+            return Ok(());
+        }
+        let mut input = Vec::new();
+        for (name, pair) in &self.index {
+            let (from, to) = pair.along(direction);
+            // Without this, the other sides of a conflict would stay.
+            if from.is_some() {
+                let none = "0".repeat(40);
+                input.extend([format!("0 {none}\t").as_bytes(), name.bytes(), b"\0"].concat());
+            }
+            for entry in to.iter().flatten() {
+                input.extend([entry.as_bytes(), b"\t", name.bytes(), b"\0"].concat());
+            }
+        }
+        runner.run_with(["update-index", "-z", "--index-info"], &input).map(|_| ())
     }
 
     fn apply_references(

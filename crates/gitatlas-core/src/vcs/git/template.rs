@@ -45,6 +45,22 @@ pub fn with_type(title: &str, kind: &str) -> String {
     }
 }
 
+/// The type with all that goes with it, such as `feat(graph)!: `, and the rest of the title.
+pub fn split_type(title: &str) -> (String, &str) {
+    match Conventional::parse(title) {
+        Some(it) => {
+            let mark = if it.is_breaking { "!" } else { "" };
+            (format!("{}{}{mark}: ", it.kind, it.scope), it.text.trim_start())
+        }
+        None => (String::new(), title),
+    }
+}
+
+/// The title alone, without the type.
+pub fn without_type(title: &str) -> &str {
+    split_type(title).1
+}
+
 /// Says that the change breaks something, or that it does not. Needs a type to say it in.
 pub fn with_breaking(title: &str, is_breaking: bool) -> String {
     let Some(it) = Conventional::parse(title) else { return title.to_owned() };
@@ -95,6 +111,13 @@ mod tests {
         ] {
             assert_eq!(with_type(title, "fix"), expected);
         }
+    }
+
+    #[test]
+    fn the_type_comes_apart_from_the_title() {
+        assert_eq!(split_type("feat(a)!:  b: c"), ("feat(a)!: ".into(), "b: c"));
+        assert_eq!(split_type("fix:"), ("fix: ".into(), ""));
+        assert_eq!(split_type("Nota: abas"), (String::new(), "Nota: abas"));
     }
 
     #[test]
