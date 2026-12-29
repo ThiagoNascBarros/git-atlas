@@ -179,3 +179,26 @@ fn a_file_that_both_sides_made_is_a_conflict_and_not_lost_work() {
     bench.engine.cancel_operation().unwrap();
     assert_eq!(bench.everything(), before);
 }
+
+#[test]
+fn says_why_it_cannot_join() {
+    let bench = bench();
+    let sandbox = &bench.sandbox;
+    sandbox.commit("a.txt", "um\n", "Um");
+    sandbox.git(&["switch", "-qc", "outra"]);
+    sandbox.commit("p/q", "um\n", "Pasta");
+    sandbox.git(&["switch", "-q", "main"]);
+    // Where the other one has a folder.
+    sandbox.write("p", "novo\n");
+    let error = bench.engine.merge(&joining(MergeWay::Commit)).unwrap_err();
+    let GitError::ChangesInTheWay(files) = &error else { panic!("{error}") };
+    assert_eq!(files, &[PathBuf::from("p")]);
+    // Nothing in common.
+    sandbox.git(&["checkout", "-q", "--orphan", "solta"]);
+    sandbox.commit("a.txt", "outra\n", "Outra história");
+    let from = Place::Branch("solta".into());
+    let merge = Joining { from, ..joining(MergeWay::Commit) };
+    assert_eq!(bench.engine.merge(&merge).unwrap_err().code(), "unrelated");
+    let preview = sandbox.repository.merge_preview("main", "solta");
+    assert_eq!(preview.unwrap_err().code(), "unrelated");
+}
