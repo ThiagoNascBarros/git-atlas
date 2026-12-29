@@ -16,6 +16,7 @@ use super::{
     super::git::{GitError, OperationKind, Repository, UNDO},
     copies::{Copies, Copy, look, remove_empty_folders},
     runner::Runner,
+    worktrees::NewWorktree,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +167,7 @@ impl State {
             index: differences(&self.index, &after.index),
             stashes: Pair::new(&self.stashes, &after.stashes),
             bisect: differences(&self.bisect, &after.bisect),
+            worktree: None,
             files: files
                 .into_iter()
                 .map(|(name, Pair(before, after))| (name, Pair(before.flatten(), after.flatten())))
@@ -264,6 +266,9 @@ pub struct Delta {
     branches: Differences<String, Vec<String>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     bisect: Differences<String, String>,
+    /// The folder that came along with a new branch, and the branch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    worktree: Option<(Name, String)>,
     /// The files of the work tree went along with the index, except these and the ones in `files`.
     /// Git has what was in them, so they need no copy.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -278,6 +283,15 @@ fn is_inner(entry: &Option<Vec<String>>) -> bool {
 impl Delta {
     pub fn is_empty(&self) -> bool {
         Self { still: None, ..self.clone() } == Self::default()
+    }
+
+    pub fn add_worktree(&mut self, new: Option<NewWorktree>) {
+        self.worktree = new.map(|new| (Name::new(new.folder.as_os_str().as_bytes()), new.branch));
+    }
+
+    pub fn worktree(&self) -> Option<(PathBuf, &str)> {
+        let (folder, branch) = self.worktree.as_ref()?;
+        Some((OsStr::from_bytes(folder.bytes()).into(), branch))
     }
 
     /// The names of the branches that it would move, or go to.
@@ -354,6 +368,7 @@ impl Delta {
         copies: &Copies,
     ) -> Result<(), GitError> {
         self.check_objects(direction, runner.repository(), copies)?;
+        self.leave_worktree(direction, runner)?;
         let root = runner.repository().root();
         // First the ones that leave: one of them may be where a folder has to be.
         for (name, _, _) in self.moved(direction).filter(|(_, _, stays)| !stays) {
@@ -377,6 +392,7 @@ impl Delta {
             )?;
         }
         self.apply_references(direction, runner)?;
+        self.bring_worktree(direction, runner)?;
         if let Some((from, to)) = self.stashes.as_ref().map(|pair| pair.along(direction)) {
             // The oldest ones, at the end, are the same.
             let same = from.iter().rev().zip(to.iter().rev()).take_while(|(a, b)| a == b).count();

@@ -110,6 +110,20 @@ fn a_new_branch_may_start_in_another_folder() {
     // It stays here, as the user asked.
     assert!(ui.shows("Branch atual: main") && !ui.shows("Fechar loja-busca"));
     assert!(!ui.shows("Trabalhar em outra pasta ao mesmo tempo"));
+    // Not while something is only there.
+    let there = folder.join("loja-busca");
+    fs::write(there.join("novo.txt"), "novo\n").unwrap();
+    ui.press("ctrl-z");
+    let first = format!(
+        "Desfazer apagaria {}, que tem arquivos ou commits só dela. Confira e remova essa pasta \
+         pelo painel primeiro.",
+        there.display()
+    );
+    ui.wait_until("what to do", |ui| ui.shows(&first));
+    fs::remove_file(there.join("novo.txt")).unwrap();
+    ui.press("ctrl-z");
+    ui.wait_until("the way back", |ui| !there.exists() && !ui.shows("Worktrees, 2"));
+    assert_eq!(sandbox.git(&["branch", "--list", "feature/busca"]), "");
 }
 
 #[test]

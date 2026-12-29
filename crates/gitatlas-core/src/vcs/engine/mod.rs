@@ -102,7 +102,8 @@ impl Engine {
             let mut runner = Runner::new(&self.repository);
             let result = act(&mut runner);
             let after = State::read(&self.repository, files, copies)?;
-            let delta = before.delta(&after, moves);
+            let mut delta = before.delta(&after, moves);
+            delta.add_worktree(runner.worktree.take());
             let kind = EntryKind::Do;
             let mut entry = Entry {
                 id: journal.next_id(),
@@ -207,7 +208,8 @@ impl Engine {
             {
                 return Err(GitError::ChangedOutside(target.label));
             }
-            for branch in target.delta.branches(direction) {
+            let leaves = self.check_worktree(&target.delta, direction)?;
+            for branch in target.delta.branches(direction).filter(|it| Some(*it) != leaves) {
                 self.check_not_open(branch)?;
             }
             let mut runner = Runner::new(&self.repository);

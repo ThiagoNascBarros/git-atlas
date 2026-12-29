@@ -116,6 +116,12 @@ pub enum GitError {
     WorktreeGone(PathBuf),
     #[error("A worktree está travada{}. Destrave com git worktree unlock antes.", reason(.0))]
     WorktreeLocked(String),
+    /// Going back would delete it.
+    #[error(
+        "Desfazer apagaria {0}, que tem arquivos ou commits só dela. Confira e remova essa pasta \
+         pelo painel primeiro."
+    )]
+    FolderFirst(PathBuf),
     /// Since the user saw what would be lost.
     #[error("A pasta mudou enquanto você olhava. Confira de novo o que vai se perder.")]
     WorktreeChanged,
@@ -225,6 +231,7 @@ impl GitError {
             Self::WorktreeStays => "worktree-stays",
             Self::WorktreeGone(_) => "worktree-gone",
             Self::WorktreeLocked(_) => "worktree-locked",
+            Self::FolderFirst(_) => "folder-first",
             Self::WorktreeChanged => "worktree-changed",
             Self::OutsideTheProject(_) => "outside-the-project",
             Self::SubmoduleGone(_) => "submodule-gone",

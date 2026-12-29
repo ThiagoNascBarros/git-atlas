@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gitatlas_core::vcs::{
-    engine::{Engine, NewWorktree},
+    engine::{Engine, Entry, NewWorktree},
     git::{GitError, Leaving, Worktree},
 };
 use gpui_kit::{App, AppContext as _, Context, Task};
@@ -65,10 +65,10 @@ impl RepositorySession {
         self.change_worktrees(act, text, then, cx);
     }
 
-    /// Nothing here has a way back.
-    fn change_worktrees<T: Send + 'static>(
+    /// Only what brought a new branch has a way back.
+    fn change_worktrees(
         &mut self,
-        act: impl FnOnce(&Engine) -> Result<T, GitError> + Send + 'static,
+        act: impl FnOnce(&Engine) -> Result<Entry, GitError> + Send + 'static,
         text: String,
         then: impl FnOnce(Option<String>, &mut App) + 'static,
         cx: &mut Context<Self>,
@@ -76,8 +76,12 @@ impl RepositorySession {
         self.perform(
             act,
             move |_, result, cx| match result {
-                Ok(_) => {
-                    cx.emit(SessionEvent::Told(text.into()));
+                Ok(entry) => {
+                    let text = text.into();
+                    cx.emit(match entry.has_way_back() {
+                        true => SessionEvent::Done { text, entry: entry.id },
+                        false => SessionEvent::Told(text),
+                    });
                     then(None, cx);
                 }
                 Err(error) => then(Some(error.to_string()), cx),

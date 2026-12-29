@@ -2,7 +2,10 @@ use std::ffi::OsStr;
 
 use serde::{Deserialize, Serialize};
 
-use super::super::git::{Ended, GitError, HookWatcher, Repository};
+use super::{
+    super::git::{Ended, GitError, HookWatcher, Repository},
+    NewWorktree,
+};
 
 /// The journal keeps the start of what a command reads. The rest would only fill the disk.
 const MOST_INPUT: usize = 4_000;
@@ -29,11 +32,13 @@ impl From<&std::process::Command> for Command {
 pub struct Runner<'a> {
     repository: &'a Repository,
     commands: Vec<Command>,
+    /// Came with a branch of its own.
+    pub(super) worktree: Option<NewWorktree>,
 }
 
 impl<'a> Runner<'a> {
     pub(super) fn new(repository: &'a Repository) -> Self {
-        Self { repository, commands: Vec::new() }
+        Self { repository, commands: Vec::new(), worktree: None }
     }
 
     pub(super) fn into_commands(self) -> Vec<Command> {

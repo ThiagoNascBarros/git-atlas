@@ -1,6 +1,10 @@
 //! The folders where the same repository is open, each with a branch of its own.
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    os::unix::ffi::OsStrExt as _,
+    path::{Path, PathBuf},
+};
 
 use super::{Change, GitError, Repository};
 
@@ -100,6 +104,14 @@ impl Repository {
             other.changed = self.at(&other.path).status().map_or(0, |it| it.changed_files());
         }
         Ok(all)
+    }
+
+    /// What Git ignores here and would not bring back, with only the folder when all of it is.
+    pub(crate) fn ignored(&self) -> Result<Vec<PathBuf>, GitError> {
+        let list = ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"];
+        let output = self.run(list)?;
+        let paths = output.split(|byte| *byte == 0).filter(|path| !path.is_empty());
+        Ok(paths.map(|path| PathBuf::from(OsStr::from_bytes(path))).collect())
     }
 
     /// What goes away with one of its folders.
