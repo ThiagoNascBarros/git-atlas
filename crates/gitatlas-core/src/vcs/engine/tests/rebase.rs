@@ -96,7 +96,11 @@ fn the_configuration_does_not_change_what_it_does() {
     let bench = apart();
     bench.sandbox.git(&["config", "rebase.backend", "apply"]);
     bench.sandbox.git(&["config", "rebase.autoSquash", "true"]);
+    bench.sandbox.git(&["config", "rebase.updateRefs", "true"]);
+    bench.sandbox.git(&["branch", "outra", "x~1"]);
+    let other = bench.sandbox.git(&["rev-parse", "outra"]);
     bench.sandbox.commit("b.txt", "dois\n", "fixup! Um");
     bench.engine.rebase("main", "main").unwrap();
+    assert_eq!(bench.sandbox.git(&["rev-parse", "outra"]), other);
     assert_eq!(titles(&bench), ["fixup! Um", "Dois", "Um", "Main", "Base"]);
 }

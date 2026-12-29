@@ -9,8 +9,15 @@ use super::{
 };
 
 /// Whatever the configuration of the user, it does what was on screen: a line of commits, without
-/// moving any on its own.
-const STEADY: [&str; 4] = ["-c", "rebase.rebaseMerges=false", "-c", "rebase.autoSquash=false"];
+/// moving any on its own, and no other branch goes along.
+const STEADY: [&str; 6] = [
+    "-c",
+    "rebase.rebaseMerges=false",
+    "-c",
+    "rebase.autoSquash=false",
+    "-c",
+    "rebase.updateRefs=false",
+];
 
 impl Engine {
     /// Takes what is checked out to the top of `onto`, that the user knows as `name`. The changes
