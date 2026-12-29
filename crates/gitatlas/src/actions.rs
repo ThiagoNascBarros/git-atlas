@@ -21,6 +21,7 @@ actions!(
         Rename,
         Delete,
         Copy,
+        Arrange,
         NextConflict,
         PreviousConflict,
         Quit
@@ -50,6 +51,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("delete", Delete, Some("References")),
         KeyBinding::new("ctrl-c", Copy, Some("References")),
         KeyBinding::new("ctrl-c", Copy, Some("History")),
+        KeyBinding::new("ctrl-shift-r", Arrange, Some("References")),
+        KeyBinding::new("ctrl-shift-r", Arrange, Some("History")),
         KeyBinding::new("alt-down", NextConflict, Some("Conflicts")),
         KeyBinding::new("alt-up", PreviousConflict, Some("Conflicts")),
         KeyBinding::new("ctrl-q", Quit, None),

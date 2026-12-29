@@ -39,6 +39,7 @@ app_icons! {
     ArrowSwap => "arrow-swap",
     ArrowSync => "arrow-sync",
     ArrowUp => "arrow-up",
+    ArrowUpDown => "arrow-bidirectional-up-down",
     Branch => "branch",
     Checkmark => "checkmark-circle",
     ChevronDown => "chevron-down",

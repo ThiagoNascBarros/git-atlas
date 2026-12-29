@@ -33,9 +33,20 @@ pub fn footer_with(
     close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     submit: Button,
 ) -> impl IntoElement {
+    footer_starting(None, cancel, close, submit)
+}
+
+/// The same, with another way to go on at the start.
+pub fn footer_starting(
+    other: Option<Button>,
+    cancel: impl Into<SharedString>,
+    close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    submit: Button,
+) -> impl IntoElement {
     let cancel = cancel.into();
     h_flex()
         .gap(ui(8.))
+        .children(other)
         .child(div().flex_1())
         .child(
             Button::new("cancel")

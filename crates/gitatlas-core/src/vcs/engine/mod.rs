@@ -36,6 +36,7 @@ pub use self::{
     ignore::{IGNORE_FILE, Ignore},
     journal::{Entry, EntryKind, Failure},
     merge::{Joining, MergeWay},
+    rebase::{Step, StepAction},
     runner::{Command, Runner},
     state::Direction,
 };

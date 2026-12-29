@@ -5,6 +5,7 @@ mod conflicts;
 mod halfway;
 mod merge;
 mod operations;
+mod rebase;
 
 use std::{
     collections::BTreeSet,
@@ -25,8 +26,8 @@ use gitatlas_core::{
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, Window};
 
-pub use self::branches::Trip;
 use self::conflicts::Drafts;
+pub use self::{branches::Trip, rebase::ArrangeAt};
 use crate::views::repository::{
     RepositoryEvent, RepositoryView, Side,
     conflicts::ConflictsView,

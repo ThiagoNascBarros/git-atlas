@@ -1,5 +1,6 @@
 //! A repository: what can be done, its references, its history and its changes.
 
+pub mod arrange;
 pub mod commit_box;
 pub mod conflicts;
 pub mod details;
@@ -32,6 +33,7 @@ use gpui_kit::{
 
 pub use self::side::Side;
 use self::{
+    arrange::ArrangeView,
     commit_box::{CommitBox, CommitEvent},
     conflicts::ConflictsView,
     details::DetailsView,
@@ -128,6 +130,8 @@ pub struct RepositoryView {
     /// In place of everything else, while someone solves them.
     conflicts: Entity<ConflictsView>,
     shows_conflicts: bool,
+    /// In place of the panels, while someone arranges the commits of a rebase.
+    arrange: Option<Entity<ArrangeView>>,
     /// The operation that stopped is going on.
     is_working: bool,
     /// What the user did last, in their words, and what they undid last.
@@ -203,6 +207,7 @@ impl RepositoryView {
             branch_form: None,
             conflicts: cx.new(ConflictsView::new),
             shows_conflicts: false,
+            arrange: None,
             is_working: false,
             next_undo: None,
             next_redo: None,
@@ -273,6 +278,15 @@ impl RepositoryView {
 
     pub fn show_conflicts(&mut self, shows: bool, cx: &mut Context<Self>) {
         self.shows_conflicts = shows;
+        cx.notify();
+    }
+
+    pub fn arrange(&self) -> Option<&Entity<ArrangeView>> {
+        self.arrange.as_ref()
+    }
+
+    pub fn show_arrange(&mut self, arrange: Option<Entity<ArrangeView>>, cx: &mut Context<Self>) {
+        self.arrange = arrange;
         cx.notify();
     }
 
@@ -476,9 +490,10 @@ fn sized(size: f32, (least, most): (f32, f32), cx: &gpui_kit::App) -> ResizableP
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = Self::is_narrow(window, cx);
-        let content = match self.shows_conflicts {
-            true => self.conflicts.clone().into_any_element(),
-            false => self.render_panels(window, cx).into_any_element(),
+        let content = match &self.arrange {
+            _ if self.shows_conflicts => self.conflicts.clone().into_any_element(),
+            Some(arrange) => arrange.clone().into_any_element(),
+            None => self.render_panels(window, cx).into_any_element(),
         };
         v_flex()
             .size_full()

@@ -2,12 +2,11 @@
 
 use gitatlas_core::vcs::{
     engine::{Engine, Entry},
-    git::{GitError, OperationKind, RebasePlan},
+    git::{GitError, OperationKind},
 };
-use gpui_kit::{App, AppContext as _, Context, Task};
+use gpui_kit::{App, Context};
 
 use super::{RepositorySession, SessionEvent, report};
-use crate::views::repository::menu::Origin;
 
 impl RepositorySession {
     /// The operation that is halfway, and the branch that it is about.
@@ -88,40 +87,8 @@ impl RepositorySession {
         );
     }
 
-    /// What `onto` would do to what is checked out.
-    pub fn rebase_plan(&self, onto: String, cx: &App) -> Task<Result<RebasePlan, GitError>> {
-        let repository = self.repository.clone();
-        cx.background_spawn(async move { repository.rebase_plan(&onto) })
-    }
-
-    /// `then` gets the problem, if there is one.
-    pub fn rebase(
-        &mut self,
-        onto: Origin,
-        commits: usize,
-        then: impl FnOnce(Option<String>, &mut App) + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        let text = match commits {
-            0 => format!("A branch avançou até {}.", onto.name),
-            1 => format!("1 commit refeito sobre {}.", onto.name),
-            _ => format!("{commits} commits refeitos sobre {}.", onto.name),
-        };
-        self.perform(
-            move |engine| engine.rebase(&onto.revision, &onto.name),
-            move |this, done, cx| match done {
-                Ok(entry) => {
-                    this.stepped(text, entry, cx);
-                    then(None, cx);
-                }
-                Err(error) => then(Some(error.to_string()), cx),
-            },
-            cx,
-        );
-    }
-
     /// Something that may stop went on. If it stopped at a conflict, the strip tells.
-    fn stepped(&mut self, text: String, entry: Entry, cx: &mut Context<Self>) {
+    pub(super) fn stepped(&mut self, text: String, entry: Entry, cx: &mut Context<Self>) {
         if let Some(notice) = entry.notice {
             cx.emit(SessionEvent::Problem(notice.into()));
         }

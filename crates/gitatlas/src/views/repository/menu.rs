@@ -55,6 +55,10 @@ pub enum Request {
     CreateBranch(Option<Origin>),
     /// Ask whether to take what is checked out to the top of this.
     Rebase(Origin),
+    /// Arrange the commits before taking them there.
+    Arrange(Origin),
+    /// Arrange this commit and the ones after it, where they are.
+    ArrangeFrom(String),
     Rename(String),
     Delete(String),
     DeleteRemote {
@@ -90,6 +94,7 @@ pub enum Shortcut {
     Rename,
     Delete,
     Copy,
+    Arrange,
 }
 
 impl Shortcut {
@@ -100,6 +105,7 @@ impl Shortcut {
             Self::Rename => Box::new(actions::Rename),
             Self::Delete => Box::new(actions::Delete),
             Self::Copy => Box::new(actions::Copy),
+            Self::Arrange => Box::new(actions::Arrange),
         }
     }
 }
@@ -173,6 +179,13 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
         let label = format!("Rebasear {} aqui", around.current.as_ref()?);
         Some(item(AppIcon::ArrowSwap, label, Request::Rebase(Origin { revision, name })))
     };
+    let arrange = |label: &str, request: Request| {
+        let is_in_branch = around.current.is_some();
+        is_in_branch.then(|| item(AppIcon::List, label, request).on(Shortcut::Arrange))
+    };
+    let arrange_onto = |revision: String, name: String| {
+        arrange("Rebase interativo até aqui", Request::Arrange(Origin { revision, name }))
+    };
     let copy_name = |name: &str| copy("Copiar nome", name, "Nome copiado");
     let mut groups = match target {
         Target::Branch { name, is_current } => {
@@ -181,6 +194,7 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             let rename = item(AppIcon::Rename, "Renomear", Request::Rename(name.clone()));
             let mut join: Vec<_> = merge(Place::Branch(name.clone())).into_iter().collect();
             join.extend(rebase(format!("refs/heads/{name}"), name.clone()));
+            join.extend(arrange_onto(format!("refs/heads/{name}"), name.clone()));
             let others = |items: Vec<Item>| if *is_current { Vec::new() } else { items };
             vec![
                 others(vec![go.on(Shortcut::Switch)]),
@@ -201,6 +215,7 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
                 vec![switch("Mudar para esta branch", place.clone()).on(Shortcut::Switch)];
             first.extend(merge(place));
             first.extend(rebase(format!("refs/remotes/{full}"), full.clone()));
+            first.extend(arrange_onto(format!("refs/remotes/{full}"), full.clone()));
             let label = format!("Excluir do {remote}");
             let delete = item(AppIcon::Delete, label, Request::DeleteRemote { remote, name });
             vec![
@@ -227,7 +242,13 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
                     switch("Mudar para este commit", Place::Commit(hash.clone())),
                     create("Criar branch aqui", hash.clone(), format!("commit {short}")),
                 ],
-                rebase(hash.clone(), format!("commit {short}")).into_iter().collect(),
+                rebase(hash.clone(), format!("commit {short}"))
+                    .into_iter()
+                    .chain(arrange(
+                        "Rebase interativo a partir daqui",
+                        Request::ArrangeFrom(hash.clone()),
+                    ))
+                    .collect(),
                 vec![copy("Copiar hash", hash, "Hash copiado")],
             ]
         }
@@ -316,7 +337,7 @@ pub fn with_shortcuts<V: 'static, E: InteractiveElement>(
             })))*
         };
     }
-    listen!(element, Switch, CreateBranch, Rename, Delete, Copy)
+    listen!(element, Switch, CreateBranch, Rename, Delete, Copy, Arrange)
 }
 
 #[cfg(test)]
@@ -336,7 +357,7 @@ mod tests {
     fn the_current_branch_has_nowhere_to_go_and_stays() {
         let branch = |is_current| Target::Branch { name: "x".into(), is_current };
         let common = "Criar branch daqui, Renomear, Copiar nome";
-        let join = "Mesclar em main, Rebasear main aqui";
+        let join = "Mesclar em main, Rebasear main aqui, Rebase interativo até aqui";
         let other = ["Mudar para esta branch", join, common, "Excluir branch"];
         assert_eq!(labels(&branch(false), false), other);
         assert_eq!(labels(&branch(true), false), [common]);

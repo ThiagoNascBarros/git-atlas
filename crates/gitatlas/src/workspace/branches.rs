@@ -2,10 +2,7 @@
 
 use std::{cell::Cell, path::PathBuf};
 
-use gitatlas_core::vcs::{
-    engine::Carry,
-    git::{RebasePlan, References},
-};
+use gitatlas_core::vcs::{engine::Carry, git::References};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, ParentElement as _, SharedString,
     Window,
@@ -14,7 +11,7 @@ use gpui_kit::{
 
 use super::{
     Workspace,
-    session::{RepositorySession, Trip},
+    session::{ArrangeAt, RepositorySession, Trip},
 };
 use crate::{
     theme::ui_px,
@@ -22,8 +19,7 @@ use crate::{
         abort_form::{AbortForm, AbortFormEvent},
         branch_form::{RenameForm, RenameFormEvent},
         delete_form::{DeleteForm, DeleteFormEvent},
-        rebase_form::{RebaseForm, RebaseFormEvent},
-        repository::menu::{Origin, Request},
+        repository::menu::Request,
         switch_form::{SwitchForm, SwitchFormEvent},
         widgets::toast,
     },
@@ -61,6 +57,12 @@ impl Workspace {
                 view.update(cx, |view, cx| view.ask_branch(from, window, cx));
             }
             Request::Rebase(onto) => Self::ask_rebase(session, onto, window, cx),
+            Request::Arrange(onto) => {
+                Self::arrange(session, ArrangeAt::Onto(onto), window, cx);
+            }
+            Request::ArrangeFrom(commit) => {
+                Self::arrange(session, ArrangeAt::From(commit), window, cx);
+            }
             Request::Rename(name) => Self::ask_rename(&session, name, window, cx),
             Request::Delete(name) => Self::ask_delete(session, name, window, cx),
             Request::DeleteRemote { remote, name } => {
@@ -202,57 +204,6 @@ impl Workspace {
                 submits.update(cx, |form, cx| form.submit(cx));
                 false
             })
-        });
-    }
-
-    fn ask_rebase(
-        session: Entity<RepositorySession>,
-        onto: Origin,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let plan = session.read(cx).rebase_plan(onto.revision.clone(), cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let plan = plan.await;
-            this.update_in(cx, |this, window, cx| match plan {
-                Ok(plan) => Self::open_rebase(session, plan, onto, window, cx),
-                Err(error) => this.report(error.to_string(), cx),
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn open_rebase(
-        session: Entity<RepositorySession>,
-        plan: RebasePlan,
-        onto: Origin,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let branch = plan.branch.as_deref().unwrap_or("HEAD");
-        let title = SharedString::from(format!("Rebasear {branch} sobre {}", onto.name));
-        let commits = plan.commits.len();
-        let form = cx.new(|_| RebaseForm::new(plan, onto.name.clone()));
-        cx.subscribe_in(&form, window, move |_, form, event, window, cx| {
-            if *event == RebaseFormEvent::Close {
-                return window.close_dialog(cx);
-            }
-            let form = form.clone();
-            let then = close_or(window.window_handle(), move |problem, cx| {
-                form.update(cx, |form, cx| form.failed(problem, cx));
-            });
-            session.update(cx, |it, cx| it.rebase(onto.clone(), commits, then, cx));
-        })
-        .detach();
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let submits = form.clone();
-            dialog.w(ui_px(560., cx)).title(title.clone()).child(form.clone()).on_ok(
-                move |_, _, cx| {
-                    submits.update(cx, |form, cx| form.submit(cx));
-                    false
-                },
-            )
         });
     }
 

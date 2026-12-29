@@ -16,7 +16,7 @@ use crate::{
     assets::AppIcon,
     text::count,
     theme::{colors, ui},
-    views::forms::{footer, note, problem},
+    views::forms::{footer_starting, note, problem},
 };
 
 /// More than this would push the buttons out of the window.
@@ -25,6 +25,8 @@ const TALLEST: f32 = 240.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RebaseFormEvent {
     Rebase,
+    /// Arrange the commits before.
+    Arrange,
     Close,
 }
 
@@ -49,6 +51,12 @@ pub fn sent_warning(sent: usize) -> Option<String> {
         "{start}. Depois do rebase, enviar vai pedir para substituir a branch no remoto, e quem \
          baixou a antiga terá de se ajustar."
     ))
+}
+
+/// The commits of a merge stay, but not the merge.
+pub fn merges_warning(merges: usize) -> Option<String> {
+    let start = count(merges, "merge deixa", "merges deixam");
+    (merges > 0).then(|| format!("{start} de existir: os commits ficam em uma linha só."))
 }
 
 /// What happens with the changes that no commit has.
@@ -147,10 +155,7 @@ impl Render for RebaseForm {
         let (plan, is_useless) = (&self.plan, self.plan.is_useless());
         let has_list = !is_useless && !plan.commits.is_empty();
         let list = has_list.then(|| commit_list(&plan.commits, cx));
-        let merges = (!is_useless && plan.merges > 0).then(|| {
-            let merges = count(plan.merges, "merge deixa", "merges deixam");
-            format!("{merges} de existir: os commits ficam em uma linha só.")
-        });
+        let merges = merges_warning(plan.merges).filter(|_| !is_useless);
         let sent = sent_warning(plan.sent()).filter(|_| !is_useless);
         let warnings = [merges, sent].into_iter().flatten();
         let warnings: Vec<_> =
@@ -163,7 +168,16 @@ impl Render for RebaseForm {
             .children(warnings)
             .children(changes.map(|text| note(AppIcon::Archive, colors.secondary, text)))
             .children(problem(self.problem.as_ref(), cx))
-            .child(footer(
+            .child(footer_starting(
+                has_list.then(|| {
+                    Button::new("rebase-arrange")
+                        .ghost()
+                        .icon(AppIcon::List)
+                        .label("Rebase interativo")
+                        .disabled(self.is_busy)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(RebaseFormEvent::Arrange)))
+                }),
+                "Cancelar",
                 cx.listener(|_, _, _, cx| cx.emit(RebaseFormEvent::Close)),
                 Button::new("rebase-submit")
                     .primary()
