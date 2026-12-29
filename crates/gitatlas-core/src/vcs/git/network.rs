@@ -175,7 +175,9 @@ fn explain(said: &[String]) -> GitError {
     let text = said.join("\n");
     let has = |part: &str| text.contains(part);
     let any = |parts: &[&str]| parts.iter().any(|part| text.contains(part));
-    if has("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+    if has("Clone succeeded, but checkout failed") {
+        GitError::FilesMissing(answer(said))
+    } else if has("REMOTE HOST IDENTIFICATION HAS CHANGED") {
         GitError::ServerChanged
     } else if has("Host key verification failed") {
         GitError::ServerUnknown
@@ -223,7 +225,17 @@ fn explain(said: &[String]) -> GitError {
 fn answer(said: &[String]) -> String {
     let lines = said.iter().map(|line| line.trim_start_matches("remote: ").trim_end());
     let is_useful = |line: &&str| {
-        let others = ["hint:", "To ", "Cloning into", "error: failed to push", "Delta compression"];
+        let others = [
+            "hint:",
+            "To ",
+            "Cloning into",
+            "error: failed to push",
+            "Delta compression",
+            "done.",
+            "warning: Clone succeeded",
+            "You can inspect what was checked out",
+            "and retry with ",
+        ];
         !others.iter().any(|it| line.starts_with(it))
             && !(line.starts_with("Total ") && line.contains(" (delta "))
             && !line.is_empty()
