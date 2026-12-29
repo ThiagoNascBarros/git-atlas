@@ -257,8 +257,9 @@ fn site(answers: Vec<&'static str>) -> (String, std::thread::JoinHandle<Vec<Stri
 
 #[test]
 fn with_a_permission_from_the_browser_the_key_goes_by_itself() {
+    // Longer than one look at the window, or the code could be over before it is seen.
     const CODE: &str = r#"200 {"device_code":"d","user_code":"WDJB-MJHT","expires_in":900,
-        "verification_uri":"https://github.com/login/device","interval":1}"#;
+        "verification_uri":"https://github.com/login/device","interval":5}"#;
     let (address, requests) = site(vec![
         CODE,
         r#"400 {"error":"access_denied"}"#,
