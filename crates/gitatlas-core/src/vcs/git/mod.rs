@@ -30,7 +30,7 @@ pub use error::GitError;
 pub use file_log::FileRevision;
 pub use graph::{Edge, Graph, GraphRow};
 pub use hunks::{Block, LineAction, Lines, blocks};
-pub use log::{HistoryPage, HistoryReader};
+pub use log::{HistoryPage, HistoryReader, Tips};
 pub use message::{Message, Person};
 pub use model::*;
 pub use operation::{Operation, OperationKind};

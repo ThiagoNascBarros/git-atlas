@@ -28,6 +28,14 @@ impl RepositorySession {
         }
     }
 
+    /// The graph may have other commits now.
+    pub(super) fn search_again(&mut self, cx: &mut Context<Self>) {
+        if self.history.read(cx).has_search() {
+            let text = self.search.read(cx).text(cx);
+            self.search_for(&text, cx);
+        }
+    }
+
     fn search_for(&mut self, text: &str, cx: &mut Context<Self>) {
         // The one that was running stops here.
         self.searching = Task::ready(());
@@ -47,7 +55,10 @@ impl RepositorySession {
         self.is_searching = true;
         self.update_search_status(cx);
         let repository = self.repository.clone();
-        let head = self.view.read(cx).references().read(cx).references().head.clone();
+        let references = self.view.read(cx).references().read(cx).references();
+        let filter = self.graph.existing(references);
+        let tips = filter.tips(references);
+        let head = references.head.clone().filter(|_| filter.has_head(references));
         self.searching = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TYPING).await;
             let canceller = Canceller::default();
@@ -57,7 +68,7 @@ impl RepositorySession {
                 let tell = |found| {
                     sender.try_send(found).ok();
                 };
-                repository.search(&query, head.as_deref(), &cancelled, tell)
+                repository.search(&query, &tips, head.as_deref(), &cancelled, tell)
             });
             while let Ok(found) = receiver.recv().await {
                 let added = this.update(cx, |this, cx| {

@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use gitatlas_core::{
-    config::ClosedGroups,
+    config::{ClosedGroups, STASHES, TAGS},
     vcs::git::{LocalBranch, References, Stash},
 };
 
-use super::super::menu::Target;
+use super::super::{menu::Target, seen::Seen};
 use crate::assets::AppIcon;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +35,17 @@ impl Group {
             Self::Remote => AppIcon::Globe,
             Self::Tags => AppIcon::Tag,
             Self::Stashes => AppIcon::Archive,
+        }
+    }
+
+    /// The start of the name of all that is in it. What is in the first group is only hidden one by
+    /// one.
+    pub fn reference(self, name: &str) -> Option<String> {
+        match self {
+            Self::Local => None,
+            Self::Remote => Some(format!("refs/remotes/{name}/")),
+            Self::Tags => Some(TAGS.into()),
+            Self::Stashes => Some(STASHES.into()),
         }
     }
 
@@ -114,6 +125,11 @@ pub struct Item {
     pub hash: String,
     pub is_current: bool,
     pub sign: Sign,
+    pub is_pinned: bool,
+    /// One of the few that the graph has.
+    pub is_alone: bool,
+    /// Out of the graph.
+    pub is_hidden: bool,
     /// More about it, for when the mouse stops over it.
     pub note: Option<String>,
     pub target: Target,
@@ -128,6 +144,9 @@ impl Item {
             hash: hash.to_owned(),
             is_current: false,
             sign: Sign::None,
+            is_pinned: false,
+            is_alone: false,
+            is_hidden: false,
             note: None,
             target,
         }
@@ -146,7 +165,15 @@ impl Item {
             return format!("{}, stash", self.name);
         }
         let current = self.is_current.then(|| "atual".to_owned());
-        let parts = [Some(self.key.clone()), current, self.sign.words()];
+        let mark = |is: bool, text: &str| is.then(|| text.to_owned());
+        let parts = [
+            Some(self.key.clone()),
+            current,
+            self.sign.words(),
+            mark(self.is_pinned, "no topo"),
+            mark(self.is_alone, "escolhida para o grafo"),
+            mark(self.is_hidden, "fora do grafo"),
+        ];
         parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
     }
 
@@ -240,7 +267,7 @@ fn groups(references: &References) -> Vec<(Group, String, Vec<Item>)> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
-    Title { group: Group, name: String, count: usize, is_open: bool },
+    Title { group: Group, name: String, count: usize, is_open: bool, is_hidden: bool },
     Item(Group, Item),
 }
 
@@ -260,7 +287,20 @@ impl Row {
     }
 }
 
-pub fn rows(references: &References, closed: ClosedGroups, query: &str) -> Vec<Row> {
+/// The pinned ones first, and with the signs of what the graph has.
+fn mark(items: &mut [Item], seen: &Seen) {
+    for item in items.iter_mut() {
+        let Some(name) = item.target.reference() else { continue };
+        item.is_pinned = seen.filter.pinned.contains(&name);
+        item.is_alone = seen.is_alone(&name);
+        item.is_hidden = !item.is_current && seen.filter.is_hidden(&name);
+    }
+    // Out of a branch, what is checked out is not one of them.
+    let is_first = |item: &Item| item.is_pinned || matches!(item.target, Target::Commit(_));
+    items.sort_by_key(|item| !is_first(item));
+}
+
+pub fn rows(references: &References, closed: ClosedGroups, query: &str, seen: &Seen) -> Vec<Row> {
     let query = query.trim().to_lowercase();
     let mut rows = Vec::new();
     for (group, name, mut items) in groups(references) {
@@ -273,7 +313,9 @@ pub fn rows(references: &References, closed: ClosedGroups, query: &str) -> Vec<R
         if items.is_empty() && !query.is_empty() {
             continue;
         }
-        rows.push(Row::Title { group, name, count: items.len(), is_open });
+        mark(&mut items, seen);
+        let is_hidden = group.reference(&name).is_some_and(|it| seen.filter.is_hidden(&it));
+        rows.push(Row::Title { group, name, count: items.len(), is_open, is_hidden });
         if is_open {
             rows.extend(items.into_iter().map(|item| Row::Item(group, item)));
         }
@@ -283,7 +325,10 @@ pub fn rows(references: &References, closed: ClosedGroups, query: &str) -> Vec<R
 
 #[cfg(test)]
 mod tests {
-    use gitatlas_core::vcs::git::{RemoteBranch, Tag};
+    use gitatlas_core::{
+        config::{GraphChange, GraphFilter},
+        vcs::git::{RemoteBranch, Tag},
+    };
 
     use super::*;
 
@@ -306,7 +351,7 @@ mod tests {
     }
 
     fn drawn(closed: ClosedGroups, query: &str) -> Vec<String> {
-        rows(&references(), closed, query)
+        rows(&references(), closed, query, &Seen::default())
             .into_iter()
             .map(|row| match row {
                 Row::Title { name, count, is_open, .. } => {
@@ -331,6 +376,31 @@ mod tests {
         let expected = ["Locais 1", "develop", "origin 1", "origin/develop"];
         assert_eq!(drawn(closed, "dev"), expected);
         assert!(drawn(closed, "nada").is_empty());
+    }
+
+    #[test]
+    fn what_was_chosen_for_the_graph_has_signs() {
+        let mut filter = GraphFilter::default();
+        filter.change(GraphChange::Pin("refs/heads/feature/Atlas-009".into()));
+        filter.change(GraphChange::Hide("refs/remotes/origin/".into()));
+        filter.change(GraphChange::Hide("refs/heads/develop".into()));
+        let seen = Seen::new(&filter, &references());
+        let rows = rows(&references(), ClosedGroups::default(), "", &seen);
+        let told = rows.iter().map(|row| match row {
+            Row::Title { name, is_hidden, .. } => format!("{name} {is_hidden}"),
+            Row::Item(_, item) => item.label(),
+        });
+        let expected = [
+            "Locais false",
+            "feature/Atlas-009, só aqui, no topo",
+            "develop, sem ligação, fora do grafo",
+            "origin true",
+            "origin/develop, fora do grafo",
+            "Tags false",
+            "v1",
+            "Stashes false",
+        ];
+        assert_eq!(told.collect::<Vec<_>>(), expected);
     }
 
     #[test]

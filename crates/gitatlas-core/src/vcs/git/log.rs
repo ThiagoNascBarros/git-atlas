@@ -16,10 +16,51 @@ pub struct HistoryPage {
     pub rows: Vec<GraphRow>,
 }
 
+/// Which branches and tags the history starts from, by their whole names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tips {
+    Only(Vec<String>),
+    /// All the others. A name that ends with a slash is for all that is under it.
+    Without(Vec<String>),
+}
+
+impl Default for Tips {
+    fn default() -> Self {
+        Self::Without(Vec::new())
+    }
+}
+
+impl Tips {
+    /// As `git log` takes them.
+    pub(super) fn arguments(&self) -> Vec<String> {
+        let hidden = match self {
+            Self::Only(names) => return names.clone(),
+            Self::Without(hidden) => hidden,
+        };
+        // Not `--all`, which would bring what other programs keep.
+        let kinds = [
+            ("refs/heads/", "--branches"),
+            ("refs/remotes/", "--remotes"),
+            ("refs/tags/", "--tags"),
+        ];
+        let of_kind = |(folder, option): (&str, &str)| {
+            // Each exclusion only goes for the option after it. A name has no `*`.
+            let excluded = hidden.iter().filter_map(|name| {
+                let name = name.strip_prefix(folder)?;
+                let all = if name.is_empty() || name.ends_with('/') { "*" } else { "" };
+                Some(format!("--exclude={name}{all}"))
+            });
+            excluded.chain([option.to_owned()]).collect::<Vec<_>>()
+        };
+        kinds.into_iter().flat_map(of_kind).collect()
+    }
+}
+
 /// Reads the history page after page, from the newest commit to the oldest one.
 #[derive(Debug, Clone)]
 pub struct HistoryReader {
     repository: Repository,
+    tips: Tips,
     /// What is checked out, which may be outside every branch.
     head: Option<String>,
     stashes: HashMap<String, Stash>,
@@ -33,7 +74,14 @@ impl HistoryReader {
     pub fn new(repository: Repository, head: Option<String>, stashes: Vec<Stash>) -> Self {
         let stashes = stashes.into_iter().map(|stash| (stash.hash.clone(), stash)).collect();
         let graph = Graph::default();
-        Self { repository, head, stashes, graph, read: 0, is_complete: false }
+        let tips = Tips::default();
+        Self { repository, tips, head, stashes, graph, read: 0, is_complete: false }
+    }
+
+    /// Only from these branches and tags, besides what is checked out and the stashes.
+    pub fn starting_at(mut self, tips: Tips) -> Self {
+        self.tips = tips;
+        self
     }
 
     /// The row of the changes that no commit has yet. Only before the first page.
@@ -50,7 +98,7 @@ impl HistoryReader {
     pub fn next(&mut self, limit: usize) -> Result<HistoryPage, GitError> {
         let more = self.head.iter().chain(self.stashes.keys()).map(String::as_str);
         let more: Vec<_> = more.collect();
-        let mut commits = self.repository.log(&more, self.read, limit)?;
+        let mut commits = self.repository.log(&self.tips, &more, self.read, limit)?;
         self.read += commits.len();
         self.is_complete = commits.len() < limit;
         if !self.stashes.is_empty() {
@@ -68,14 +116,20 @@ impl HistoryReader {
 }
 
 impl Repository {
-    /// Commits of every branch, here and on the servers, of every tag and of `more`. The newest come
+    /// Commits of the branches, here and on the servers, of the tags and of `more`. The newest come
     /// first, but never before the ones that came from them.
-    pub fn log(&self, more: &[&str], skip: usize, limit: usize) -> Result<Vec<Commit>, GitError> {
+    pub fn log(
+        &self,
+        tips: &Tips,
+        more: &[&str],
+        skip: usize,
+        limit: usize,
+    ) -> Result<Vec<Commit>, GitError> {
         let (skip, limit) = (format!("--skip={skip}"), format!("--max-count={limit}"));
         let format = format!("--format={FORMAT}");
         let mut arguments = vec!["log", "--date-order", "-z", &skip, &limit, &format];
-        // Not `--all`, which would bring what other programs keep.
-        arguments.extend(["--branches", "--remotes", "--tags"]);
+        let tips = tips.arguments();
+        arguments.extend(tips.iter().map(String::as_str));
         arguments.extend(more);
         arguments.push("--");
         let output = self.run(arguments)?;
@@ -119,6 +173,33 @@ mod tests {
     }
 
     #[test]
+    fn starts_only_from_what_was_asked() {
+        let sandbox = sandbox();
+        sandbox.git(&["update-ref", "refs/remotes/origin/feature/nova", "solta"]);
+        sandbox.git(&["tag", "v1", "x"]);
+        sandbox.git(&["branch", "outra/x", "solta"]);
+        let subjects_of = |tips: Tips| {
+            let commits = sandbox.repository.log(&tips, &[], 0, 20).unwrap();
+            subjects(&commits).join(", ")
+        };
+        let without = |names: &[&str]| {
+            subjects_of(Tips::Without(names.iter().map(|&name| name.into()).collect()))
+        };
+        assert_eq!(subjects_of(Tips::Only(vec!["refs/heads/x".into()])), "Frete, Início");
+        let all = "Solta, Junta, Principal, Frete, Início";
+        assert_eq!(without(&["refs/heads/solta", "refs/remotes/origin/"]), all);
+        let solta = ["refs/heads/solta", "refs/heads/outra/x"];
+        assert_eq!(without(&solta), all);
+        let all_solta = [solta[0], solta[1], "refs/remotes/origin/"];
+        assert_eq!(without(&all_solta), "Junta, Principal, Frete, Início");
+        // The tag still has them.
+        let mut few = [all_solta.as_slice(), &["refs/heads/main", "refs/heads/x"]].concat();
+        assert_eq!(without(&few), "Frete, Início");
+        few.push("refs/tags/");
+        assert_eq!(without(&few), "");
+    }
+
+    #[test]
     fn pages_go_on_from_each_other() {
         let sandbox = sandbox();
         let head = sandbox.repository.head().unwrap();
@@ -148,7 +229,8 @@ mod tests {
         sandbox.git(&["switch", "-q", "--detach"]);
         sandbox.commit("d.txt", "um\n", "Sem branch");
         let head = sandbox.repository.head().unwrap();
-        let commits = sandbox.repository.log(&[head.as_deref().unwrap()], 0, 20).unwrap();
+        let commits =
+            sandbox.repository.log(&Tips::default(), &[head.as_deref().unwrap()], 0, 20).unwrap();
         assert_eq!(commits.len(), 6);
         assert!(subjects(&commits).contains(&"Sem branch"));
     }
@@ -157,7 +239,7 @@ mod tests {
     fn a_repository_without_commits_has_an_empty_history() {
         let sandbox = Sandbox::new();
         assert_eq!(sandbox.repository.head().unwrap(), None);
-        assert!(sandbox.repository.log(&[], 0, 10).unwrap().is_empty());
+        assert!(sandbox.repository.log(&Tips::default(), &[], 0, 10).unwrap().is_empty());
     }
 
     #[test]

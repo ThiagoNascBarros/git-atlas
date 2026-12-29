@@ -2,6 +2,7 @@
 
 mod branches;
 mod file;
+mod graph;
 mod operations;
 mod search;
 
@@ -13,12 +14,12 @@ use std::{
 };
 
 use gitatlas_core::{
-    config::Layout,
+    config::{GraphFilter, Layout},
     vcs::{
         engine::Engine,
         git::{
             Change, ChangeKind, Changed, DiffSource, GitError, HistoryReader, References,
-            Repository, Stash, Status, Watcher,
+            Repository, Stash, Status, Tips, Watcher,
         },
     },
 };
@@ -51,6 +52,8 @@ pub enum SessionEvent {
     Done { text: SharedString, entry: u64 },
     /// The same, when there is no way back.
     Told(SharedString),
+    /// The user chose something else to see in the graph.
+    Graph(GraphFilter),
     /// These changes would be lost on the way: someone has to choose.
     InTheWay { trip: Trip, files: Vec<PathBuf> },
 }
@@ -65,6 +68,8 @@ pub struct RepositorySession {
     diff: Entity<DiffView>,
     file: Entity<FileView>,
     search: Entity<SearchView>,
+    /// What the user chose to see in the graph, even what does not exist now.
+    graph: GraphFilter,
     /// How many times it looked at the repository, and which of them is on screen: a slow look must
     /// not land over a newer one.
     looks: usize,
@@ -96,21 +101,27 @@ impl EventEmitter<SessionEvent> for RepositorySession {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct HistoryOf {
     head: Option<String>,
-    tips: BTreeSet<String>,
+    tips: Tips,
+    /// Where the tips are now.
+    commits: BTreeSet<String>,
     has_local_changes: bool,
     stashes: Vec<Stash>,
 }
 
 impl HistoryOf {
-    fn new(references: &References, has_local_changes: bool) -> Self {
+    fn new(references: &References, filter: &GraphFilter, has_local_changes: bool) -> Self {
+        let filter = filter.existing(references);
         let local = references.local.iter().map(|branch| &branch.hash);
         let remote = references.remote.iter().map(|branch| &branch.hash);
-        let tips = local.chain(remote).chain(references.tags.iter().map(|tag| &tag.hash));
+        let commits = local.chain(remote).chain(references.tags.iter().map(|tag| &tag.hash));
+        // Without what is checked out, there is nowhere to put its changes.
+        let has_head = filter.has_head(references);
         Self {
-            head: references.head.clone(),
-            tips: tips.cloned().collect(),
-            has_local_changes,
-            stashes: references.stashes.clone(),
+            head: references.head.clone().filter(|_| has_head),
+            tips: filter.tips(references),
+            commits: commits.cloned().collect(),
+            has_local_changes: has_local_changes && has_head,
+            stashes: if filter.has_stashes() { references.stashes.clone() } else { Vec::new() },
         }
     }
 }
@@ -142,6 +153,7 @@ impl RepositorySession {
         engine: Engine,
         status: Status,
         layout: Layout,
+        graph: GraphFilter,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -190,6 +202,7 @@ impl RepositorySession {
             diff,
             file,
             search,
+            graph,
             looks: 0,
             shown_status: 0,
             shown_references: 0,
@@ -220,7 +233,14 @@ impl RepositorySession {
     }
 
     fn go_to(&mut self, hash: &str, cx: &mut Context<Self>) {
-        if !self.history.update(cx, |history, cx| history.go_to(hash, cx)) {
+        if self.history.update(cx, |history, cx| history.go_to(hash, cx)) {
+            return;
+        }
+        if self.view.read(cx).seen().filter.is_active() {
+            // The graph does not have it because the user asked, but it still can be seen.
+            let selection = Selection::Commit(hash.to_owned());
+            self.history.update(cx, |history, cx| history.select(selection, cx));
+        } else {
             cx.emit(SessionEvent::Problem("O histórico não tem este commit.".into()));
         }
     }
@@ -434,17 +454,23 @@ impl RepositorySession {
             self.refresh_diff(cx);
             self.refresh_file(cx);
         }
-        let list = self.view.read(cx).references().clone();
         if let Some((state, references)) = news.references.filter(|_| look > self.shown_references)
         {
             self.shown_references = look;
             self.references_state = state;
-            self.history.update(cx, |it, cx| it.set_references(&references, cx));
-            list.update(cx, |it, cx| it.set(references, cx));
+            self.set_references(references, cx);
         }
         let files = self.view.read(cx).status().changed_files();
         self.history.update(cx, |it, cx| it.set_local_files(files, cx));
-        let history_of = HistoryOf::new(list.read(cx).references(), files > 0);
+        self.refresh_history(cx);
+    }
+
+    /// Reads the list of commits again, if it is not the same.
+    fn refresh_history(&mut self, cx: &mut Context<Self>) {
+        let view = self.view.read(cx);
+        let files = view.status().changed_files();
+        let references = view.references().read(cx).references();
+        let history_of = HistoryOf::new(references, &self.graph, files > 0);
         if self.history_of.as_ref() != Some(&history_of) {
             self.history_of = Some(history_of.clone());
             self.read_history(history_of, cx);
@@ -475,7 +501,8 @@ impl RepositorySession {
     /// The list on screen stays until the first page of the new one arrives.
     fn read_history(&mut self, history_of: HistoryOf, cx: &mut Context<Self>) {
         let mut reader =
-            HistoryReader::new(self.repository.clone(), history_of.head, history_of.stashes);
+            HistoryReader::new(self.repository.clone(), history_of.head, history_of.stashes)
+                .starting_at(history_of.tips);
         // The commits in sight are in the first page, or else the list would jump.
         let first = self.history.read(cx).top_row() + FIRST_PAGE;
         let start = cx.background_spawn(async move {

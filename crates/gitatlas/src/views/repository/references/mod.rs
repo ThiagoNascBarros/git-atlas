@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use gitatlas_core::{config::ClosedGroups, vcs::git::References};
 use gpui_kit::{
-    AnyElement, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     ParentElement as _, Render, Role, ScrollStrategy, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, UniformListScrollHandle,
@@ -14,7 +14,7 @@ use gpui_kit::{
     component::{
         Icon, StyledExt as _, h_flex,
         input::{Input, InputEvent, InputState},
-        menu::ContextMenuExt as _,
+        menu::ContextMenuExt,
         scroll::ScrollableElement as _,
         tooltip::Tooltip,
         v_flex,
@@ -25,7 +25,10 @@ use gpui_kit::{
 };
 
 use self::rows::{Group, Item, Key, Row, Sign, rows};
-use super::menu::{self, Request, Shortcut};
+use super::{
+    menu::{self, Request, Shortcut, Target},
+    seen::Seen,
+};
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
@@ -45,6 +48,7 @@ pub enum ReferencesEvent {
 
 pub struct ReferencesView {
     references: References,
+    seen: Seen,
     closed: ClosedGroups,
     rows: Vec<Row>,
     is_read_only: bool,
@@ -63,8 +67,9 @@ impl ReferencesView {
     pub fn new(closed: ClosedGroups, cx: &mut Context<Self>) -> Self {
         Self {
             references: References::default(),
+            seen: Seen::default(),
             closed,
-            rows: rows(&References::default(), closed, ""),
+            rows: rows(&References::default(), closed, "", &Seen::default()),
             is_read_only: false,
             selected: None,
             has_menu: false,
@@ -83,9 +88,9 @@ impl ReferencesView {
         &self.references
     }
 
-    pub fn set(&mut self, references: References, cx: &mut Context<Self>) {
-        if references != self.references {
-            self.references = references;
+    pub fn set(&mut self, references: References, seen: Seen, cx: &mut Context<Self>) {
+        if references != self.references || seen != self.seen {
+            (self.references, self.seen) = (references, seen);
             self.update_rows(cx);
         }
     }
@@ -99,7 +104,7 @@ impl ReferencesView {
 
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         let query = self.query.as_ref().map(|query| query.read(cx).value());
-        self.rows = rows(&self.references, self.closed, &query.unwrap_or_default());
+        self.rows = rows(&self.references, self.closed, &query.unwrap_or_default(), &self.seen);
         cx.notify();
     }
 
@@ -130,10 +135,13 @@ impl ReferencesView {
 
     /// Whether the shortcut does something with the selected row.
     fn on_shortcut(&mut self, shortcut: Shortcut, cx: &mut Context<Self>) -> bool {
-        let Some(Row::Item(_, item)) = self.selected_row().map(|at| &self.rows[at]) else {
-            return false;
+        let target = match self.selected_row().map(|at| &self.rows[at]) {
+            Some(Row::Item(_, item)) => Some(item.target.clone()),
+            Some(Row::Title { group, name, .. }) => group.reference(name).map(Target::Group),
+            None => None,
         };
-        let request = menu::request_for(shortcut, &item.target, self.is_read_only, cx);
+        let Some(target) = target else { return false };
+        let request = menu::request_for(shortcut, &target, self.is_read_only, &self.seen, cx);
         let is_done = request.is_some();
         if let Some(request) = request {
             cx.emit(ReferencesEvent::Ask(request));
@@ -172,9 +180,9 @@ impl ReferencesView {
 
     fn render_row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let row = match self.rows.get(at) {
-            Some(row @ Row::Title { group, name, count, is_open }) => {
+            Some(row @ Row::Title { group, name, count, is_open, is_hidden }) => {
                 let is_selected = self.is_selected(row);
-                self.render_title(at, *group, name, *count, *is_open, is_selected, cx)
+                self.render_title(at, *group, name, *count, *is_open, *is_hidden, is_selected, cx)
             }
             Some(row @ Row::Item(group, item)) => {
                 self.render_item(at, *group, item, self.is_selected(row), cx)
@@ -192,15 +200,17 @@ impl ReferencesView {
         name: &str,
         count: usize,
         is_open: bool,
+        is_hidden: bool,
         is_selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = colors(cx);
         let chevron = if is_open { AppIcon::ChevronDown } else { AppIcon::ChevronRight };
-        h_flex()
+        let out = if is_hidden { ", fora do grafo" } else { "" };
+        let row = h_flex()
             .id(("reference", at))
             .role(Role::TreeItem)
-            .aria_label(format!("{name}, {count}"))
+            .aria_label(format!("{name}, {count}{out}"))
             .aria_expanded(is_open)
             .size_full()
             .px(ui(8.))
@@ -209,6 +219,14 @@ impl ReferencesView {
             .cursor_pointer()
             .hover(|row| row.bg(colors.hover))
             .when(is_selected, |row| row.bg(colors.selected))
+            .when(is_hidden, |row| row.text_color(colors.secondary))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, window, cx| {
+                    this.focus_handle.focus(window, cx);
+                    this.choose(at, cx);
+                }),
+            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.focus_handle.focus(window, cx);
                 this.choose(at, cx);
@@ -217,9 +235,13 @@ impl ReferencesView {
             .child(Icon::new(group.icon()).size(ui(16.)))
             .child(div().font_semibold().child(name.to_owned()))
             .child(div().flex_1().text_color(colors.secondary).child(count.to_string()))
+            .when(is_hidden, |row| row.child(aside("fora do grafo", cx)))
             .child(Icon::new(chevron).size(ui(14.)).text_color(colors.secondary))
-            .test_support()
-            .into_any_element()
+            .test_support();
+        match group.reference(name) {
+            Some(name) => self.with_menu(row, &Target::Group(name), cx),
+            None => row.into_any_element(),
+        }
     }
 
     fn render_item(
@@ -289,6 +311,7 @@ impl ReferencesView {
                             .max_w_full()
                             .truncate()
                             .when(item.is_current, |name| name.font_semibold())
+                            .when(item.is_hidden, |name| name.text_color(colors.secondary))
                             .child(name),
                     ),
             )
@@ -298,10 +321,26 @@ impl ReferencesView {
                     .gap(ui(6.))
                     .text_size(ui(12.))
                     .text_color(if item.is_current { colors.info_text } else { colors.secondary })
-                    .children(signs(item.sign)),
+                    .when(item.is_pinned, |signs| signs.child(sign_icon(AppIcon::Pin)))
+                    .when(item.is_alone, |signs| {
+                        signs.child(sign_icon(AppIcon::Filter).text_color(colors.accent))
+                    })
+                    .map(|it| match item.is_hidden {
+                        true => it.child("fora do grafo"),
+                        false => it.children(signs(item.sign)),
+                    }),
             )
             .test_support();
-        let groups = menu::items(&item.target, self.is_read_only);
+        self.with_menu(row, &item.target, cx)
+    }
+
+    fn with_menu(
+        &self,
+        row: impl ContextMenuExt + IntoElement + 'static,
+        target: &Target,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let groups = menu::items(target, self.is_read_only, &self.seen);
         if groups.is_empty() {
             return row.into_any_element();
         }
@@ -337,9 +376,18 @@ impl ReferencesView {
     }
 }
 
+/// Something small at the end of a row.
+fn aside(text: &'static str, cx: &App) -> Div {
+    div().flex_none().text_size(ui(12.)).text_color(colors(cx).secondary).child(text)
+}
+
+fn sign_icon(icon: AppIcon) -> Icon {
+    Icon::new(icon).size(ui(12.))
+}
+
 /// How far a branch is from its server.
 fn signs(sign: Sign) -> Vec<AnyElement> {
-    let icon = |icon: AppIcon| Icon::new(icon).size(ui(12.));
+    let icon = sign_icon;
     let distance = |arrow: AppIcon, number: usize| {
         let sign = || h_flex().gap(ui(2.)).child(icon(arrow)).child(number.to_string());
         (number > 0).then(|| sign().into_any_element())

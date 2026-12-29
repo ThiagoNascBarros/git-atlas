@@ -10,7 +10,7 @@ use gpui_kit::{
     div, px,
 };
 
-use super::super::menu::Target;
+use super::super::{menu::Target, seen::Seen};
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
@@ -35,11 +35,16 @@ pub struct Label {
     pub target: Target,
 }
 
-/// The names that point to each commit, with what is checked out first.
-pub fn labels(references: &References) -> HashMap<String, Vec<Label>> {
+/// The names that point to each commit, with what is checked out first. The ones that are out of the
+/// graph would only be noise.
+pub fn labels(references: &References, seen: &Seen) -> HashMap<String, Vec<Label>> {
     let mut labels: HashMap<String, Vec<Label>> = HashMap::new();
     let mut add = |hash: &str, text: String, kind, also_on, target| {
         let label = Label { text: text.into(), kind, also_on, target };
+        let name = label.target.reference().filter(|_| kind != LabelKind::Current);
+        if name.is_some_and(|name| !seen.has_label(&name)) {
+            return;
+        }
         labels.entry(hash.to_owned()).or_default().push(label);
     };
     // The ones on the server that show in the label of the local one.
@@ -179,13 +184,14 @@ mod tests {
             name: name.into(),
             hash: hash.into(),
         };
-        let labels = labels(&References {
+        let references = References {
             local: vec![local("a", "1", false), local("b", "1", true)],
             remote: vec![remote("a", "1"), remote("b", "2")],
             tags: vec![Tag { name: "v1".into(), hash: "2".into() }],
             head: Some("1".into()),
             ..References::default()
-        });
+        };
+        let labels = labels(&references, &Seen::default());
         let about = |hash: &str| labels[hash].iter().map(Label::about).collect::<Vec<_>>();
         let first = ["b, branch atual, neste computador", "a, neste computador e em origin"];
         assert_eq!(about("1"), first);
@@ -195,7 +201,7 @@ mod tests {
     #[test]
     fn out_of_a_branch_the_commit_is_marked() {
         let references = References { head: Some("1".into()), ..References::default() };
-        let label = &labels(&references)["1"][0];
+        let label = &labels(&references, &Seen::default())["1"][0];
         assert_eq!(label.about(), "Você está neste commit, fora de uma branch");
     }
 }

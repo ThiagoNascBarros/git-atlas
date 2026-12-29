@@ -11,6 +11,7 @@ mod details;
 mod diff;
 mod discard;
 mod file;
+mod graph_filter;
 mod history;
 mod ignore;
 mod references;

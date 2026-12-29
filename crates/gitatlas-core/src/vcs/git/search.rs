@@ -14,7 +14,7 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use thiserror::Error;
 
 use self::filters::{AUTHOR, FILE, SINCE, UNTIL};
-use super::{GitError, Repository, spawn_error};
+use super::{GitError, Repository, Tips, spawn_error};
 
 /// What each filter is called in the field. The interface writes them for who does not know them.
 pub mod filters {
@@ -204,6 +204,7 @@ impl Repository {
     pub fn search(
         &self,
         query: &SearchQuery,
+        tips: &Tips,
         head: Option<&str>,
         cancelled: &Cancelled,
         mut tell: impl FnMut(Vec<String>),
@@ -212,7 +213,7 @@ impl Repository {
         // The names of files are patterns here, and not exact paths.
         command.env("GIT_LITERAL_PATHSPECS", "0");
         command.args(["log", "--date-order", "-z", "--format=%H%x1f%an <%ae>%x1f%at%x1f%B"]);
-        command.args(["--branches", "--remotes", "--tags"]).args(head).arg("--");
+        command.args(tips.arguments()).args(head).arg("--");
         command.args(query.files.iter().map(|file| format!(":(icase)*{file}*")));
         let mut output = {
             let mut state = lock(&cancelled.0);
@@ -284,7 +285,10 @@ mod tests {
         let mut hashes = Vec::new();
         let canceller = Canceller::default();
         let tell = |found| hashes.extend(found);
-        sandbox.repository.search(&query(text), None, &canceller.listener(), tell).unwrap();
+        sandbox
+            .repository
+            .search(&query(text), &Tips::default(), None, &canceller.listener(), tell)
+            .unwrap();
         let subject = |hash: String| sandbox.git(&["show", "-s", "--format=%s", &hash]);
         hashes.into_iter().map(|hash| subject(hash).trim().to_owned()).collect()
     }
@@ -350,6 +354,9 @@ mod tests {
         let cancelled = canceller.listener();
         drop(canceller);
         let tell = |_| panic!("cancelled");
-        sandbox.repository.search(&query("frete"), None, &cancelled, tell).unwrap();
+        sandbox
+            .repository
+            .search(&query("frete"), &Tips::default(), None, &cancelled, tell)
+            .unwrap();
     }
 }

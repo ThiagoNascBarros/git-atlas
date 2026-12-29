@@ -1,13 +1,13 @@
 //! What a right click offers on a branch, a tag, a commit or the local changes. The shortcuts of the
 //! lists come from here too, so that both always do the same.
 
-use gitatlas_core::vcs::engine::Place;
+use gitatlas_core::{config::GraphChange, vcs::engine::Place};
 use gpui_kit::{
     Action, App, ClipboardItem, Context, InteractiveElement,
     component::menu::{PopupMenu, PopupMenuItem},
 };
 
-use super::StashAction;
+use super::{StashAction, seen::Seen};
 use crate::{actions, assets::AppIcon};
 
 /// What the menu is about.
@@ -27,8 +27,23 @@ pub enum Target {
     },
     Commit(String),
     Stash(String),
+    /// All that is under a name, as in `refs/remotes/origin/`.
+    Group(String),
     /// What no commit has yet.
     Changes,
+}
+
+impl Target {
+    /// The whole name, that no other thing has.
+    pub fn reference(&self) -> Option<String> {
+        match self {
+            Self::Branch { name, .. } => Some(format!("refs/heads/{name}")),
+            Self::Remote { remote, name } => Some(format!("refs/remotes/{remote}/{name}")),
+            Self::Tag { name, .. } => Some(format!("refs/tags/{name}")),
+            Self::Group(name) => Some(name.clone()),
+            Self::Commit(_) | Self::Stash(_) | Self::Changes => None,
+        }
+    }
 }
 
 /// Something to do that needs the repository or a question to the user.
@@ -48,6 +63,8 @@ pub enum Request {
     DiscardAll,
     /// Ask what to put away.
     PutAway,
+    /// Show more or less in the graph.
+    Graph(GraphChange),
     Copied(&'static str),
 }
 
@@ -68,6 +85,10 @@ pub enum Shortcut {
     Rename,
     Delete,
     Copy,
+    Isolate,
+    Together,
+    Hide,
+    Pin,
 }
 
 impl Shortcut {
@@ -78,6 +99,10 @@ impl Shortcut {
             Self::Rename => Box::new(actions::Rename),
             Self::Delete => Box::new(actions::Delete),
             Self::Copy => Box::new(actions::Copy),
+            Self::Isolate => Box::new(actions::Isolate),
+            Self::Together => Box::new(actions::Together),
+            Self::Hide => Box::new(actions::Hide),
+            Self::Pin => Box::new(actions::Pin),
         }
     }
 }
@@ -134,8 +159,53 @@ impl Item {
     }
 }
 
+/// What the graph can have more or less of. It changes nothing in the repository.
+fn graph_items(target: &Target, seen: &Seen) -> Vec<Item> {
+    let Some(name) = target.reference() else { return Vec::new() };
+    let item = |icon, label: &str, change: fn(String) -> GraphChange, shortcut| {
+        item(icon, label, Request::Graph(change(name.clone()))).on(shortcut)
+    };
+    let filter = &seen.filter;
+    let mut items = Vec::new();
+    if !matches!(target, Target::Group(_)) {
+        let is_there = filter.only.contains(&name);
+        let has_others = filter.only.len() > usize::from(is_there);
+        if !is_there || has_others {
+            let label = "Ver só esta no grafo";
+            items.push(item(AppIcon::Filter, label, GraphChange::Only, Shortcut::Isolate));
+        }
+        items.extend(match (is_there, has_others) {
+            (true, true) => {
+                let label = "Tirar esta do grafo";
+                Some(item(AppIcon::Subtract, label, GraphChange::Leave, Shortcut::Together))
+            }
+            (true, false) => {
+                let label = "Mostrar tudo no grafo";
+                Some(item(AppIcon::Eye, label, |_| GraphChange::ShowAll, Shortcut::Isolate))
+            }
+            (false, true) => {
+                let label = "Ver esta junto";
+                Some(item(AppIcon::Add, label, GraphChange::Join, Shortcut::Together))
+            }
+            (false, false) => None,
+        });
+    }
+    if filter.is_hidden(&name) {
+        items.push(item(AppIcon::Eye, "Mostrar no grafo", GraphChange::Show, Shortcut::Hide));
+    } else if !matches!(target, Target::Branch { is_current: true, .. }) {
+        items.push(item(AppIcon::Eye, "Ocultar do grafo", GraphChange::Hide, Shortcut::Hide));
+    }
+    if !matches!(target, Target::Group(_)) {
+        items.push(match filter.pinned.contains(&name) {
+            true => item(AppIcon::PinOff, "Soltar do topo", GraphChange::Unpin, Shortcut::Pin),
+            false => item(AppIcon::Pin, "Fixar no topo", GraphChange::Pin, Shortcut::Pin),
+        });
+    }
+    items
+}
+
 /// The items, in groups with a line between them. An old Git only reads.
-pub fn items(target: &Target, is_read_only: bool) -> Vec<Vec<Item>> {
+pub fn items(target: &Target, is_read_only: bool, seen: &Seen) -> Vec<Vec<Item>> {
     let switch = |label: &str, place| item(AppIcon::Checkmark, label, Request::Switch(place));
     let create = |label: &str, revision: String, name: String| {
         let request = Request::CreateBranch(Some(Origin { revision, name }));
@@ -204,6 +274,7 @@ pub fn items(target: &Target, is_read_only: bool) -> Vec<Vec<Item>> {
                 vec![of(StashAction::Drop).on(Shortcut::Delete).danger()],
             ]
         }
+        Target::Group(_) => Vec::new(),
         Target::Changes => vec![
             vec![
                 item(AppIcon::Add, "Preparar tudo", Request::StageAll),
@@ -218,6 +289,13 @@ pub fn items(target: &Target, is_read_only: bool) -> Vec<Vec<Item>> {
         });
     }
     groups.retain(|items| !items.is_empty());
+    let graph = graph_items(target, seen);
+    if !graph.is_empty() {
+        // After going there, and before what is about the name.
+        let is_copy = |item: &Item| matches!(item.does, Does::Copy(..));
+        let at = groups.iter().position(|items| items.iter().any(is_copy));
+        groups.insert(at.unwrap_or(groups.len()), graph);
+    }
     groups
 }
 
@@ -252,9 +330,10 @@ pub fn request_for(
     shortcut: Shortcut,
     target: &Target,
     is_read_only: bool,
+    seen: &Seen,
     cx: &mut App,
 ) -> Option<Request> {
-    let groups = items(target, is_read_only);
+    let groups = items(target, is_read_only, seen);
     let item = groups.iter().flatten().find(|item| item.shortcut == Some(shortcut))?;
     Some(item.act(cx))
 }
@@ -275,7 +354,7 @@ pub fn with_shortcuts<V: 'static, E: InteractiveElement>(
             })))*
         };
     }
-    listen!(element, Switch, CreateBranch, Rename, Delete, Copy)
+    listen!(element, Switch, CreateBranch, Rename, Delete, Copy, Isolate, Together, Hide, Pin)
 }
 
 #[cfg(test)]
@@ -283,7 +362,10 @@ mod tests {
     use super::*;
 
     fn labels(target: &Target, is_read_only: bool) -> Vec<String> {
-        let groups = items(target, is_read_only);
+        lines(&items(target, is_read_only, &Seen::default()))
+    }
+
+    fn lines(groups: &[Vec<Item>]) -> Vec<String> {
         let line = |items: &Vec<Item>| {
             let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
             labels.join(", ")
@@ -295,9 +377,37 @@ mod tests {
     fn the_current_branch_has_nowhere_to_go_and_stays() {
         let branch = |is_current| Target::Branch { name: "x".into(), is_current };
         let common = "Criar branch daqui, Renomear, Copiar nome";
-        let other = ["Mudar para esta branch", common, "Excluir branch"];
+        let graph = "Ver só esta no grafo, Ocultar do grafo, Fixar no topo";
+        let other = ["Mudar para esta branch", graph, common, "Excluir branch"];
         assert_eq!(labels(&branch(false), false), other);
-        assert_eq!(labels(&branch(true), false), [common]);
+        assert_eq!(labels(&branch(true), false), ["Ver só esta no grafo, Fixar no topo", common]);
+    }
+
+    #[test]
+    fn the_graph_offers_what_can_change() {
+        let filter = |names: &[&str]| {
+            let mut seen = Seen::default();
+            for name in names {
+                seen.filter.change(GraphChange::Join(format!("refs/heads/{name}")));
+            }
+            seen
+        };
+        let of = |name: &str, seen: &Seen| {
+            let target = Target::Branch { name: name.into(), is_current: false };
+            lines(&[graph_items(&target, seen)]).concat()
+        };
+        let end = "Ocultar do grafo, Fixar no topo";
+        let one = filter(&["x"]);
+        assert_eq!(of("x", &one), format!("Mostrar tudo no grafo, {end}"));
+        assert_eq!(of("y", &one), format!("Ver só esta no grafo, Ver esta junto, {end}"));
+        let two = filter(&["x", "y"]);
+        assert_eq!(of("x", &two), format!("Ver só esta no grafo, Tirar esta do grafo, {end}"));
+        let mut hidden = Seen::default();
+        hidden.filter.change(GraphChange::Hide("refs/remotes/origin/".into()));
+        hidden.filter.change(GraphChange::Pin("refs/heads/x".into()));
+        assert!(of("x", &hidden).ends_with("Ocultar do grafo, Soltar do topo"));
+        let group = Target::Group("refs/remotes/origin/".into());
+        assert_eq!(lines(&[graph_items(&group, &hidden)]), ["Mostrar no grafo"]);
     }
 
     #[test]
@@ -309,7 +419,8 @@ mod tests {
             (Target::Commit("a1".into()), "Copiar hash"),
         ];
         for (target, expected) in targets {
-            assert_eq!(labels(&target, true), [expected]);
+            // And looks: the graph is not in the repository.
+            assert_eq!(labels(&target, true).last().unwrap(), expected);
         }
         assert!(labels(&Target::Changes, true).is_empty());
         assert!(labels(&Target::Stash("a1".into()), true).is_empty());

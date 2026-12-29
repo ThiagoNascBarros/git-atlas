@@ -45,7 +45,26 @@ pub struct Tag {
     pub hash: String,
 }
 
+impl LocalBranch {
+    /// The whole name, that no other thing has.
+    pub fn reference(&self) -> String {
+        format!("refs/heads/{}", self.name)
+    }
+}
+
+impl Tag {
+    /// The whole name, that no other thing has.
+    pub fn reference(&self) -> String {
+        format!("refs/tags/{}", self.name)
+    }
+}
+
 impl RemoteBranch {
+    /// The whole name, that no other thing has.
+    pub fn reference(&self) -> String {
+        format!("refs/remotes/{}/{}", self.remote, self.name)
+    }
+
     pub fn full_name(&self) -> String {
         format!("{}/{}", self.remote, self.name)
     }

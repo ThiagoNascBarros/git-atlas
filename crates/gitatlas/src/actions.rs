@@ -21,6 +21,10 @@ actions!(
         Rename,
         Delete,
         Copy,
+        Isolate,
+        Together,
+        Hide,
+        Pin,
         Quit
     ]
 );
@@ -47,6 +51,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f2", Rename, Some("References")),
         KeyBinding::new("delete", Delete, Some("References")),
         KeyBinding::new("ctrl-c", Copy, Some("References")),
+        // Só, junto, ocultar and fixar. There is no text to write in this list.
+        KeyBinding::new("s", Isolate, Some("References")),
+        KeyBinding::new("j", Together, Some("References")),
+        KeyBinding::new("o", Hide, Some("References")),
+        KeyBinding::new("f", Pin, Some("References")),
         KeyBinding::new("ctrl-c", Copy, Some("History")),
         KeyBinding::new("ctrl-q", Quit, None),
     ]);

@@ -1,9 +1,9 @@
 //! One tab for each open repository, and the session that brings them back.
 
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 use gitatlas_core::{
-    config::Session,
+    config::{GraphFilter, Session},
     vcs::{
         engine::Engine,
         git::{Repository, Status},
@@ -53,6 +53,8 @@ pub(super) enum Content {
 pub(super) struct Opened {
     pub repository: Repository,
     pub status: Status,
+    /// What the user chose to see in the graph.
+    pub graph: io::Result<GraphFilter>,
 }
 
 impl Workspace {
@@ -95,11 +97,11 @@ impl Workspace {
             return;
         }
         tab.content = Content::Reading;
-        let (git, path) = (self.git.clone(), tab.path.clone());
-        let opened = cx.background_spawn({
+        let (git, dirs, path) = (self.git.clone(), self.dirs.clone(), tab.path.clone());
+        let opened = {
             let path = path.clone();
-            async move { super::start::open(&git, &path) }
-        });
+            self.after_saving(move || super::start::open(&git, &dirs, &path), cx)
+        };
         cx.spawn_in(window, async move |this, cx| {
             let opened = opened.await;
             this.update_in(cx, |this, window, cx| {
@@ -119,14 +121,20 @@ impl Workspace {
     }
 
     fn ready(&mut self, opened: Opened, window: &mut Window, cx: &mut Context<Self>) -> Content {
-        let Opened { repository, status } = opened;
+        let Opened { repository, status, graph } = opened;
+        let graph = graph.unwrap_or_else(|error| {
+            self.report(format!("Não foi possível ler as escolhas do grafo: {error}"), cx);
+            GraphFilter::default()
+        });
         let layout = self.layout;
         let engine = Engine::new(repository.clone(), self.dirs.journal_folder(repository.root()));
-        let session = cx.new(|cx| RepositorySession::new(engine, status, layout, window, cx));
+        let session =
+            cx.new(|cx| RepositorySession::new(engine, status, layout, graph, window, cx));
         let view = session.read(cx).view().clone();
         cx.subscribe_in(&view, window, Self::on_repository).detach();
         self.read_templates(&view, repository.root(), cx);
-        cx.subscribe_in(&session, window, |this, session, event, window, cx| match event {
+        let graph_file = self.dirs.graph_file(repository.root());
+        cx.subscribe_in(&session, window, move |this, session, event, window, cx| match event {
             SessionEvent::Problem(problem) => this.report(problem.clone(), cx),
             SessionEvent::Told(text) => {
                 this.notices.push(Notice::Told(text.clone()));
@@ -136,6 +144,10 @@ impl Workspace {
                 let (text, entry, session) = (text.clone(), *entry, session.downgrade());
                 this.notices.push(Notice::Done { text, entry, session });
                 cx.notify();
+            }
+            SessionEvent::Graph(filter) => {
+                let (file, filter) = (graph_file.clone(), filter.clone());
+                this.save(move || filter.save(&file), cx);
             }
             SessionEvent::InTheWay { trip, files } => {
                 Self::ask_carry(session, trip.clone(), files.clone(), window, cx);

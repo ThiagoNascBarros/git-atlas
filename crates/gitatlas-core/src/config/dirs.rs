@@ -71,6 +71,11 @@ impl AppDirs {
         self.config.join("templates").join(key(root)).with_extension("json")
     }
 
+    /// What the user chose to see in the graph of this repository.
+    pub fn graph_file(&self, root: &Path) -> PathBuf {
+        self.config.join("graphs").join(key(root)).with_extension("json")
+    }
+
     pub fn photos_folder(&self) -> PathBuf {
         self.cache.join("photos")
     }

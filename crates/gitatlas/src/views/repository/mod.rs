@@ -9,13 +9,14 @@ pub mod history;
 pub mod menu;
 pub mod references;
 pub mod search;
+pub mod seen;
 mod side;
 mod status_bar;
 mod toolbar;
 
 use gitatlas_core::{
     config::{Layout, ThemeChoice},
-    vcs::git::{GitVersion, Status},
+    vcs::git::{GitVersion, References, Status},
 };
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
@@ -40,6 +41,7 @@ use self::{
     menu::{Origin, Request},
     references::{ReferencesEvent, ReferencesView},
     search::SearchView,
+    seen::Seen,
 };
 use super::{
     branch_form::{BranchForm, BranchFormEvent},
@@ -101,6 +103,7 @@ pub enum RepositoryEvent {
 pub struct RepositoryView {
     name: String,
     status: Status,
+    seen: Seen,
     references: Entity<ReferencesView>,
     history: Entity<HistoryView>,
     search: Entity<SearchView>,
@@ -179,6 +182,7 @@ impl RepositoryView {
         let mut this = Self {
             name,
             status: Status::default(),
+            seen: Seen::default(),
             references,
             history,
             search: cx.new(|_| SearchView::default()),
@@ -258,6 +262,18 @@ impl RepositoryView {
 
     pub fn references(&self) -> &Entity<ReferencesView> {
         &self.references
+    }
+
+    /// The branches and tags, and what the graph has of them.
+    pub fn set_references(&mut self, references: References, seen: Seen, cx: &mut Context<Self>) {
+        self.history.update(cx, |it, cx| it.set_references(&references, seen.clone(), cx));
+        self.references.update(cx, |it, cx| it.set(references, seen.clone(), cx));
+        self.seen = seen;
+        cx.notify();
+    }
+
+    pub fn seen(&self) -> &Seen {
+        &self.seen
     }
 
     pub fn history(&self) -> &Entity<HistoryView> {
@@ -411,8 +427,17 @@ impl RepositoryView {
             Some(_) => card("file", "Arquivo", cx).child(self.file.clone()),
             None => card("graph", "Histórico", cx).child(self.history.clone()),
         };
+        let seen = match self.file.read(cx).subject() {
+            Some(_) => None,
+            None => self.render_seen(cx),
+        };
         let graph = resizable_panel().child(
-            div().size_full().when(is_open, |it| it.pb(gap)).child(graph.bg(colors(cx).editor)),
+            v_flex()
+                .size_full()
+                .gap(ui(HALF_GAP * 2.))
+                .when(is_open, |it| it.pb(gap))
+                .children(seen)
+                .child(div().flex_1().min_h_0().child(graph.bg(colors(cx).editor))),
         );
         let diff = sized(self.layout.diff, Layout::DIFF, cx).child(
             div()

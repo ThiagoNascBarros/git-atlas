@@ -70,6 +70,9 @@ impl Workspace {
                     self.ask_stash(window, cx);
                 }
             }
+            Request::Graph(change) => {
+                session.update(cx, |it, cx| it.change_graph(change, cx));
+            }
             Request::Copied(text) => {
                 window.push_notification(toast(NotificationType::Success, text), cx);
             }

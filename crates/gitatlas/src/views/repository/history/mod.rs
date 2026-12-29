@@ -25,7 +25,10 @@ use self::{
     graph::{LANE, drawing},
     labels::{Label, LabelKind, labels, render_label},
 };
-use super::menu::{self, Request, Shortcut, Target};
+use super::{
+    menu::{self, Request, Shortcut, Target},
+    seen::Seen,
+};
 use crate::{
     text::ago,
     theme::{colors, lane_color, ui},
@@ -70,6 +73,7 @@ pub struct HistoryView {
     rows: Vec<GraphRow>,
     lanes: usize,
     labels: HashMap<String, Vec<Label>>,
+    seen: Seen,
     selected: Option<Selection>,
     search: Option<Search>,
     is_loading: bool,
@@ -90,6 +94,7 @@ impl HistoryView {
             rows: Vec::new(),
             lanes: 0,
             labels: HashMap::new(),
+            seen: Seen::default(),
             selected: None,
             search: None,
             is_loading: true,
@@ -126,8 +131,9 @@ impl HistoryView {
     }
 
     /// Updates the names beside the commits, which stay the same.
-    pub fn set_references(&mut self, references: &References, cx: &mut Context<Self>) {
-        self.labels = labels(references);
+    pub fn set_references(&mut self, references: &References, seen: Seen, cx: &mut Context<Self>) {
+        self.labels = labels(references, &seen);
+        self.seen = seen;
         cx.notify();
     }
 
@@ -206,8 +212,12 @@ impl HistoryView {
     pub fn select_first(&mut self, cx: &mut Context<Self>) {
         let is_head = |labels: &Vec<Label>| labels.iter().any(|it| it.kind == LabelKind::Current);
         let head = self.labels.iter().find(|(_, labels)| is_head(labels)).map(|(hash, _)| hash);
-        let index = head.and_then(|head| self.commits.iter().position(|it| it.hash == *head));
-        let row = if self.local.is_some() { Some(0) } else { index };
+        let index = match head {
+            Some(head) => self.commits.iter().position(|it| it.hash == *head),
+            // The graph may only have other branches.
+            None => Some(0),
+        };
+        let row = if self.local.is_some() { Some(0) } else { index.map(|it| it + self.before()) };
         if let Some((row, selection)) = row.and_then(|row| Some((row, self.at(row)?))) {
             self.selected = Some(selection.clone());
             self.scroll.scroll_to_item(row, ScrollStrategy::Center);
@@ -324,7 +334,7 @@ impl HistoryView {
     }
 
     fn ask(&self, shortcut: Shortcut, target: &Target, cx: &mut Context<Self>) -> bool {
-        let request = menu::request_for(shortcut, target, self.is_read_only, cx);
+        let request = menu::request_for(shortcut, target, self.is_read_only, &self.seen, cx);
         let is_done = request.is_some();
         if let Some(request) = request {
             cx.emit(HistoryEvent::Ask(request));
@@ -339,7 +349,7 @@ impl HistoryView {
         target: &Target,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let groups = menu::items(target, self.is_read_only);
+        let groups = menu::items(target, self.is_read_only, &self.seen);
         if groups.is_empty() {
             return element.into_any_element();
         }

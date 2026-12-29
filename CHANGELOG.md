@@ -4,6 +4,8 @@
 
 - History and blame of a file, following it through its old names: who wrote each line next to the code, the way back to
   older revisions, and the history of only the chosen lines (Atlas-040)
+- The graph can have only some branches, or leave out branches, servers and tags, and branches can stay on top of the
+  list. Each repository keeps its choice (Atlas-041)
 - Switches to branches, remote branches, tags and commits, from the menu, with two clicks or with Enter. Changes in the
   way are put away, taken along or left alone, as the user picks (Atlas-022)
 - Creates branches from the toolbar or from any place in the history, renames them and deletes them here and on the
