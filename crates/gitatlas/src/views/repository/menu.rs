@@ -1,7 +1,7 @@
 //! What a right click offers on a branch, a tag, a commit or the local changes. The shortcuts of the
 //! lists come from here too, so that both always do the same.
 
-use gitatlas_core::vcs::engine::Place;
+use gitatlas_core::vcs::{engine::Place, git::References};
 use gpui_kit::{
     Action, App, ClipboardItem, Context, InteractiveElement,
     component::menu::{PopupMenu, PopupMenuItem},
@@ -31,6 +31,22 @@ pub enum Target {
     Changes,
 }
 
+/// What there is around, that changes what can be done.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Around {
+    /// An old Git only reads.
+    pub is_read_only: bool,
+    /// The branch that is checked out.
+    pub current: Option<String>,
+}
+
+impl Around {
+    pub fn set_references(&mut self, references: &References) {
+        let current = references.local.iter().find(|branch| branch.is_current);
+        self.current = current.map(|branch| branch.name.clone());
+    }
+}
+
 /// Something to do that needs the repository or a question to the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -42,6 +58,10 @@ pub enum Request {
     DeleteRemote {
         remote: String,
         name: String,
+    },
+    Merge {
+        from: Place,
+        into: String,
     },
     Stash(StashAction, String),
     StageAll,
@@ -134,12 +154,18 @@ impl Item {
     }
 }
 
-/// The items, in groups with a line between them. An old Git only reads.
-pub fn items(target: &Target, is_read_only: bool) -> Vec<Vec<Item>> {
+/// The items, in groups with a line between them.
+pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
     let switch = |label: &str, place| item(AppIcon::Checkmark, label, Request::Switch(place));
     let create = |label: &str, revision: String, name: String| {
         let request = Request::CreateBranch(Some(Origin { revision, name }));
         item(AppIcon::Branch, label, request).on(Shortcut::CreateBranch)
+    };
+    // Out of a branch, there is nowhere to join it.
+    let merge = |from: Place| {
+        let into = around.current.clone()?;
+        let label = format!("Mesclar em {into}");
+        Some(item(AppIcon::Merge, label, Request::Merge { from, into }))
     };
     let copy_name = |name: &str| copy("Copiar nome", name, "Nome copiado");
     let mut groups = match target {
@@ -150,6 +176,7 @@ pub fn items(target: &Target, is_read_only: bool) -> Vec<Vec<Item>> {
             let others = |items: Vec<Item>| if *is_current { Vec::new() } else { items };
             vec![
                 others(vec![go.on(Shortcut::Switch)]),
+                others(merge(Place::Branch(name.clone())).into_iter().collect()),
                 vec![
                     create("Criar branch daqui", format!("refs/heads/{name}"), name.clone()),
                     rename.on(Shortcut::Rename),
@@ -162,10 +189,13 @@ pub fn items(target: &Target, is_read_only: bool) -> Vec<Vec<Item>> {
             let (remote, name) = (remote.clone(), name.clone());
             let full = format!("{remote}/{name}");
             let place = Place::Remote { remote: remote.clone(), name: name.clone() };
+            let mut first =
+                vec![switch("Mudar para esta branch", place.clone()).on(Shortcut::Switch)];
+            first.extend(merge(place));
             let label = format!("Excluir do {remote}");
             let delete = item(AppIcon::Delete, label, Request::DeleteRemote { remote, name });
             vec![
-                vec![switch("Mudar para esta branch", place).on(Shortcut::Switch)],
+                first,
                 vec![
                     create("Criar branch daqui", format!("refs/remotes/{full}"), full.clone()),
                     copy_name(&full),
@@ -212,7 +242,7 @@ pub fn items(target: &Target, is_read_only: bool) -> Vec<Vec<Item>> {
             vec![item(AppIcon::Delete, "Descartar tudo", Request::DiscardAll).danger()],
         ],
     };
-    if is_read_only {
+    if around.is_read_only {
         groups.iter_mut().for_each(|items| {
             items.retain(|item| matches!(item.does, Does::Copy(..)));
         });
@@ -251,10 +281,10 @@ pub fn build(
 pub fn request_for(
     shortcut: Shortcut,
     target: &Target,
-    is_read_only: bool,
+    around: &Around,
     cx: &mut App,
 ) -> Option<Request> {
-    let groups = items(target, is_read_only);
+    let groups = items(target, around);
     let item = groups.iter().flatten().find(|item| item.shortcut == Some(shortcut))?;
     Some(item.act(cx))
 }
@@ -283,7 +313,7 @@ mod tests {
     use super::*;
 
     fn labels(target: &Target, is_read_only: bool) -> Vec<String> {
-        let groups = items(target, is_read_only);
+        let groups = items(target, &Around { is_read_only, current: Some("main".into()) });
         let line = |items: &Vec<Item>| {
             let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
             labels.join(", ")
@@ -295,9 +325,12 @@ mod tests {
     fn the_current_branch_has_nowhere_to_go_and_stays() {
         let branch = |is_current| Target::Branch { name: "x".into(), is_current };
         let common = "Criar branch daqui, Renomear, Copiar nome";
-        let other = ["Mudar para esta branch", common, "Excluir branch"];
+        let other = ["Mudar para esta branch", "Mesclar em main", common, "Excluir branch"];
         assert_eq!(labels(&branch(false), false), other);
         assert_eq!(labels(&branch(true), false), [common]);
+        // Out of a branch, there is nowhere to join it.
+        let nowhere = items(&branch(false), &Around::default());
+        assert!(nowhere.iter().flatten().all(|item| !item.label.starts_with("Mesclar")));
     }
 
     #[test]

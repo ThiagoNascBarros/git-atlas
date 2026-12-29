@@ -61,6 +61,7 @@ impl Workspace {
             Request::DeleteRemote { remote, name } => {
                 Self::ask_delete_remote(session, remote, name, window, cx);
             }
+            Request::Merge { from, into } => Self::ask_merge(session, from, into, window, cx),
             Request::Stash(action, hash) => {
                 session.update(cx, |it, cx| it.on_stash(action, hash, cx));
             }
@@ -259,7 +260,7 @@ impl Workspace {
 type Then = dyn FnOnce(Option<String>, &mut App);
 
 /// Closes the question once it is done. With a problem, the question stays and shows it.
-fn close_or(
+pub(super) fn close_or(
     window: AnyWindowHandle,
     failed: impl FnOnce(String, &mut App) + 'static,
 ) -> impl FnOnce(Option<String>, &mut App) + 'static {

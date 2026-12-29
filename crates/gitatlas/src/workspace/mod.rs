@@ -1,6 +1,7 @@
 //! Wiring: carries screen events to the backend and its answers back.
 
 mod branches;
+mod merge;
 mod notice;
 mod photos;
 mod saver;

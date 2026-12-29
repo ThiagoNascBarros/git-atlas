@@ -3,6 +3,7 @@
 mod branches;
 mod conflicts;
 mod halfway;
+mod merge;
 mod operations;
 
 use std::{

@@ -14,6 +14,7 @@ mod discard;
 mod halfway;
 mod history;
 mod ignore;
+mod merge;
 mod references;
 mod refresh;
 mod search;

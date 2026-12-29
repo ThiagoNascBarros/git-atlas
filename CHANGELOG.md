@@ -22,6 +22,8 @@
   tells the operation and the step, with buttons to go on, skip the commit or abort. What started here is undone in a
   single go once it ends (Atlas-035)
 - Messages show up at the bottom of the window, away from the buttons (Atlas-035)
+- Joins a branch with another from its menu: says which files will have conflicts before anything changes, and makes a
+  merge commit, a single commit or only moves forward (Atlas-023)
 
 ## 0.3.0 - 2026-12-28
 
