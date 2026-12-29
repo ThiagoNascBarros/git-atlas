@@ -28,6 +28,8 @@ pub struct Sent {
     pub remote: String,
     /// The server did not have it.
     pub is_new: bool,
+    /// It already had every commit, as far as was known here.
+    pub had_all: bool,
 }
 
 /// A branch that only has to go forward.
@@ -131,6 +133,13 @@ impl Engine {
         // A branch made from one of the server follows it, and what is sent must not go there.
         let following = self.repository().following(branch)?.filter(|it| it.name == branch);
         let is_new = following.as_ref().is_none_or(|it| it.is_gone);
+        // Asked before, as the copy of it that is here changes along with the server.
+        let had_all = match &following {
+            Some(it) if !is_new => {
+                self.repository().apart(&format!("refs/heads/{branch}"), &it.reference)?.0 == 0
+            }
+            _ => false,
+        };
         let remote = match following {
             Some(following) => following.remote,
             None => self.repository().main_remote(branch)?,
@@ -144,7 +153,7 @@ impl Engine {
         arguments.extend([remote.as_str(), &what]);
         let verb = if over.is_some() { "Forçar envio de" } else { "Enviar" };
         self.online(network, &format!("{verb} {branch} para {remote}"), &arguments)?;
-        Ok(Sent { remote, is_new })
+        Ok(Sent { remote, is_new, had_all })
     }
 
     /// There is no way back from this one: it is not on this computer.
