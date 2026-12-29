@@ -84,12 +84,20 @@ impl CommitBox {
         let suggested = |status: &Status| status.operation.as_ref()?.message.clone();
         let (before, now) = (suggested(&self.status), suggested(&status));
         self.status = status;
-        // Git already has the message of a merge.
-        if before != now
-            && let Some(message) = now
-            && self.is_untouched(cx)
-        {
-            self.fill(Message::parse(&message), cx);
+        if self.is_halfway() && self.amend {
+            self.set_amend(false, cx);
+        }
+        // Git already has the message of a merge, and of each step of a rebase.
+        let is_old = before.as_ref().is_some_and(|it| {
+            let suggested = trimmed(&Message::parse(it));
+            suggested == self.message(cx)
+        });
+        if before != now && (is_old || self.is_untouched(cx)) {
+            match now {
+                Some(message) => self.fill(Message::parse(&message), cx),
+                None if is_old => self.start_over(cx),
+                None => {}
+            }
         }
         cx.notify();
     }
@@ -124,6 +132,20 @@ impl CommitBox {
     fn is_untouched(&self, cx: &gpui_kit::App) -> bool {
         let message = self.message(cx);
         message.is_empty() || self.applied.as_ref().is_some_and(|it| trimmed(it) == message)
+    }
+
+    /// Its commit is the end of a merge, or of a step of a rebase.
+    fn is_halfway(&self) -> bool {
+        self.status.operation.as_ref().is_some_and(|it| !it.is_paused)
+    }
+
+    /// Goes on with the operation, if its commit is made here.
+    pub fn end_step(&mut self, cx: &mut Context<Self>) -> bool {
+        let can_end = self.is_halfway() && self.can_commit(cx);
+        if can_end {
+            self.commit(cx);
+        }
+        can_end
     }
 
     /// The fields for a new message.
@@ -165,6 +187,8 @@ impl CommitBox {
             self.amend = false;
             self.last = None;
             self.coauthors.clear();
+            // The next step may suggest the same.
+            self.status.operation = None;
             self.start_over(cx);
         }
         cx.notify();
@@ -189,8 +213,7 @@ impl CommitBox {
 
     fn can_commit(&self, cx: &gpui_kit::App) -> bool {
         let status = &self.status;
-        let ends_merge = matches!(&status.operation, Some(it) if it.kind == OperationKind::Merge);
-        let has_what = self.amend || ends_merge || !status.staged.is_empty();
+        let has_what = self.amend || self.is_halfway() || !status.staged.is_empty();
         has_what
             && status.conflicts.is_empty()
             && !self.is_committing
@@ -250,6 +273,13 @@ impl CommitBox {
         if !self.status.conflicts.is_empty() {
             return "Resolva os conflitos antes".into();
         }
+        if let Some(operation) = self.status.operation.as_ref().filter(|it| !it.is_paused) {
+            let name = operation.kind.name();
+            return match operation.kind {
+                OperationKind::Merge => format!("Concluir {name}"),
+                _ => format!("Continuar {name}"),
+            };
+        }
         if (self.amend || has_staged) && self.is_only_template(cx) {
             return "Complete o modelo da mensagem".into();
         }
@@ -257,7 +287,6 @@ impl CommitBox {
             (true, true) => format!("Corrigir com {staged}"),
             (true, false) => "Corrigir só a mensagem".into(),
             (false, true) => format!("Confirmar {staged}"),
-            (false, false) if self.status.operation.is_some() => "Concluir a junção".into(),
             (false, false) => "Nenhum arquivo preparado".into(),
         }
     }
@@ -396,7 +425,9 @@ impl Render for CommitBox {
                         Checkbox::new("amend")
                             .label("Corrigir o último commit")
                             .checked(self.amend)
-                            .disabled(!self.status.has_commits || self.is_committing)
+                            .disabled(
+                                !self.status.has_commits || self.is_committing || self.is_halfway(),
+                            )
                             .on_click(cx.listener(|this, amend: &bool, _, cx| {
                                 this.set_amend(*amend, cx);
                             })),

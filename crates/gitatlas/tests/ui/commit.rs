@@ -146,7 +146,7 @@ fn ends_a_merge_with_the_message_that_git_made() {
     ui.open_folder(sandbox.path());
     ui.click("Alterações");
     ui.shot("commit-junção");
-    ui.click("Concluir a junção");
+    ui.click("Concluir merge");
     ui.wait_until("a junção terminar", |_| message(&sandbox) == "Merge branch 'tema'");
     assert_eq!(sandbox.git(&["log", "-1", "--format=%P"]).split(' ').count(), 2);
 }

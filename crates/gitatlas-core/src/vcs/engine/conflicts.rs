@@ -106,7 +106,11 @@ impl Engine {
     fn draft_file(&self, path: &Path) -> PathBuf {
         use std::os::unix::ffi::OsStrExt as _;
         let name = digest(path.as_os_str().as_bytes());
-        self.folder.join("merge").join(name).with_extension("json")
+        self.merge_drafts().join(name).with_extension("json")
+    }
+
+    pub(super) fn merge_drafts(&self) -> PathBuf {
+        self.folder.join("merge")
     }
 
     /// Where the user stopped in this file, with the markers of Git around what was missing.

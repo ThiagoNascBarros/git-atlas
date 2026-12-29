@@ -286,6 +286,10 @@ impl RepositorySession {
         match event {
             CommitEvent::Commit { message, amend } => {
                 let (message, amend) = (message.clone(), *amend);
+                let operation = &self.view.read(cx).status().operation;
+                if !amend && operation.as_ref().is_some_and(|it| !it.is_paused) {
+                    return self.end_step(message, cx);
+                }
                 self.operate_and(
                     move |engine| engine.commit(&message, amend),
                     move |_, done, cx| {

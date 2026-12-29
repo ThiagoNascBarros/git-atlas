@@ -221,7 +221,11 @@ impl Workspace {
                 }
             }
             // For the session.
-            RepositoryEvent::Resolve | RepositoryEvent::LeaveConflicts => {}
+            RepositoryEvent::Abort => self.ask_abort(window, cx),
+            RepositoryEvent::Resolve
+            | RepositoryEvent::LeaveConflicts
+            | RepositoryEvent::Continue
+            | RepositoryEvent::Skip => {}
         }
     }
 

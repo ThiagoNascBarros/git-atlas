@@ -2,6 +2,7 @@
 
 mod branches;
 mod conflicts;
+mod halfway;
 mod operations;
 
 use std::{
@@ -181,6 +182,8 @@ impl RepositorySession {
         cx.subscribe(&view, |this, _, event, cx| match event {
             RepositoryEvent::Resolve => this.resolve(cx),
             RepositoryEvent::LeaveConflicts => this.leave_conflicts(cx),
+            RepositoryEvent::Continue => this.continue_operation(cx),
+            RepositoryEvent::Skip => this.skip_step(cx),
             // For who has the window.
             _ => {}
         })

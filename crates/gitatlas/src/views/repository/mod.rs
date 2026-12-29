@@ -101,6 +101,12 @@ pub enum RepositoryEvent {
     Resolve,
     /// Go back from them to the history.
     LeaveConflicts,
+    /// Go on with what stopped halfway.
+    Continue,
+    /// And leave out the commit where it stopped.
+    Skip,
+    /// Ask whether to throw it away.
+    Abort,
 }
 
 pub struct RepositoryView {
@@ -122,6 +128,8 @@ pub struct RepositoryView {
     /// In place of everything else, while someone solves them.
     conflicts: Entity<ConflictsView>,
     shows_conflicts: bool,
+    /// The operation that stopped is going on.
+    is_working: bool,
     /// What the user did last, in their words, and what they undid last.
     next_undo: Option<String>,
     next_redo: Option<String>,
@@ -195,6 +203,7 @@ impl RepositoryView {
             branch_form: None,
             conflicts: cx.new(ConflictsView::new),
             shows_conflicts: false,
+            is_working: false,
             next_undo: None,
             next_redo: None,
             read_only: None,
@@ -264,6 +273,11 @@ impl RepositoryView {
 
     pub fn show_conflicts(&mut self, shows: bool, cx: &mut Context<Self>) {
         self.shows_conflicts = shows;
+        cx.notify();
+    }
+
+    pub fn set_working(&mut self, is_working: bool, cx: &mut Context<Self>) {
+        self.is_working = is_working;
         cx.notify();
     }
 

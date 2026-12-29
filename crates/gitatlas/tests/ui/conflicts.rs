@@ -64,7 +64,7 @@ fn open_tabs(ui: &mut Ui) {
 fn a_file_is_solved_by_blocks_and_by_lines() {
     let sandbox = stopped();
     let mut ui = open(&sandbox);
-    assert!(ui.shows("Conflitos: 3 arquivos em conflito"));
+    assert!(ui.shows("Merge parado: fix/abas em main · 3 arquivos em conflito"));
     ui.shot("conflitos-faixa");
     open_tabs(&mut ui);
     assert!(ui.shows("Atual: main"));
@@ -91,7 +91,7 @@ fn a_file_is_solved_by_blocks_and_by_lines() {
     assert_eq!(sandbox.read("src/tabs.rs"), expected);
     // The next one that waits comes by itself.
     ui.wait_until("abrir o seguinte", |ui| !ui.shows("Conflito tabs.rs: resolvido"));
-    assert!(ui.shows("Conflitos: 2 arquivos em conflito"));
+    assert!(ui.shows("Merge parado: fix/abas em main · 2 arquivos em conflito"));
     assert!(ui.shows("Sem conflito: tabs.rs"));
 }
 
@@ -146,13 +146,15 @@ fn a_file_deleted_on_one_side_and_a_binary_are_whole_choices() {
     assert!(ui.shows("antigo.rs foi apagado em um lado"));
     ui.shot("conflitos-apagado");
     ui.click("Apagar o arquivo");
-    ui.wait_until("apagar", |ui| ui.shows("Conflitos: 2 arquivos em conflito"));
+    ui.wait_until("apagar", |ui| {
+        ui.shows("Merge parado: fix/abas em main · 2 arquivos em conflito")
+    });
     assert!(!sandbox.path().join("src/antigo.rs").exists());
     ui.click("Conflito icone.bin: binário");
     assert!(ui.shows("icone.bin não pode ser juntado por linhas"));
     ui.shot("conflitos-binario");
     ui.click("Versão de Entrada");
-    ui.wait_until("tomar", |ui| ui.shows("Conflitos: 1 arquivo em conflito"));
+    ui.wait_until("tomar", |ui| ui.shows("Merge parado: fix/abas em main · 1 arquivo em conflito"));
     assert_eq!(fs::read(sandbox.path().join("icone.bin")).unwrap().len(), 1500);
 }
 
@@ -163,10 +165,14 @@ fn the_menu_of_the_file_takes_a_side() {
     ui.right_click("Conflito tabs.rs");
     ui.shot("conflitos-menu");
     ui.click("Ficar com Atual");
-    ui.wait_until("tomar", |ui| ui.shows("Conflitos: 2 arquivos em conflito"));
+    ui.wait_until("tomar", |ui| {
+        ui.shows("Merge parado: fix/abas em main · 2 arquivos em conflito")
+    });
     assert_eq!(sandbox.read("src/tabs.rs"), CURRENT);
     ui.click("Desfazer: Ficar com Atual em tabs.rs");
-    ui.wait_until("desfazer", |ui| ui.shows("Conflitos: 3 arquivos em conflito"));
+    ui.wait_until("desfazer", |ui| {
+        ui.shows("Merge parado: fix/abas em main · 3 arquivos em conflito")
+    });
 }
 
 #[test]
