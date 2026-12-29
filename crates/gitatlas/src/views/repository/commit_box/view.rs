@@ -163,7 +163,7 @@ impl Render for CommitBox {
         let shown = match (self.is_committing, self.amend) {
             (true, _) => label.clone(),
             (false, true) => "Corrigir".into(),
-            (false, false) if self.ends_merge() => label.clone(),
+            (false, false) if self.is_halfway() => label.clone(),
             (false, false) => "Confirmar".into(),
         };
         v_flex()

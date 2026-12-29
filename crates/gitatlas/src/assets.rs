@@ -58,6 +58,7 @@ app_icons! {
     History => "history",
     Info => "info",
     List => "text-bullet-list",
+    Pause => "pause",
     Merge => "merge",
     Moon => "weather-moon",
     Person => "person",

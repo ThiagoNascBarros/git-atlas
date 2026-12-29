@@ -166,7 +166,7 @@ fn ends_a_merge_with_the_message_that_git_made() {
     ui.open_folder(sandbox.path());
     ui.click("Ver alterações");
     ui.shot("commit-junção");
-    ui.click("Concluir a junção");
+    ui.click("Concluir merge");
     ui.wait_until("a junção terminar", |_| {
         message(&sandbox) == format!("Merge branch '{branch}'")
     });
