@@ -45,8 +45,12 @@ impl Rewritten {
         })
     }
 
-    pub fn with_message(self, message: &str) -> Result<Self, GitError> {
-        let message = message.trim().to_owned();
+    /// With what the user wrote, that their `commit-msg` hook may refuse or change.
+    pub fn with_message(self, runner: &mut Runner<'_>, message: &str) -> Result<Self, GitError> {
+        let mut message = message.trim().to_owned();
+        if !message.is_empty() {
+            message = runner.check_message(&message)?.trim().to_owned();
+        }
         match message.is_empty() {
             true => Err(GitError::NoTitle),
             false => Ok(Self { message, ..self }),
