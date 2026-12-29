@@ -17,6 +17,8 @@
   server and only while nobody sent anything newer (Atlas-030)
 - Asks for the user and the password or token, for the passphrase of an SSH key and whether to trust a new server, in a
   window of its own. What is typed only goes to Git or SSH, and Git keeps a password only when asked to (Atlas-031)
+- Clones a repository, with the progress and a way to stop, all of it or only the last commits, and creates one with the
+  files to ignore, a license and the name of the first branch (Atlas-029)
 
 ## 0.3.0 - 2026-12-28
 

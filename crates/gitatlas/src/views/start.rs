@@ -36,6 +36,8 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartEvent {
     OpenFolder,
+    Clone,
+    Create,
     Settings,
     Open(PathBuf),
     SetPinned(PathBuf, bool),
@@ -154,6 +156,32 @@ impl StartView {
                             .child("Abrir pasta")
                             .child(keys(&["Ctrl", "O"], colors(cx).on_fill)),
                     ),
+            )
+            .child(
+                IconButton::new("clone", AppIcon::CloudArrowDown)
+                    .style(|button| {
+                        button
+                            .w_full()
+                            .h(ui(44.))
+                            .mt(ui(8.))
+                            .px(ui(16.))
+                            .accessibility_label("Clonar repositório")
+                    })
+                    .on_click(emit(cx, StartEvent::Clone))
+                    .content(8., "Clonar repositório"),
+            )
+            .child(
+                IconButton::new("create", AppIcon::Add)
+                    .style(|button| {
+                        button
+                            .w_full()
+                            .h(ui(44.))
+                            .mt(ui(8.))
+                            .px(ui(16.))
+                            .accessibility_label("Criar repositório")
+                    })
+                    .on_click(emit(cx, StartEvent::Create))
+                    .content(8., "Criar repositório"),
             )
             .child(
                 IconButton::new("settings", AppIcon::Settings)

@@ -67,6 +67,10 @@ pub enum GitError {
         "Há uma operação pela metade neste repositório. Termine ou cancele antes de continuar."
     )]
     OperationLeft,
+    #[error("Use um endereço https://, ssh://, usuario@servidor:pasta ou uma pasta.")]
+    BadAddress,
+    #[error("{0} já existe e não está vazia.")]
+    FolderTaken(PathBuf),
     #[error("Cancelado.")]
     Cancelled,
     #[error("O servidor ficou muito tempo sem responder. Confira a conexão e tente de novo.")]
@@ -158,6 +162,8 @@ impl GitError {
             Self::BadBranchName(_) => "bad-branch-name",
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
+            Self::BadAddress => "bad-address",
+            Self::FolderTaken(_) => "folder-taken",
             Self::Cancelled => "cancelled",
             Self::TimedOut => "timed-out",
             Self::Unreachable => "unreachable",

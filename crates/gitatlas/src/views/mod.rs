@@ -2,6 +2,8 @@
 
 pub mod avatar;
 pub mod branch_form;
+pub mod clone_form;
+pub mod create_form;
 pub mod delete_form;
 pub mod force_push;
 pub mod forms;

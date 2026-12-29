@@ -1,6 +1,7 @@
 //! Wiring: carries screen events to the backend and its answers back.
 
 mod branches;
+mod create;
 mod notice;
 mod photos;
 mod push;
@@ -18,7 +19,7 @@ use gitatlas_core::{
     config::{AppDirs, Layout, RecentStore, Settings, Startup, ThemeChoice},
     vcs::{
         engine::Direction,
-        git::{Git, GitVersion, PullMode},
+        git::{Cancel, Git, GitVersion, PullMode},
     },
 };
 use gpui_kit::{
@@ -75,6 +76,8 @@ pub struct Workspace {
     /// For what talks to a server.
     asker: Asker,
     askings: Askings,
+    /// Stops the clone that is running.
+    cloning: Option<Cancel>,
     /// Waiting for the window to show them.
     notices: Vec<Notice>,
     saving: Task<()>,
@@ -98,7 +101,11 @@ impl Workspace {
                     theme::apply(ThemeChoice::System, window, cx);
                 }
             }),
-            cx.on_app_quit(|this, _| this.finish_saving()),
+            cx.on_app_quit(|this, _| {
+                // Git cleans up what did not finish.
+                this.cloning.iter().for_each(Cancel::cancel);
+                this.finish_saving()
+            }),
         ];
         let (asker, heard) = Asker::new(program);
         Self::listen_to_questions(heard, window, cx);
@@ -119,6 +126,7 @@ impl Workspace {
             reading_recents: Task::ready(()),
             asker,
             askings: Askings::new(),
+            cloning: None,
             notices: problems.into_iter().map(|it| Notice::Problem(it.into())).collect(),
             saving: Task::ready(()),
             finding_photos: Vec::new(),
