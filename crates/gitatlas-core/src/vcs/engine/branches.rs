@@ -1,6 +1,9 @@
 //! Going to another branch, and making, renaming and deleting them.
 
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use super::{
     super::git::{Change, ChangeKind, GitError, Repository},
@@ -76,12 +79,25 @@ impl Changes {
             differ = compare("--diff-filter=MDT")?;
             come = compare("--diff-filter=A")?;
         }
-        let is_there = |file: &PathBuf| repository.root().join(file).symlink_metadata().is_ok();
         // Also the ones that Git ignores: it would write over them without a word.
-        let unknown_in_the_way: Vec<_> =
-            come.iter().filter(|it| !known.contains(*it) && is_there(it)).cloned().collect();
-        let mut in_the_way: Vec<_> =
-            differ.into_iter().chain(come).filter(|it| known.contains(it)).collect();
+        let mut unknown_in_the_way = BTreeSet::new();
+        for file in &come {
+            unknown_in_the_way.extend(in_the_place_of(repository, file)?);
+        }
+        if !unknown_in_the_way.is_empty() {
+            let clean: BTreeSet<_> = repository.paths(["ls-files", "-z"])?.into_iter().collect();
+            unknown_in_the_way.retain(|it| !clean.contains(it) && !known.contains(it));
+        }
+        let unknown_in_the_way: Vec<_> = unknown_in_the_way.into_iter().collect();
+        // One of the two may be a folder where the other has a file.
+        let (differ, come) = (BTreeSet::from_iter(differ), BTreeSet::from_iter(come));
+        let is_in_the_way = |it: &&PathBuf| {
+            let inside = come.range::<PathBuf, _>(*it..).next();
+            differ.contains(*it)
+                || it.ancestors().any(|folder| come.contains(folder))
+                || inside.is_some_and(|new| new.starts_with(it))
+        };
+        let mut in_the_way: Vec<_> = known.iter().filter(is_in_the_way).cloned().collect();
         in_the_way.extend(unknown_in_the_way.iter().cloned());
         let known = known.into_iter().collect();
         Ok(Self { known, new: paths(&new), in_the_way, unknown_in_the_way })
@@ -126,6 +142,7 @@ impl Engine {
                 let arguments = ["-b", name, "--no-track", from].map(str::to_owned);
                 self.travel(label, from, carry, &arguments)
             }
+            (None, false) if self.repository().head()?.is_none() => Err(GitError::NoCommits),
             (from, false) => self.perform(label, &[], |runner| {
                 let from = from.unwrap_or("HEAD");
                 runner.run(["branch", "--no-track", name, from]).map(|_| ())
@@ -221,6 +238,26 @@ impl Engine {
             }
             _ => self.perform_moving(label, &[], checkout),
         }
+    }
+}
+
+/// What there is where this file has to come: a file with the same name, one where it needs a folder,
+/// or the ones that Git does not know in a folder with its name.
+fn in_the_place_of(repository: &Repository, file: &Path) -> Result<Vec<PathBuf>, GitError> {
+    let about = |path: &Path| repository.root().join(path).symlink_metadata();
+    let folders = file.ancestors().skip(1).filter(|folder| !folder.as_os_str().is_empty());
+    for folder in folders {
+        if about(folder).is_ok_and(|it| !it.is_dir()) {
+            return Ok(vec![folder.to_path_buf()]);
+        }
+    }
+    match about(file) {
+        Ok(it) if it.is_dir() => {
+            let arguments = ["ls-files", "--others", "-z", "--"].map(Path::new);
+            repository.paths(arguments.into_iter().chain([file]))
+        }
+        Ok(_) => Ok(vec![file.to_path_buf()]),
+        Err(_) => Ok(Vec::new()),
     }
 }
 
