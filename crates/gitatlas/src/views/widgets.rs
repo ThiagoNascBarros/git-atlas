@@ -53,7 +53,7 @@ pub fn tool(
     shows_label: bool,
 ) -> IconButton {
     let label = label.into();
-    let button = IconButton::new(id, icon).style(|button| {
+    let button = IconButton::new(id, icon).moving().style(|button| {
         let button = button.ghost().h(ui(28.)).px(ui(8.)).rounded(px(6.));
         let button = button.accessibility_label(label.clone());
         if shows_label { button } else { button.tooltip(label.clone()) }
@@ -70,7 +70,7 @@ pub fn changing_tool(
     keys: &str,
     shows_label: bool,
 ) -> IconButton {
-    let button = IconButton::new(id, icon).style(|button| {
+    let button = IconButton::new(id, icon).moving().style(|button| {
         let button = button.ghost().h(ui(28.)).px(ui(8.)).rounded(px(6.));
         button.tooltip(format!("{about} ({keys})")).accessibility_label(about)
     });

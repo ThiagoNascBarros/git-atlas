@@ -9,6 +9,12 @@
 - A menu with the right button on every branch, tag, stash and commit, and on the local changes (Atlas-022)
 - Says what is only in this computer, what is only on the remote and how far apart the two are, in the panel, in the
   graph and in the status bar (Atlas-022)
+- A new commit panel: only what was not committed yet, the size of the title and of the description always in sight and
+  with a limit, the types of Conventional Commits explained, and what is needed now and then in a menu of tools
+  (Atlas-078)
+- The message of a commit in its own box, with who helped beside the author and the rest under "Mais detalhes", and
+  always a way back to what was not committed (Atlas-078)
+- Icons only move in the toolbar (Atlas-078)
 
 ## 0.3.0 - 2026-12-28
 

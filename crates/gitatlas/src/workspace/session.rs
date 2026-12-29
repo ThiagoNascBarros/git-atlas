@@ -24,7 +24,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString
 
 pub use self::branches::Trip;
 use crate::views::repository::{
-    RepositoryView, SideTab,
+    RepositoryView, Side,
     details::{DetailsEvent, DetailsView},
     diff::{DiffContent, DiffPanelEvent, DiffView},
     files::{FilesView, SectionKind},
@@ -305,11 +305,11 @@ impl RepositorySession {
         self.update_search_status(cx);
         let hash = match selection {
             Selection::Local => {
-                return self.view.update(cx, |it, cx| it.show_side(SideTab::Changes, cx));
+                return self.view.update(cx, |it, cx| it.show_side(Side::Changes, cx));
             }
             Selection::Commit(hash) => hash.clone(),
         };
-        self.view.update(cx, |it, cx| it.show_side(SideTab::Commit, cx));
+        self.view.update(cx, |it, cx| it.show_side(Side::Commit, cx));
         let repository = self.repository.clone();
         let details = cx.background_spawn(async move { repository.commit_details(&hash) });
         // The last one stays on screen until this one arrives.
