@@ -8,6 +8,7 @@ mod branches;
 mod commit;
 mod commits;
 mod common;
+mod compare;
 mod conflicts;
 mod details;
 mod diff;

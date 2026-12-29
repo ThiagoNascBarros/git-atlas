@@ -19,7 +19,7 @@ use crate::{
         abort_form::{AbortForm, AbortFormEvent},
         branch_form::{RenameForm, RenameFormEvent},
         delete_form::{DeleteForm, DeleteFormEvent},
-        repository::menu::Request,
+        repository::{comparison::Sides, menu::Request},
         switch_form::{SwitchForm, SwitchFormEvent},
         widgets::toast,
     },
@@ -80,6 +80,12 @@ impl Workspace {
             Request::Reset(target, how) => Self::ask_reset(session, target, how, window, cx),
             Request::Drop { from, into, at } => {
                 Self::ask_dropped(session, from, into, at, window, cx);
+            }
+            Request::Compare { old, new } => {
+                session.update(cx, |it, cx| it.compare(Sides { old, new }, cx));
+            }
+            Request::CompareWith(from) => {
+                session.update(cx, |it, cx| it.compare_with(from, cx));
             }
             Request::Open(menu) => {
                 let view = session.read(cx).view().clone();

@@ -33,6 +33,8 @@
   asks first and can be undone (Atlas-025)
 - Makes tags, with or without a message, from any commit, the toolbar or Ctrl+Shift+T. Sends them to the server and
   deletes them here and there (Atlas-026)
+- Compares two branches, tags or commits, or a commit with the files as they are now: the commits that only one side has
+  and the files that are different, one click away from the lines (Atlas-027)
 
 ## 0.3.0 - 2026-12-28
 

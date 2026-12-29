@@ -103,6 +103,14 @@ pub enum Request {
     Revert(Vec<String>),
     /// Take the branch back to a commit.
     Reset(String, Reset),
+    /// Tell what is different between the two or, without the second, between the first and the files
+    /// as they are now.
+    Compare {
+        old: Origin,
+        new: Option<Origin>,
+    },
+    /// The same, with a commit that is still to be chosen.
+    CompareWith(Origin),
     /// Show this menu.
     Open(Menu),
     Stash(StashAction, String),
@@ -130,6 +138,24 @@ pub struct Origin {
     pub revision: String,
     /// As the user does.
     pub name: String,
+}
+
+impl Origin {
+    pub fn of_commit(hash: &str) -> Self {
+        let short = hash.get(..7).unwrap_or(hash);
+        Self { revision: hash.to_owned(), name: short.to_owned() }
+    }
+
+    fn of_place(place: &Place) -> Self {
+        match place {
+            Place::Commit(hash) => Self::of_commit(hash),
+            _ => Self { revision: place.reference(), name: place.full_name() },
+        }
+    }
+
+    fn of_branch(name: &str) -> Self {
+        Self::of_place(&Place::Branch(name.to_owned()))
+    }
 }
 
 /// The keys that do the same as an item.
@@ -238,6 +264,12 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
         (!others.is_empty()).then(|| item_that(AppIcon::Merge, label, Does::Open(None, others)))
     };
     let merges = |from: Place| merge(from.clone()).into_iter().chain(merge_in_other(from));
+    // What is here comes first, to show what the other one has more.
+    let compare = |new: Origin| {
+        let current = around.current.as_ref()?;
+        let request = Request::Compare { old: Origin::of_branch(current), new: Some(new) };
+        Some(item(AppIcon::Compare, format!("Comparar com {current}"), request))
+    };
     let send = |name: &String| {
         let to = |label: &str, remote: &String| {
             let request = Request::SendTag { remote: remote.clone(), name: name.clone() };
@@ -262,7 +294,8 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             vec![
                 others(vec![go.on(Shortcut::Switch)]),
                 merges(Place::Branch(name.clone()))
-                    // Not in itself.
+                    .chain(compare(Origin::of_branch(name)))
+                    // Not with itself.
                     .filter(|item| !*is_current || matches!(item.does, Does::Open(..)))
                     .collect(),
                 vec![
@@ -279,7 +312,8 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             let place = Place::Remote { remote: remote.clone(), name: name.clone() };
             let mut first =
                 vec![switch("Mudar para esta branch", place.clone()).on(Shortcut::Switch)];
-            first.extend(merges(place));
+            let origin = Origin::of_place(&place);
+            first.extend(merges(place).chain(compare(origin)));
             let label = format!("Excluir do {remote}");
             let delete = item(AppIcon::Delete, label, Request::DeleteRemote { remote, name });
             vec![
@@ -292,10 +326,13 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             ]
         }
         Target::Tag { name, hash } => vec![
-            vec![
+            [
                 switch("Mudar para este commit", Place::Commit(hash.clone())).on(Shortcut::Switch),
                 create("Criar branch daqui", format!("refs/tags/{name}"), name.clone()),
-            ],
+            ]
+            .into_iter()
+            .chain(compare(Origin { revision: format!("refs/tags/{name}"), name: name.clone() }))
+            .collect(),
             vec![send(name)].into_iter().flatten().chain([copy_name(name)]).collect(),
             vec![
                 item(AppIcon::Delete, "Excluir tag", Request::DeleteTag(name.clone()))
@@ -304,7 +341,6 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             ],
         ],
         Target::Commit(hash) => {
-            let short = hash.get(..7).unwrap_or(hash).to_owned();
             let is_head = around.head.as_ref() == Some(hash);
             let one = || vec![hash.clone()];
             // What is already the last one has nowhere to go.
@@ -329,12 +365,28 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             vec![
                 vec![
                     switch("Mudar para este commit", Place::Commit(hash.clone())),
-                    create("Criar branch aqui", hash.clone(), format!("commit {short}")),
+                    create(
+                        "Criar branch aqui",
+                        hash.clone(),
+                        format!("commit {}", Origin::of_commit(hash).name),
+                    ),
                     item(AppIcon::Tag, "Criar tag aqui", Request::CreateTag(Some(hash.clone())))
                         .on(Shortcut::CreateTag),
                 ],
                 apply.into_iter().chain(revert).chain(back).collect(),
-                vec![copy("Copiar hash", hash, "Hash copiado")],
+                vec![
+                    item(
+                        AppIcon::Compare,
+                        "Comparar com outro commit",
+                        Request::CompareWith(Origin::of_commit(hash)),
+                    ),
+                    item(
+                        AppIcon::Compare,
+                        "Comparar com os meus arquivos",
+                        Request::Compare { old: Origin::of_commit(hash), new: None },
+                    ),
+                    copy("Copiar hash", hash, "Hash copiado"),
+                ],
             ]
         }
         Target::Commits(hashes) => {
@@ -348,7 +400,16 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
                 ]
             });
             let copy = copy("Copiar hashes", &hashes.join("\n"), "Hashes copiados");
-            vec![on_branch.unwrap_or_default(), vec![copy]]
+            // From the oldest to the newest.
+            let compare = match hashes.as_slice() {
+                [new, old] => {
+                    let [old, new] = [old, new].map(|hash| Origin::of_commit(hash));
+                    let request = Request::Compare { old, new: Some(new) };
+                    Some(item(AppIcon::Compare, "Comparar os 2 commits", request))
+                }
+                _ => None,
+            };
+            vec![on_branch.unwrap_or_default(), compare.into_iter().chain([copy]).collect()]
         }
         Target::Stash(hash) => {
             let of = |action: StashAction| {
@@ -374,7 +435,12 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
     };
     if around.is_read_only {
         groups.iter_mut().for_each(|items| {
-            items.retain(|item| matches!(item.does, Does::Copy(..)));
+            items.retain(|item| {
+                matches!(
+                    item.does,
+                    Does::Copy(..) | Does::Ask(Request::Compare { .. } | Request::CompareWith(_))
+                )
+            });
         });
     }
     groups.retain(|items| !items.is_empty());
@@ -388,10 +454,13 @@ pub fn dropped(from: &Place, into: &str, preview: &MergePreview) -> Vec<Vec<Item
     let way = MergeWay::OnlyForward;
     let forward = Request::Join(Joining { from: from.clone(), into: into.to_owned(), way });
     let forward = item(AppIcon::ArrowRight, format!("Avançar {into} até {name}"), forward);
+    let (old, new) = (Origin::of_branch(into), Some(Origin::of_place(from)));
+    let compare = Request::Compare { old, new };
     vec![
         vec![
             item(AppIcon::Merge, format!("Mesclar {name} em {into}"), merge),
             Item { is_disabled: !preview.can_forward(), ..forward },
+            item(AppIcon::Compare, "Comparar as duas", compare),
         ],
         vec![item_that(AppIcon::Dismiss, "Não fazer nada", Does::Nothing)],
     ]
