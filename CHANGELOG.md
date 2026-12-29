@@ -23,6 +23,9 @@
   fetch can forget the branches that left the server (Atlas-032)
 - Looks for news in the servers every 5 or 15 minutes, or never. It never asks for a password, gives way to what the
   user asks for and stops when the server refuses it (Atlas-033)
+- Accounts of GitHub, GitLab and Bitbucket by SSH: creates the key, helps to send the public part, shows what changes in
+  `~/.ssh/config` and keeps a copy of it, and tests the connection. The key can be changed and the account disconnected.
+  The private key never leaves the computer (Atlas-076)
 
 ## 0.3.0 - 2026-12-28
 

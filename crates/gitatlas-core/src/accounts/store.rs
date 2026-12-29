@@ -12,8 +12,6 @@ pub struct Account {
     pub place: Place,
     /// The private key.
     pub key: PathBuf,
-    /// Made by GitAtlas, and used only here.
-    pub is_own_key: bool,
     /// Who the server says it is. Not all of them do.
     pub person: Option<String>,
     /// The addresses with `https://` go through SSH.
@@ -66,7 +64,6 @@ mod tests {
         let account = |place: Place, person: &str| Account {
             place,
             key: "/casa/.ssh/x".into(),
-            is_own_key: true,
             person: Some(person.to_owned()),
             swaps_https: false,
         };

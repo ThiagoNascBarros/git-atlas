@@ -59,7 +59,7 @@ impl RepositorySession {
     }
 
     /// The server took something from the user, so it may also take this.
-    pub(super) fn trust_server_again(&mut self, cx: &mut Context<Self>) {
+    pub fn trust_server_again(&mut self, cx: &mut Context<Self>) {
         (self.auto_fetching.is_refused, self.auto_fetching.failed) = (false, None);
         self.view.update(cx, |view, cx| view.set_auto_fetch_problem(None, cx));
     }
@@ -76,11 +76,13 @@ impl RepositorySession {
         let cancel = Cancel::default();
         let (engine, line) = (self.engine.clone(), auto.line.clone());
         let (sender, receiver) = async_channel::bounded(1);
+        // Without anyone to ask, what needs another password fails.
+        let askpass = self.asker.quiet_askpass();
         let started = thread::Builder::new().name("auto-fetch".into()).spawn({
             let cancel = cancel.clone();
             move || {
-                // Without anyone to ask, what needs a password fails.
-                let network = Network::new(cancel, |_| {});
+                let mut network = Network::new(cancel, |_| {});
+                network.askpass = askpass;
                 let done = {
                     let _line = line.lock().unwrap_or_else(PoisonError::into_inner);
                     engine.fetch_quietly(&network, age)

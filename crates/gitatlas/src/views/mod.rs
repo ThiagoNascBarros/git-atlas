@@ -1,5 +1,6 @@
 //! Screens: show the data they receive and emit events.
 
+pub mod accounts;
 pub mod avatar;
 pub mod branch_form;
 pub mod clone_form;

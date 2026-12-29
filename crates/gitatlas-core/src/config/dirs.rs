@@ -75,6 +75,11 @@ impl AppDirs {
         self.cache.join("photos")
     }
 
+    /// The accounts that were connected. Neither keys nor passwords are in it.
+    pub fn accounts_file(&self) -> PathBuf {
+        self.state.join("accounts.json")
+    }
+
     pub fn recent_file(&self) -> PathBuf {
         self.state.join("recent.json")
     }

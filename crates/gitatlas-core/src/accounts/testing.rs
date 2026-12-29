@@ -17,17 +17,26 @@ case "$1" in
 esac
 "#;
 
-pub fn program(file: &Path, text: &str) {
+fn write(file: &Path, text: &str) {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // Replaced instead of written over, as the one before may be running.
+    fs::remove_file(file).ok();
     fs::write(file, text).unwrap();
     fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// A computer whose home is this folder. `ssh` is a shell script.
-pub fn computer(home: &Path, ssh: &str) -> Computer {
+/// Makes `ssh` be this shell script.
+pub fn ssh(home: &Path, script: &str) {
+    write(&home.join("programs/ssh"), &format!("#!/bin/sh\n{script}\n"));
+}
+
+/// The computer whose home is this folder. No server lets it in until [`ssh`] says so.
+pub fn computer(home: &Path) -> Computer {
     let programs = home.join("programs");
     let (vault, server) = (programs.join("secret-tool"), programs.join("ssh"));
-    program(&vault, VAULT);
-    program(&server, &format!("#!/bin/sh\n{ssh}\n"));
+    if !vault.exists() {
+        write(&vault, VAULT);
+        ssh(home, "echo 'Permission denied (publickey).' >&2; exit 255");
+    }
     Computer::new(home).with_programs(server, vault)
 }

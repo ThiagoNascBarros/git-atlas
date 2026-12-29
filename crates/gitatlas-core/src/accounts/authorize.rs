@@ -18,7 +18,7 @@ const GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 const MOST_BYTES: u64 = 256 * 1024;
 
 /// Where to ask for the permission.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Authorizer {
     client_id: String,
     device: String,
@@ -26,7 +26,6 @@ pub struct Authorizer {
     keys: String,
     /// The least that lets a key in.
     scope: &'static str,
-    agent: ureq::Agent,
 }
 
 /// What the user types in the browser.
@@ -88,7 +87,7 @@ struct Answer {
 
 impl Authorizer {
     /// `None` when the user has to paste the key.
-    pub fn of(site: Site) -> Option<Self> {
+    pub(super) fn of(site: Site) -> Option<Self> {
         match site {
             Site::GitHub => {
                 Some(Self::github(GITHUB?, "https://github.com", "https://api.github.com"))
@@ -106,7 +105,6 @@ impl Authorizer {
             token: format!("{web}/login/oauth/access_token"),
             keys: format!("{api}/user/keys"),
             scope: "write:public_key",
-            agent: agent(),
         }
     }
 
@@ -118,7 +116,6 @@ impl Authorizer {
             keys: format!("{web}/api/v4/user/keys"),
             // There is none only for keys.
             scope: "api",
-            agent: agent(),
         }
     }
 
@@ -164,14 +161,13 @@ impl Authorizer {
         token: Option<&Token>,
         body: &Value,
     ) -> Result<(u16, String), AccountError> {
-        let mut request = self.agent.post(address);
+        let mut request = agent().post(address);
         request = request.header("Accept", "application/json");
         request = request.header("Content-Type", "application/json");
         if let Some(Token(token)) = token {
             request = request.header("Authorization", format!("Bearer {token}"));
         }
-        let mut response =
-            request.send(body.to_string()).map_err(|_| AccountError::Unreachable)?;
+        let mut response = request.send(body.to_string()).map_err(|_| AccountError::Unreachable)?;
         let text = response.body_mut().with_config().limit(MOST_BYTES).read_to_string();
         Ok((response.status().as_u16(), text.map_err(|_| AccountError::Unreachable)?))
     }

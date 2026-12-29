@@ -1,5 +1,6 @@
 //! Wiring: carries screen events to the backend and its answers back.
 
+mod accounts;
 mod branches;
 mod create;
 mod notice;
@@ -17,6 +18,7 @@ mod templates;
 use std::cell::Cell;
 
 use gitatlas_core::{
+    accounts::{AccountStore, Computer},
     config::{AppDirs, Layout, RecentStore, Settings, Startup, ThemeChoice},
     vcs::{
         engine::Direction,
@@ -32,6 +34,7 @@ use gpui_kit::{
 };
 
 use self::{
+    accounts::Connecting,
     notice::Notice,
     questions::{Asker, Askings},
     session::RepositorySession,
@@ -77,6 +80,10 @@ pub struct Workspace {
     /// For what talks to a server.
     asker: Asker,
     askings: Askings,
+    /// The SSH of the user.
+    computer: Computer,
+    accounts: AccountStore,
+    connecting: Option<Connecting>,
     /// Stops the clone that is running.
     cloning: Option<Cancel>,
     /// Waiting for the window to show them.
@@ -88,7 +95,8 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(startup: Startup, git: Git, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let Startup { dirs, settings, layout, session, program, open, problems } = startup;
+        let Startup { dirs, settings, layout, session, computer, program, open, problems } =
+            startup;
         theme::apply(settings.theme, window, cx);
         cx.set_reduce_motion(settings.reduce_motion);
         let git = settings.git_program.as_ref().map_or(git, Git::new);
@@ -108,10 +116,11 @@ impl Workspace {
                 this.finish_saving()
             }),
         ];
-        let (asker, heard) = Asker::new(program);
+        let (asker, heard) = Asker::new(program, computer.vault.clone());
         Self::listen_to_questions(heard, window, cx);
         let mut this = Self {
             recents: RecentStore::new(dirs.recent_file()),
+            accounts: AccountStore::new(dirs.accounts_file()),
             dirs,
             settings,
             layout,
@@ -127,6 +136,8 @@ impl Workspace {
             reading_recents: Task::ready(()),
             asker,
             askings: Askings::new(),
+            computer,
+            connecting: None,
             cloning: None,
             notices: problems.into_iter().map(|it| Notice::Problem(it.into())).collect(),
             saving: Task::ready(()),

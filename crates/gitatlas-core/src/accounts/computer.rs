@@ -6,7 +6,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use super::{AccountError, Place, Vault, ssh_config};
+use super::{AccountError, Authorizer, Place, Site, Vault, ssh_config};
 use crate::{
     support::fs::write_atomic,
     vcs::git::{Askpass, Git, GitError, Network, Request, explain},
@@ -24,6 +24,7 @@ pub struct Computer {
     home: PathBuf,
     ssh: PathBuf,
     pub vault: Vault,
+    authorizers: Vec<(Site, Authorizer)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,12 +48,36 @@ fn public_of(key: &Path) -> PathBuf {
 
 impl Computer {
     pub fn new(home: &Path) -> Self {
-        Self { home: home.to_owned(), ssh: "ssh".into(), vault: Vault::new("secret-tool") }
+        let authorizer = |site| Some((site, Authorizer::of(site)?));
+        Self {
+            home: home.to_owned(),
+            ssh: "ssh".into(),
+            vault: Vault::new("secret-tool"),
+            authorizers: Site::ALL.into_iter().filter_map(authorizer).collect(),
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn with_programs(self, ssh: PathBuf, vault: PathBuf) -> Self {
         Self { ssh, vault: Vault::new(vault), ..self }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_authorizer(mut self, site: Site, authorizer: Authorizer) -> Self {
+        self.authorizers = vec![(site, authorizer)];
+        self
+    }
+
+    /// Who can send a key to the account of the user there. `None` when they have to paste it.
+    pub fn authorizer(&self, place: &Place) -> Option<&Authorizer> {
+        let (_, authorizer) = self.authorizers.iter().find(|it| Some(it.0) == place.site())?;
+        Some(authorizer)
+    }
+
+    /// Made by GitAtlas.
+    pub fn is_own(&self, key: &Path) -> bool {
+        let name = key.file_name().unwrap_or_default().to_string_lossy();
+        key.parent() == Some(&self.folder()) && name.starts_with("gitatlas_")
     }
 
     fn folder(&self) -> PathBuf {
@@ -293,7 +318,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
     use super::{
-        super::{Site, testing::computer},
+        super::testing::{computer, ssh},
         *,
     };
 
@@ -304,7 +329,7 @@ mod tests {
     #[test]
     fn creates_a_key_for_each_site_without_taking_the_place_of_another() {
         let home = tempfile::tempdir().unwrap();
-        let computer = computer(home.path(), "");
+        let computer = computer(home.path());
         let place = Place::from(Site::GitHub);
         let create = || computer.create_key(&place, None, Network::silent()).unwrap();
         let first = create();
@@ -312,6 +337,7 @@ mod tests {
         assert!(first.public.starts_with("ssh-ed25519 ") && first.public.contains(" gitatlas@"));
         assert_eq!((mode(&home.path().join(".ssh")), mode(&first.path)), (0o700, 0o600));
         assert_eq!(computer.short(&first.path), "~/.ssh/gitatlas_github");
+        assert!(computer.is_own(&first.path) && !computer.is_own(&home.path().join(".ssh/id_rsa")));
 
         let second = create();
         assert_eq!(second.path, home.path().join(".ssh/gitatlas_github_2"));
@@ -326,7 +352,7 @@ mod tests {
     #[test]
     fn suggests_the_key_that_fits_best() {
         let home = tempfile::tempdir().unwrap();
-        let computer = computer(home.path(), "");
+        let computer = computer(home.path());
         let place = Place::from(Site::GitLab);
         assert!(computer.keys(&place).is_empty());
         let folder = home.path().join(".ssh");
@@ -351,14 +377,15 @@ mod tests {
     #[test]
     fn the_configuration_of_the_user_is_kept_in_a_copy() {
         let home = tempfile::tempdir().unwrap();
-        let computer = computer(home.path(), "");
+        let computer = computer(home.path());
         let (place, key) = (Place::from(Site::Bitbucket), home.path().join(".ssh/x"));
         let config = home.path().join(".ssh/config");
         assert_eq!(computer.configure(&place, &key).unwrap(), None);
         assert_eq!(mode(&config), 0o600);
         // SSH understands it.
-        let ssh = Command::new("ssh").arg("-G").arg("-F").arg(&config).arg("bitbucket.org").output();
-        let understood = String::from_utf8(ssh.unwrap().stdout).unwrap();
+        let read =
+            Command::new("ssh").arg("-G").arg("-F").arg(&config).arg("bitbucket.org").output();
+        let understood = String::from_utf8(read.unwrap().stdout).unwrap();
         for line in ["user git", "hostname ssh.bitbucket.org", "identitiesonly yes"] {
             assert!(understood.lines().any(|it| it == line), "{line}");
         }
@@ -383,7 +410,7 @@ mod tests {
     #[test]
     fn addresses_with_https_can_go_through_ssh() {
         let home = tempfile::tempdir().unwrap();
-        let (computer, git) = (computer(home.path(), ""), Git::default());
+        let (computer, git) = (computer(home.path()), Git::default());
         let place = Place::from(Site::Bitbucket);
         let file = home.path().join(".gitconfig");
         let mine = "[url \"git@ssh.bitbucket.org:\"]\n\tinsteadOf = bb:\n";
@@ -402,7 +429,9 @@ mod tests {
     fn tells_who_the_server_says_it_is() {
         let test = |script: &str| {
             let home = tempfile::tempdir().unwrap();
-            computer(home.path(), script).test(&Site::GitHub.into(), &Network::silent())
+            let computer = computer(home.path());
+            ssh(home.path(), script);
+            computer.test(&Site::GitHub.into(), &Network::silent())
         };
         let github = "[ \"$4\" = git@github.com ] || exit 255\n\
                       echo \"Hi ana! You've successfully authenticated, but\" >&2; exit 1";
@@ -424,7 +453,7 @@ mod tests {
     #[test]
     fn the_vault_keeps_the_password_of_a_key() {
         let home = tempfile::tempdir().unwrap();
-        let vault = computer(home.path(), "").vault;
+        let vault = computer(home.path()).vault;
         let key = home.path().join(".ssh/x");
         assert_eq!(vault.find(&key), None);
         vault.keep(&key, "frase boa").unwrap();
@@ -432,6 +461,7 @@ mod tests {
         assert_eq!(vault.find(&home.path().join(".ssh/y")), None);
         vault.forget(&key);
         assert_eq!(vault.find(&key), None);
-        assert!(Vault::new("/nada/secret-tool").keep(&key, "x").is_err());
+        let nowhere = Vault::new("/nada/secret-tool");
+        assert!(vault.is_there() && !nowhere.is_there() && nowhere.keep(&key, "x").is_err());
     }
 }

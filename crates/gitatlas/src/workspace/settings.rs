@@ -10,6 +10,7 @@ use gpui_kit::{
 
 use super::{Workspace, tabs::Content};
 use crate::views::{
+    accounts::AccountsView,
     settings::{SettingsEvent, SettingsView},
     widgets::toast,
 };
@@ -20,15 +21,19 @@ impl Workspace {
             return;
         }
         let (settings, git) = (self.settings.clone(), self.describe_git());
-        let view = cx.new(|_| SettingsView::new(settings, git));
+        let accounts = cx.new(|_| AccountsView::new(self.computer.clone()));
+        cx.subscribe_in(&accounts, window, Self::on_accounts).detach();
+        let view = cx.new(|_| SettingsView::new(settings, git, accounts));
         cx.subscribe_in(&view, window, Self::on_settings).detach();
         self.settings_view = Some(view);
+        self.read_accounts(cx);
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
 
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_view = None;
+        self.connecting = None;
         cx.notify();
     }
 

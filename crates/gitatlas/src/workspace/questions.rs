@@ -5,7 +5,7 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -14,6 +14,7 @@ use std::{
 };
 
 use async_channel::{Receiver, Sender};
+use gitatlas_core::accounts::{Vault, is_published};
 use gitatlas_core::vcs::git::{Askpass, Cancel, Question, Reply, Request};
 use gpui_kit::{
     AppContext as _, Context, Entity, ParentElement as _, SharedString, Window,
@@ -33,6 +34,7 @@ const TOUCH: Duration = Duration::from_millis(300);
 #[derive(Clone)]
 pub struct Asker {
     program: Option<PathBuf>,
+    vault: Vault,
     sender: Sender<Heard>,
     last: Arc<AtomicU64>,
 }
@@ -65,9 +67,31 @@ impl Drop for Line {
 }
 
 impl Asker {
-    pub(super) fn new(program: Option<PathBuf>) -> (Self, Receiver<Heard>) {
+    pub(super) fn new(program: Option<PathBuf>, vault: Vault) -> (Self, Receiver<Heard>) {
         let (sender, receiver) = async_channel::unbounded();
-        (Self { program, sender, last: Arc::default() }, receiver)
+        (Self { program, vault, sender, last: Arc::default() }, receiver)
+    }
+
+    pub(super) fn can_ask(&self) -> bool {
+        self.program.is_some()
+    }
+
+    /// The executable that takes the questions to the window.
+    pub(super) fn program(&self) -> Option<PathBuf> {
+        self.program.clone()
+    }
+
+    /// For what nobody asked for: only the passwords of keys that are in the vault are answered.
+    pub fn quiet_askpass(&self) -> Option<Askpass> {
+        let vault = self.vault.clone();
+        let answer = move |Request { question, reply }| {
+            if let Question::Passphrase { key } = &question
+                && let Some(password) = vault.find(Path::new(key))
+            {
+                reply.send(&password);
+            }
+        };
+        Askpass::start(self.program.clone()?, answer).map(Askpass::quiet).ok()
     }
 
     /// `None` when there is no way to ask. Refusing to answer cancels the operation.
@@ -166,6 +190,12 @@ impl Workspace {
         }
         let (question, reply) = loop {
             let Some(Request { question, reply }) = asking.waiting.pop_front() else { return };
+            if let Question::Trust { host, fingerprint, .. } = &question
+                && is_published(host, fingerprint)
+            {
+                reply.send("yes");
+                continue;
+            }
             match asking.typed.as_ref().and_then(|typed| typed.answer(&question)) {
                 Some(answer) => reply.send(answer),
                 None => break (question, reply),
@@ -178,13 +208,30 @@ impl Workspace {
         };
         let (git, operation) = (self.git.clone(), asking.operation.clone());
         asking.shown = Some(Shown { question: question.clone(), reply, dialog: None });
-        let keeper = cx.background_spawn({
-            let operation = operation.clone();
-            async move { git.keeper(&operation.folder, &url).filter(|_| url.starts_with("http")) }
+        let known = cx.background_spawn({
+            let (operation, vault) = (operation.clone(), self.asker.vault.clone());
+            let key = match &question {
+                // The one in the vault may be the one that was not right.
+                Question::Passphrase { key } if !is_again => Some(PathBuf::from(key)),
+                _ => None,
+            };
+            async move {
+                let password = key.and_then(|key| vault.find(&key));
+                let keeper = git.keeper(&operation.folder, &url);
+                (password, keeper.filter(|_| url.starts_with("http")))
+            }
         });
         cx.spawn_in(window, async move |this, cx| {
-            let keeper = keeper.await;
+            let (password, keeper) = known.await;
             this.update_in(cx, |this, window, cx| {
+                if let Some(password) = password {
+                    let shown = this.close_shown(id, window, cx);
+                    if let (Some(shown), Some(asking)) = (shown, this.askings.get_mut(&id)) {
+                        shown.reply.send(&password);
+                        asking.answered = Some(question);
+                    }
+                    return this.ask_next(id, window, cx);
+                }
                 let asking = this.askings.get_mut(&id);
                 // It may be over by now.
                 let Some(shown) = asking.and_then(|it| it.shown.as_mut()) else { return };
@@ -273,6 +320,12 @@ impl Workspace {
             QuestionEvent::Cancel => {
                 asking.operation.cancel.cancel();
                 asking.waiting.clear();
+            }
+            QuestionEvent::UseSsh(place) => {
+                asking.operation.cancel.cancel();
+                asking.waiting.clear();
+                self.enter_account(place, true, window, cx);
+                return;
             }
             QuestionEvent::Trust => reply.send("yes"),
             QuestionEvent::Answer(answer) => {

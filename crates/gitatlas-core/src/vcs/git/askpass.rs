@@ -177,6 +177,7 @@ pub struct Askpass {
     program: PathBuf,
     socket: PathBuf,
     open: Arc<Mutex<Open>>,
+    is_quiet: bool,
     /// Only this user can enter it.
     _dir: tempfile::TempDir,
 }
@@ -205,7 +206,13 @@ impl Askpass {
                 }
             }
         })?;
-        Ok(Self { program, socket, open, _dir: dir })
+        Ok(Self { program, socket, open, is_quiet: false, _dir: dir })
+    }
+
+    /// Nobody is there to answer: the programs that would open a window of their own must not.
+    pub fn quiet(mut self) -> Self {
+        self.is_quiet = true;
+        self
     }
 
     /// Makes Git and SSH ask here.
@@ -215,6 +222,9 @@ impl Askpass {
             .env("SSH_ASKPASS", &self.program)
             // Even with a terminal, which would be the one the app was started from.
             .env("SSH_ASKPASS_REQUIRE", "force");
+        if self.is_quiet {
+            git.env("GCM_INTERACTIVE", "never");
+        }
         if env::var_os("DISPLAY").is_none() {
             // OpenSSH before 8.4 only asks this way with a display.
             git.env("DISPLAY", ":0");

@@ -24,6 +24,11 @@ impl Vault {
         Self { program: program.into() }
     }
 
+    pub fn is_there(&self) -> bool {
+        // It only tells how it is used.
+        Command::new(&self.program).stdin(Stdio::null()).output().is_ok()
+    }
+
     /// Keeps the password of this key. Blocks: the system may ask to unlock it.
     pub fn keep(&self, key: &Path, password: &str) -> io::Result<()> {
         let mut child = Command::new(&self.program)
