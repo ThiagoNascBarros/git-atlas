@@ -39,6 +39,17 @@ pub struct Ui {
     dir: tempfile::TempDir,
 }
 
+/// What still runs in the window would go on watching its repositories until all the tests end, and
+/// the system only lets a program watch so many.
+impl Drop for Ui {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.workspace.clone().update(&mut self.cx, |workspace, cx| workspace.close_all(cx));
+            self.cx.run_until_parked();
+        }
+    }
+}
+
 #[allow(dead_code, reason = "helpers for the tests to come")]
 impl Ui {
     pub fn new() -> Self {
@@ -61,8 +72,8 @@ impl Ui {
     /// Closes the window and opens another, as if the app had been closed and opened again.
     pub fn reopen(mut self) -> Self {
         self.settle();
-        let Self { cx, dir, .. } = self;
-        drop(cx);
+        let dir = std::mem::replace(&mut self.dir, tempfile::tempdir().unwrap());
+        drop(self);
         Self::open(dir, Git::default(), WIDTH)
     }
 
