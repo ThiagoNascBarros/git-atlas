@@ -165,6 +165,18 @@ eval "$command"
 "#;
 
 #[test]
+fn sending_a_tag_also_asks() {
+    let World { mut ui, title, _ana, _server } = with_password(None);
+    _ana.git(&["tag", "v1"]);
+    ui.wait_until("a tag aparecer", |ui| ui.shows("v1"));
+    ui.right_click("v1");
+    ui.click("Enviar tag");
+    ui.wait_until("pedir a senha", |ui| ui.shows(&title));
+    ui.press("escape");
+    ui.wait_until("parar", |ui| !ui.shows(&title));
+}
+
+#[test]
 fn ssh_asks_about_the_server_and_the_key() {
     let ana = Sandbox::new();
     ana.commit("a.txt", "um\n", "Início");

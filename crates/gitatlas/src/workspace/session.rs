@@ -1,9 +1,14 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
 mod branches;
+mod commits;
+mod conflicts;
+mod halfway;
 mod look;
+mod merge;
 mod network;
 mod operations;
+mod tags;
 
 use std::{
     path::PathBuf,
@@ -23,14 +28,16 @@ use gitatlas_core::{
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, Window};
 
-pub use self::branches::Trip;
+pub use self::{branches::Trip, tags::NewTag};
 use self::{
+    conflicts::Drafts,
     look::{HistoryOf, News, look},
     network::Running,
 };
 use super::questions::Asker;
 use crate::views::repository::{
-    RepositoryView, SideTab,
+    RepositoryEvent, RepositoryView, Side,
+    conflicts::ConflictsView,
     details::{DetailsEvent, DetailsView},
     diff::{DiffContent, DiffPanelEvent, DiffView},
     files::{FilesView, SectionKind},
@@ -74,6 +81,9 @@ pub struct RepositorySession {
     history: Entity<HistoryView>,
     details: Entity<DetailsView>,
     diff: Entity<DiffView>,
+    conflicts: Entity<ConflictsView>,
+    /// What was solved in part, to be kept as it is made.
+    drafts: Drafts,
     search: Entity<SearchView>,
     /// How many times it looked at the repository, and which of them is on screen: a slow look must
     /// not land over a newer one.
@@ -90,6 +100,8 @@ pub struct RepositorySession {
     reading: Task<()>,
     reading_details: Task<()>,
     reading_diff: Task<()>,
+    reading_conflict: Task<()>,
+    reading_notes: Task<()>,
     reading_ways_back: Task<()>,
     /// Dropping it stops the search.
     searching: Task<()>,
@@ -141,16 +153,30 @@ impl RepositorySession {
         cx.subscribe(&commit_box, Self::on_commit_event).detach();
         let diff = view.read(cx).diff().clone();
         cx.subscribe(&diff, Self::on_diff_event).detach();
+        let conflicts = view.read(cx).conflicts().clone();
+        cx.subscribe(&conflicts, Self::on_conflicts_event).detach();
+        cx.subscribe(&view, |this, _, event, cx| match event {
+            RepositoryEvent::Resolve => this.resolve(cx),
+            RepositoryEvent::LeaveConflicts => this.leave_conflicts(cx),
+            RepositoryEvent::Continue => this.continue_operation(cx),
+            RepositoryEvent::Skip => this.skip_step(cx),
+            // For who has the window.
+            _ => {}
+        })
+        .detach();
         let search = view.read(cx).search().clone();
         cx.subscribe_in(&search, window, Self::on_search).detach();
+        let engine = Arc::new(engine);
         let mut this = Self {
-            engine: Arc::new(engine),
+            drafts: Drafts::new(engine.clone(), cx),
+            engine,
             asker,
             repository,
             view,
             history,
             details,
             diff,
+            conflicts,
             search,
             looks: 0,
             shown_status: 0,
@@ -162,6 +188,8 @@ impl RepositorySession {
             reading: Task::ready(()),
             reading_details: Task::ready(()),
             reading_diff: Task::ready(()),
+            reading_conflict: Task::ready(()),
+            reading_notes: Task::ready(()),
             reading_ways_back: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,
@@ -296,11 +324,11 @@ impl RepositorySession {
         self.update_search_status(cx);
         let hash = match selection {
             Selection::Local => {
-                return self.view.update(cx, |it, cx| it.show_side(SideTab::Changes, cx));
+                return self.view.update(cx, |it, cx| it.show_side(Side::Changes, cx));
             }
             Selection::Commit(hash) => hash.clone(),
         };
-        self.view.update(cx, |it, cx| it.show_side(SideTab::Commit, cx));
+        self.view.update(cx, |it, cx| it.show_side(Side::Commit, cx));
         let repository = self.repository.clone();
         let details = cx.background_spawn(async move { repository.commit_details(&hash) });
         // The last one stays on screen until this one arrives.
@@ -477,10 +505,15 @@ impl RepositorySession {
     fn show_news(&mut self, look: usize, news: News, cx: &mut Context<Self>) {
         if let Some(status) = news.status.filter(|_| look > self.shown_status) {
             self.shown_status = look;
-            if status != *self.view.read(cx).status() {
+            let shown = self.view.read(cx).status();
+            if status != *shown {
+                if status.operation != shown.operation {
+                    self.conflicts.update(cx, |it, _| it.forget_notes());
+                }
                 self.view.update(cx, |view, cx| view.set_status(status, cx));
             }
             self.refresh_diff(cx);
+            self.refresh_conflicts(cx);
         }
         if let Some((last_fetch, pull)) = news.server {
             self.view.update(cx, |view, cx| view.set_server(last_fetch, pull, cx));

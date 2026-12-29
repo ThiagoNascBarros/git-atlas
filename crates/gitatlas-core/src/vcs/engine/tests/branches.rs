@@ -243,4 +243,5 @@ fn deletes_a_branch_of_the_server() {
     let references = bench.sandbox.repository.references().unwrap();
     assert!(references.remote.iter().all(|branch| branch.name != "outra"));
     assert!(references.local.iter().any(|it| it.name == "outra" && it.upstream_gone));
+    bench.engine.delete_remote_branch(&Network::silent(), "origin", "outra").unwrap();
 }

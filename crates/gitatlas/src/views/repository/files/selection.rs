@@ -12,7 +12,7 @@ use super::{Section, SectionKind};
 
 /// What a click does to the ones that were already selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Reach {
+pub enum Reach {
     Alone,
     /// Joins or leaves the others.
     Toggle,

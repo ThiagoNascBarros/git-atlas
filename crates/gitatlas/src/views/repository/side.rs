@@ -1,43 +1,59 @@
 //! The panel on the right: what no commit has yet, or what the selected commit did.
 
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    component::{StyledExt as _, h_flex, v_flex},
+    component::{
+        ActiveTheme as _, Icon, StyledExt as _,
+        button::{Button, ButtonVariants as _},
+        h_flex,
+        menu::{DropdownMenu as _, PopupMenuItem},
+        v_flex,
+    },
     div,
     prelude::FluentBuilder as _,
     px,
 };
 
-use super::{RepositoryEvent, RepositoryView};
+use super::{RepositoryEvent, RepositoryView, history::Selection, menu::Request};
 use crate::{
+    actions,
     assets::AppIcon,
-    theme::{colors, ui},
+    theme::{colors, ui, ui_px},
     views::widgets::{card, empty, icon_button},
 };
 
+/// What the panel shows. It follows what is selected in the history.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SideTab {
+pub enum Side {
     #[default]
     Changes,
     Commit,
 }
 
-impl SideTab {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Changes => "Alterações",
-            Self::Commit => "Commit",
-        }
-    }
+/// Opens a menu with what is needed now and then, so that it does not take the place of the rest.
+pub(super) fn tools_button(id: &'static str, about: &'static str, cx: &App) -> Button {
+    let row = h_flex()
+        .gap(ui(6.))
+        .child(Icon::new(AppIcon::Wrench).size(ui(16.)))
+        .child("Ferramentas")
+        .child(Icon::new(AppIcon::ChevronDown).size(ui(12.)).text_color(colors(cx).secondary));
+    Button::new(id)
+        .ghost()
+        .flex_none()
+        .h(ui(28.))
+        .px(ui(8.))
+        .rounded(px(6.))
+        .accessibility_label(about)
+        .child(row)
 }
 
 impl RepositoryView {
-    pub fn side(&self) -> SideTab {
+    pub fn side(&self) -> Side {
         self.side
     }
 
-    pub fn show_side(&mut self, side: SideTab, cx: &mut Context<Self>) {
+    pub fn show_side(&mut self, side: Side, cx: &mut Context<Self>) {
         self.side = side;
         cx.notify();
     }
@@ -46,70 +62,151 @@ impl RepositoryView {
         self.change_layout(|layout| layout.files_as_tree = as_tree, cx);
     }
 
-    fn render_side_tab(&self, tab: SideTab, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let is_active = self.side == tab;
-        let colors = colors(cx);
-        div()
-            .id(tab.name())
-            .role(Role::Tab)
-            .aria_label(tab.name())
-            .aria_selected(is_active)
-            .tab_index(0)
-            .relative()
-            .h_full()
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .map(|it| match is_active {
-                true => it.font_semibold().child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(3.))
-                        .rounded_t(px(3.))
-                        .bg(colors.accent),
-                ),
-                false => it.text_color(colors.secondary).hover(|it| it.text_color(colors.text)),
-            })
-            .focus_visible(|it| it.text_color(colors.focus))
-            .on_click(cx.listener(move |this, _, _, cx| this.show_side(tab, cx)))
-            .child(tab.name())
-            .test_support()
+    /// From a commit to what no commit has yet.
+    fn show_changes(&mut self, cx: &mut Context<Self>) {
+        // The row of the history has them too, when there are any.
+        if self.history.read(cx).has_local_changes() {
+            self.history.update(cx, |it, cx| it.select(Selection::Local, cx));
+        }
+        self.show_side(Side::Changes, cx);
     }
 
-    pub(super) fn render_side(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let border = colors(cx).border;
+    fn render_changes_tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.weak_entity();
+        let can_put_away = self.can_put_away();
+        let can_discard = !self.status.changes.is_empty();
+        tools_button("changes-tools", "Ferramentas das alterações", cx).dropdown_menu(
+            move |menu, _, cx| {
+                let item = |icon: AppIcon, label: &'static str, event: RepositoryEvent| {
+                    let this = this.clone();
+                    PopupMenuItem::new(label).icon(icon).on_click(move |_, _, cx| {
+                        this.update(cx, |_, cx| cx.emit(event.clone())).ok();
+                    })
+                };
+                let ask = RepositoryEvent::Ask;
+                let put_away = item(AppIcon::Archive, "Guardar alterações", ask(Request::PutAway));
+                let ignore = item(
+                    AppIcon::DocumentSettings,
+                    "Editar o .gitignore",
+                    RepositoryEvent::EditIgnore,
+                );
+                let label = "Descartar tudo que não foi preparado";
+                let discard = item(AppIcon::Undo, label, ask(Request::DiscardAll)).danger();
+                menu.min_w(ui_px(300., cx))
+                    .item(put_away.action(Box::new(actions::PutAway)).disabled(!can_put_away))
+                    .item(ignore)
+                    .separator()
+                    .item(discard.disabled(!can_discard))
+            },
+        )
+    }
+
+    fn render_side_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let colors = colors(cx);
         let as_tree = self.layout.files_as_tree;
         let (icon, label) = match as_tree {
             true => (AppIcon::List, "Ver os arquivos em lista"),
             false => (AppIcon::Folder, "Ver os arquivos por pasta"),
         };
-        let tabs = h_flex()
-            .flex_none()
-            .h(ui(36.))
-            .px(ui(12.))
-            .gap(ui(24.))
-            .border_b_1()
-            .border_color(border)
-            .child(self.render_side_tab(SideTab::Changes, cx))
-            .child(self.render_side_tab(SideTab::Commit, cx))
-            .child(div().flex_1())
-            .when(self.side == SideTab::Changes && self.read_only.is_none(), |it| {
-                let icon = AppIcon::DocumentSettings;
-                it.child(
-                    icon_button("edit-ignore", icon, "Editar o .gitignore")
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::EditIgnore))),
+        let details = self.details.read(cx).details();
+        let details = details.filter(|_| self.side == Side::Commit);
+        let title = match (self.side, details) {
+            (Side::Changes, _) => "Alterações",
+            (Side::Commit, Some(details)) if details.is_stash => "Stash",
+            (Side::Commit, _) => "Commit",
+        };
+        let hash = details.map(|details| {
+            let copy = icon_button("copy-hash", AppIcon::Copy, "Copiar hash");
+            h_flex()
+                .gap(ui(2.))
+                .child(
+                    div()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_color(colors.secondary)
+                        .child(details.commit.short_hash().to_owned()),
                 )
+                .child(copy.on_click(cx.listener(|this, _, window, cx| {
+                    this.details.update(cx, |it, cx| it.copy_hash(window, cx));
+                })))
+        });
+        h_flex()
+            .flex_none()
+            .h(ui(40.))
+            .pl(ui(12.))
+            .pr(ui(6.))
+            .gap(ui(8.))
+            .border_b_1()
+            .border_color(colors.border)
+            .child(
+                div()
+                    .id("side-title")
+                    .role(Role::Heading)
+                    .aria_label(format!("Painel: {title}"))
+                    .font_semibold()
+                    .child(title)
+                    .test_support(),
+            )
+            .children(hash)
+            .when(self.side == Side::Changes, |it| {
+                let count = self.status.changed_files().to_string();
+                it.child(div().text_color(colors.secondary).child(count))
+            })
+            .child(div().flex_1())
+            .when(self.side == Side::Changes && self.read_only.is_none(), |it| {
+                it.child(self.render_changes_tools(cx))
             })
             .child(
                 icon_button("files-as-tree", icon, label)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_as_tree(!as_tree, cx))),
-            );
+            )
+    }
+
+    /// Under a commit, so that what was not committed is never out of sight.
+    fn render_pending(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let text = match self.status.changed_files() {
+            0 => "Nada fora de um commit".to_owned(),
+            1 => "1 arquivo ainda não commitado".to_owned(),
+            count => format!("{count} arquivos ainda não commitados"),
+        };
+        h_flex()
+            .flex_none()
+            .py(ui(6.))
+            .pl(ui(12.))
+            .pr(ui(6.))
+            .gap(ui(8.))
+            .border_t_1()
+            .border_color(colors(cx).border)
+            .child(
+                div()
+                    .id("pending")
+                    .role(Role::Status)
+                    .aria_label(text.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(text)
+                    .test_support(),
+            )
+            .child(
+                Button::new("show-changes")
+                    .ghost()
+                    .h(ui(28.))
+                    .label("Ver alterações")
+                    .accessibility_label("Ver alterações")
+                    .on_click(cx.listener(|this, _, _, cx| this.show_changes(cx))),
+            )
+    }
+
+    pub(super) fn render_side(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let can_write = self.read_only.is_none();
         let content = match self.side {
-            SideTab::Commit => self.details.clone().into_any_element(),
-            SideTab::Changes => {
+            Side::Commit => v_flex()
+                .size_full()
+                .child(div().flex_1().min_h_0().child(self.details.clone()))
+                .when(can_write || self.status.changed_files() > 0, |it| {
+                    it.child(self.render_pending(cx))
+                }),
+            Side::Changes => {
                 let files = match self.status.changed_files() {
                     0 => empty("Nenhuma alteração.", cx).into_any_element(),
                     _ => self.files.clone().into_any_element(),
@@ -117,12 +214,11 @@ impl RepositoryView {
                 v_flex()
                     .size_full()
                     .child(div().flex_1().min_h_0().pt(ui(6.)).child(files))
-                    .when(self.read_only.is_none(), |it| it.child(self.commit_box.clone()))
-                    .into_any_element()
+                    .when(can_write, |it| it.child(self.commit_box.clone()))
             }
         };
         card("changes", "Painel do commit", cx)
-            .child(tabs)
+            .child(self.render_side_header(cx))
             .child(v_flex().flex_1().min_h_0().child(content))
     }
 }
