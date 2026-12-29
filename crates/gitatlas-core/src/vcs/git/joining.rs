@@ -107,7 +107,11 @@ mod tests {
         let sandbox = two_sides("a.txt");
         sandbox.commit("a.txt", "meu\n", "Meu");
         sandbox.commit("pasta/olá.txt", "meu\n", "Também");
-        let count = |folder: &Path| fs::read_dir(folder).unwrap().count();
+        // Not the lock of the maintenance that Git leaves running after a commit.
+        let count = |folder: &Path| {
+            let names = fs::read_dir(folder).unwrap().map(|it| it.unwrap().file_name());
+            names.filter(|name| name.len() == 2).count()
+        };
         let objects = sandbox.path().join(".git/objects");
         let before = count(&objects);
         let preview = sandbox.repository.merge_preview("main", "outra").unwrap();
