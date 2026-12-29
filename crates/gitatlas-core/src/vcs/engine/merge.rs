@@ -68,10 +68,11 @@ impl Engine {
                 runner.run(["branch", "-q", "-f", "--no-track", &merge.into, &from]).map(|_| ())
             });
         }
-        let changes = Changes::between(repository, &format!("{into}...{from}"))?;
+        let Changes { known, in_the_way, .. } =
+            Changes::between(repository, &format!("{into}...{from}"))?;
         let blocks = match is_here {
-            true => changes.in_the_way,
-            false => in_the_way_of_both(repository, &into, &changes)?,
+            true => in_the_way,
+            false => in_the_way_of_both(repository, &into, in_the_way)?,
         };
         if !blocks.is_empty() {
             return Err(GitError::ChangesInTheWay(blocks));
@@ -85,7 +86,7 @@ impl Engine {
                 return Err(GitError::IdentityMissing);
             }
         }
-        self.perform_moving(label, &changes.known, |runner| {
+        self.perform_moving(label, &known, |runner| {
             if !is_here {
                 runner.run(["checkout", "-q", &merge.into, "--"])?;
             }
@@ -119,13 +120,9 @@ impl Engine {
 fn in_the_way_of_both(
     repository: &Repository,
     into: &str,
-    join: &Changes,
+    join: Vec<PathBuf>,
 ) -> Result<Vec<PathBuf>, GitError> {
     let go = Changes::find(repository, into)?;
-    // What is here and in no change of the user leaves on the way.
-    let clean = repository.paths(["ls-files", "-z"])?.into_iter().collect::<BTreeSet<_>>();
-    let stays = |it: &&PathBuf| join.known.contains(it) || !clean.contains(*it);
-    let join = join.in_the_way.iter().filter(stays).cloned();
     let all: BTreeSet<_> = go.in_the_way.into_iter().chain(join).collect();
     Ok(all.into_iter().collect())
 }

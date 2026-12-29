@@ -167,3 +167,15 @@ fn changes_in_the_way_of_another_branch_stop_it_too() {
     assert_eq!(files, [PathBuf::from("c.txt")]);
     assert_eq!(bench.everything(), before);
 }
+
+#[test]
+fn a_file_that_both_sides_made_is_a_conflict_and_not_lost_work() {
+    let bench = apart("b.txt");
+    let before = bench.everything();
+    let entry = bench.engine.merge(&joining(MergeWay::Commit)).unwrap();
+    assert!(!entry.can_undo);
+    let conflicts = bench.sandbox.repository.status().unwrap().conflicts;
+    assert_eq!(conflicts.iter().map(|it| it.path.to_str()).collect::<Vec<_>>(), [Some("b.txt")]);
+    bench.engine.cancel_operation().unwrap();
+    assert_eq!(bench.everything(), before);
+}
