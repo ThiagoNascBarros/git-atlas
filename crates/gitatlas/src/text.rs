@@ -70,9 +70,10 @@ pub fn short_path(path: &Path, home: &Path) -> String {
     }
 }
 
-/// What is checked out.
+/// What is checked out. During a rebase, the branch that will be.
 pub fn branch(status: &Status) -> String {
-    status.branch.clone().unwrap_or_else(|| "fora de uma branch".into())
+    let rebased = || status.operation.as_ref()?.branch.clone();
+    status.branch.clone().or_else(rebased).unwrap_or_else(|| "fora de uma branch".into())
 }
 
 /// What most needs attention in a repository, in a few words.

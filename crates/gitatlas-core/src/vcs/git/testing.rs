@@ -50,6 +50,11 @@ impl Sandbox {
         String::from_utf8(self.repository.run(arguments).unwrap()).unwrap()
     }
 
+    /// Runs something that has to stop, such as a merge with conflicts.
+    pub fn git_stops(&self, arguments: &[&str]) {
+        self.repository.run(arguments).unwrap_err();
+    }
+
     pub fn write(&self, name: &str, text: &str) {
         let path = self.path().join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();

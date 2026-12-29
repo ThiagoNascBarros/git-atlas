@@ -150,8 +150,24 @@ impl Ui {
         self.click_times(label, 1, modifiers);
     }
 
+    /// Where it is once it stops. Messages slide in by the clock of the computer, and a click would
+    /// land where the button was.
+    fn place_of(&mut self, label: &str) -> Point<Pixels> {
+        let mut last = self.bounds(label);
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(20));
+            self.with(|window, cx| window.render_frame(cx));
+            let now = self.bounds(label);
+            if now == last {
+                break;
+            }
+            last = now;
+        }
+        last.center()
+    }
+
     fn click_times(&mut self, label: &str, times: usize, modifiers: Modifiers) {
-        let position = self.bounds(label).center();
+        let position = self.place_of(label);
         self.with(|window, cx| {
             let button = MouseButton::Left;
             window.pointer_move(position, None, cx);
@@ -172,7 +188,7 @@ impl Ui {
     }
 
     pub fn right_click(&mut self, label: &str) {
-        let position = self.bounds(label).center();
+        let position = self.place_of(label);
         self.with(|window, cx| {
             let button = MouseButton::Right;
             window.pointer_move(position, None, cx);
@@ -186,6 +202,12 @@ impl Ui {
 
     /// Presses, moves and lets go, like someone dragging the edge of a panel.
     pub fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
+        self.take(from, to);
+        self.let_go(to);
+    }
+
+    /// Presses and moves, and does not let go.
+    pub fn take(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
         let button = MouseButton::Left;
         self.with(|window, cx| {
             window.pointer_move(from, None, cx);
@@ -201,7 +223,11 @@ impl Ui {
                 window.render_frame(cx);
             });
         }
+    }
+
+    pub fn let_go(&mut self, to: Point<Pixels>) {
         self.with(|window, cx| {
+            let button = MouseButton::Left;
             let up = MouseUpEvent { button, position: to, click_count: 1, ..Default::default() };
             window.dispatch_event(PlatformInput::MouseUp(up), cx);
         });

@@ -33,7 +33,9 @@ fn a_file_goes_and_comes_back() {
 #[test]
 fn everything_goes_at_once() {
     let (mut ui, sandbox) = open();
-    ui.click("Descartar tudo");
+    ui.click("Ferramentas das alterações");
+    ui.shot("ferramentas-das-alteracoes");
+    ui.click("Descartar tudo que não foi preparado");
     ui.wait_until("tudo sair", |ui| ui.shows("3 arquivos foram descartados."));
     assert_eq!(sandbox.repository.status().unwrap().changed_files(), 0);
     ui.click("Desfazer isto");
@@ -84,8 +86,11 @@ fn an_old_notice_does_not_undo_what_came_after() {
 
 #[test]
 fn what_is_staged_and_what_was_committed_have_nothing_to_discard() {
-    let (mut ui, _sandbox) = open();
+    let (mut ui, sandbox) = open();
     ui.click("Preparar tudo");
     ui.wait_until("tudo ser preparado", |ui| ui.shows("Retirar tudo"));
-    assert!(!ui.shows("Descartar tudo") && !ui.shows("Descartar a.txt"));
+    assert!(!ui.shows("Descartar a.txt"));
+    ui.click("Ferramentas das alterações");
+    ui.click("Descartar tudo que não foi preparado");
+    assert_eq!(sandbox.repository.status().unwrap().changed_files(), 3);
 }
