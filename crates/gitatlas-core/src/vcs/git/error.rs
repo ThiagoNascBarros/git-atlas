@@ -67,8 +67,10 @@ pub enum GitError {
         "Há uma operação pela metade neste repositório. Termine ou cancele antes de continuar."
     )]
     OperationLeft,
-    #[error("Há arquivos preparados. Faça o commit ou retire-os antes de juntar os dois lados.")]
+    #[error("Há arquivos preparados. Faça o commit ou retire-os antes de continuar.")]
     StagedLeft,
+    #[error("A branch atual já está como ficaria: não há nada para mudar.")]
+    NothingToCopy,
     #[error("\"{0}\" já tem todos estes commits.")]
     NothingToMerge(String),
     #[error("\"{0}\" tem commits próprios, então não dá para só avançar. Crie um commit de merge.")]
@@ -153,6 +155,7 @@ impl GitError {
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
             Self::StagedLeft => "staged-left",
+            Self::NothingToCopy => "nothing-to-copy",
             Self::NothingToMerge(_) => "nothing-to-merge",
             Self::CannotForward(_) => "cannot-forward",
             Self::MergeConflicts(_) => "merge-conflicts",

@@ -61,6 +61,7 @@ app_icons! {
     History => "history",
     Info => "info",
     List => "text-bullet-list",
+    Paste => "clipboard-paste",
     Pause => "pause",
     Merge => "merge",
     Moon => "weather-moon",

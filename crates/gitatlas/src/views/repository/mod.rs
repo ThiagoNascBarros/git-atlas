@@ -5,7 +5,9 @@ pub mod commit_box;
 pub mod conflicts;
 pub mod details;
 pub mod diff;
+mod drag;
 pub mod files;
+mod floating;
 pub mod history;
 pub mod menu;
 mod operation_bar;
@@ -40,6 +42,7 @@ use self::{
     details::DetailsView,
     diff::DiffView,
     files::{FilesEvent, FilesView, Section, SectionKind},
+    floating::FloatingMenu,
     history::{HistoryEvent, HistoryView},
     menu::{Origin, Request},
     references::{ReferencesEvent, ReferencesView},
@@ -130,6 +133,8 @@ pub struct RepositoryView {
     shows_diff: bool,
     /// While someone writes the name of a new branch.
     branch_form: Option<Entity<BranchForm>>,
+    /// A menu that no right click opened.
+    floating: Option<FloatingMenu>,
     /// In place of everything else, while someone solves them.
     conflicts: Entity<ConflictsView>,
     shows_conflicts: bool,
@@ -216,6 +221,7 @@ impl RepositoryView {
             shows_diff: false,
             branch_form: None,
             conflicts,
+            floating: None,
             shows_conflicts: false,
             arrange: None,
             is_working: false,
@@ -528,5 +534,6 @@ impl Render for RepositoryView {
                     .child(div().flex_1().min_h_0().child(content)),
             )
             .child(self.render_status_bar(cx))
+            .children(self.floating.as_ref().map(FloatingMenu::render))
     }
 }

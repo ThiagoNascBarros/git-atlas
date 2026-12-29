@@ -73,10 +73,11 @@ pub(super) struct Changes {
 impl Changes {
     /// `target` is the commit to go to. It is relative to what is checked out.
     pub fn find(repository: &Repository, target: &str) -> Result<Self, GitError> {
-        Self::between(repository, &format!("HEAD..{target}"))
+        Self::between(repository, &["HEAD", target])
     }
 
-    pub fn between(repository: &Repository, range: &str) -> Result<Self, GitError> {
+    /// About what changes between two places, as `git diff` takes them.
+    pub fn between(repository: &Repository, places: &[&str]) -> Result<Self, GitError> {
         let status = repository.status()?;
         if status.operation.is_some() || !status.conflicts.is_empty() {
             return Err(GitError::OperationLeft);
@@ -92,15 +93,21 @@ impl Changes {
         if repository.head()?.is_some() {
             let compare = |filter| {
                 let (names, renames) = ("--name-only", "--no-renames");
-                repository.paths(["diff", names, renames, "-z", filter, range, "--"])
+                let options = ["diff", names, renames, "-z", filter];
+                repository.paths(options.iter().chain(places).chain(&["--"]))
             };
             differ = compare("--diff-filter=MDT")?;
             come = compare("--diff-filter=A")?;
         }
         let is_there = |file: &PathBuf| repository.root().join(file).symlink_metadata().is_ok();
         // Also the ones that Git ignores: it would write over them without a word.
-        let unknown_in_the_way: Vec<_> =
+        let mut unknown_in_the_way: Vec<_> =
             come.iter().filter(|it| !known.contains(*it) && is_there(it)).cloned().collect();
+        if !unknown_in_the_way.is_empty() {
+            // Both sides may have made the same file. Then it is not lost, and Git joins the two.
+            let clean: BTreeSet<_> = repository.paths(["ls-files", "-z"])?.into_iter().collect();
+            unknown_in_the_way.retain(|it| !clean.contains(it));
+        }
         let mut in_the_way: Vec<_> =
             differ.into_iter().chain(come).filter(|it| known.contains(it)).collect();
         in_the_way.extend(unknown_in_the_way.iter().cloned());

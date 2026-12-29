@@ -11,7 +11,7 @@ use gpui_kit::{
 
 use super::{
     Workspace,
-    session::{ArrangeAt, RepositorySession, Trip},
+    session::{ArrangeAt, RepositorySession, SessionEvent, Trip},
 };
 use crate::{
     theme::ui_px,
@@ -69,6 +69,24 @@ impl Workspace {
                 Self::ask_delete_remote(session, remote, name, window, cx);
             }
             Request::Merge { from, into } => Self::ask_merge(session, from, into, window, cx),
+            Request::Join(joining) => {
+                let told = session.downgrade();
+                let then = move |problem: Option<String>, cx: &mut App| {
+                    let Some(problem) = problem else { return };
+                    told.update(cx, |_, cx| cx.emit(SessionEvent::Problem(problem.into()))).ok();
+                };
+                session.update(cx, |it, cx| it.merge(joining, then, cx));
+            }
+            Request::Apply(commits) => session.update(cx, |it, cx| it.apply(commits, cx)),
+            Request::Revert(commits) => session.update(cx, |it, cx| it.revert(commits, cx)),
+            Request::Reset(target, how) => Self::ask_reset(session, target, how, window, cx),
+            Request::Drop { from, into, at } => {
+                Self::ask_dropped(session, from, into, at, window, cx);
+            }
+            Request::Open(menu) => {
+                let view = session.read(cx).view().clone();
+                view.update(cx, |view, cx| view.open_menu(menu, window, cx));
+            }
             Request::Stash(action, hash) => {
                 session.update(cx, |it, cx| it.on_stash(action, hash, cx));
             }
@@ -180,7 +198,7 @@ impl Workspace {
         });
     }
 
-    fn open_question(
+    pub(super) fn open_question(
         form: Entity<DeleteForm>,
         title: String,
         window: &mut Window,
@@ -264,7 +282,7 @@ impl Workspace {
 }
 
 /// Gets the problem, if there is one.
-type Then = dyn FnOnce(Option<String>, &mut App);
+pub(super) type Then = dyn FnOnce(Option<String>, &mut App);
 
 /// Closes the question once it is done. With a problem, the question stays and shows it.
 pub(super) fn close_or(
