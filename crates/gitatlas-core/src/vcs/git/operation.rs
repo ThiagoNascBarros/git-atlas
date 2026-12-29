@@ -81,9 +81,11 @@ fn find_rebase(folder: &Path) -> Option<Operation> {
         let kind = OperationKind::Rebase { step, total: number(&folder, total).unwrap_or(step) };
         let branch = read(&folder, "head-name").filter(|name| name != "detached HEAD");
         let message = message(&folder, text);
+        // A commit that goes inside of another one and has conflicts also corrects the last one.
+        let is_joining = read(&folder, "current-fixups").is_some_and(|it| !it.is_empty());
+        let is_asked = folder.join("amend").exists() && !is_joining;
         // Without a commit, it stopped between two of them.
-        let is_paused =
-            name == "rebase-merge" && (folder.join("amend").exists() || message.is_none());
+        let is_paused = name == "rebase-merge" && (is_asked || message.is_none());
         let origin = ["orig-head", "onto"].map(|it| read(&folder, it).unwrap_or_default());
         return Some(Operation {
             kind,

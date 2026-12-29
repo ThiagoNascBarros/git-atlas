@@ -73,6 +73,17 @@ pub enum GitError {
     EmptyStep,
     #[error("Há alterações que não estão preparadas. Prepare ou descarte antes de continuar.")]
     UnstagedLeft,
+    #[error("O commit {0} não faz parte da branch atual. Mude para a branch dele antes.")]
+    NotInBranch(String),
+    #[error("Este é o primeiro commit do repositório, e não há um anterior de onde partir.")]
+    FirstCommit,
+    /// What was arranged is about commits that are not there any more.
+    #[error("A branch mudou enquanto você escolhia. Abra outra vez para ver os commits de agora.")]
+    BranchMoved,
+    #[error("O commit mais antigo não tem outro abaixo dele para se juntar.")]
+    NothingToJoin,
+    #[error("A mensagem do commit não pode ficar sem título.")]
+    NoTitle,
     #[error("{0} não tem mais conflitos.")]
     NoConflict(PathBuf),
     /// What Git said.
@@ -124,6 +135,11 @@ impl GitError {
             Self::NoOperation => "no-operation",
             Self::EmptyStep => "empty-step",
             Self::UnstagedLeft => "unstaged-left",
+            Self::NotInBranch(_) => "not-in-branch",
+            Self::FirstCommit => "first-commit",
+            Self::BranchMoved => "branch-moved",
+            Self::NothingToJoin => "nothing-to-join",
+            Self::NoTitle => "no-title",
             Self::NoConflict(_) => "no-conflict",
             Self::Failed(_) => "git-failed",
         }

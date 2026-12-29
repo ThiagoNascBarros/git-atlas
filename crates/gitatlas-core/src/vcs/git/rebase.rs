@@ -1,8 +1,8 @@
 //! What a rebase would do, before doing it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use super::{Commit, GitError, Repository};
+use super::{Commit, GitError, Message, Repository};
 
 /// A commit that is made again on top of another place.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +14,8 @@ pub struct Replayed {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RebasePlan {
+    /// The commit that is checked out.
+    pub tip: String,
     /// What is checked out. `None` outside a branch.
     pub branch: Option<String>,
     /// The newest comes first.
@@ -24,6 +26,16 @@ pub struct RebasePlan {
     pub changed: usize,
     /// It already starts there.
     pub is_there: bool,
+}
+
+/// A rebase to be arranged before it starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RebaseDraft {
+    pub plan: RebasePlan,
+    /// Where everything goes on top of.
+    pub base: Commit,
+    /// The whole message of each commit of the plan, by its hash.
+    pub messages: HashMap<String, Message>,
 }
 
 impl RebasePlan {
@@ -67,12 +79,41 @@ impl Repository {
         let mut changed = known(&status.staged);
         changed.extend(known(&status.changes));
         Ok(RebasePlan {
+            tip: self.commit_at("HEAD")?.hash,
             branch: status.branch,
             commits: commits.into_iter().map(is_sent).collect(),
             merges: lines(&["rev-list", "--merges", &own, "--"])?.len(),
             changed: changed.len(),
             is_there: lines(&["rev-list", "--max-count=1", &base, "--"])?.is_empty(),
         })
+    }
+}
+
+impl Repository {
+    /// The same as [`Self::rebase_plan`], with what it takes to arrange it.
+    pub fn rebase_draft(&self, onto: &str) -> Result<RebaseDraft, GitError> {
+        let plan = self.rebase_plan(onto)?;
+        let output = self.run(["log", "-z", "--format=%H%n%B", &format!("{onto}..HEAD"), "--"])?;
+        let messages = String::from_utf8_lossy(&output)
+            .split('\0')
+            .filter_map(|text| text.split_once('\n'))
+            .map(|(hash, text)| (hash.to_owned(), Message::parse(text)))
+            .collect();
+        Ok(RebaseDraft { plan, base: self.commit_at(onto)?, messages })
+    }
+
+    /// For the commits from this one on, that stay where they are.
+    pub fn rebase_draft_from(&self, first: &str) -> Result<RebaseDraft, GitError> {
+        let first = self.commit_at(first)?;
+        if self.run(["merge-base", "--is-ancestor", &first.hash, "HEAD"]).is_err() {
+            return Err(GitError::NotInBranch(first.short_hash().to_owned()));
+        }
+        self.rebase_draft(first.parents.first().ok_or(GitError::FirstCommit)?)
+    }
+
+    fn commit_at(&self, revision: &str) -> Result<Commit, GitError> {
+        let mut commits = self.commits(&["--max-count=1", revision])?;
+        commits.pop().ok_or_else(|| GitError::Unexpected(revision.to_owned()))
     }
 }
 
@@ -120,5 +161,26 @@ mod tests {
         let plan = sandbox.repository.rebase_plan("base").unwrap();
         assert_eq!((plan.commits.len(), plan.merges), (2, 1));
         assert!(plan.is_there && !plan.is_useless());
+    }
+
+    #[test]
+    fn a_draft_has_the_messages_and_where_it_starts() {
+        let sandbox = Sandbox::new();
+        sandbox.commit("a.txt", "um\n", "Um");
+        sandbox.commit("a.txt", "dois\n", "Dois\n\nCom uma descrição.\n\nE outra.");
+        sandbox.commit("a.txt", "três\n", "Três");
+        let repository = &sandbox.repository;
+        let draft = repository.rebase_draft_from("HEAD~1").unwrap();
+        assert_eq!(draft.base.subject, "Um");
+        let messages = draft.plan.commits.iter().map(|it| &draft.messages[&it.commit.hash]);
+        let messages: Vec<_> = messages.map(|it| (it.title.as_str(), it.body.as_str())).collect();
+        assert_eq!(messages, [("Três", ""), ("Dois", "Com uma descrição.\n\nE outra.")]);
+        assert!(draft.plan.is_there);
+
+        let error = repository.rebase_draft_from("HEAD~2").unwrap_err();
+        assert_eq!(error.code(), "first-commit");
+        sandbox.git(&["switch", "-qc", "x", "HEAD~1"]);
+        let error = repository.rebase_draft_from("main").unwrap_err();
+        assert_eq!(error.code(), "not-in-branch");
     }
 }

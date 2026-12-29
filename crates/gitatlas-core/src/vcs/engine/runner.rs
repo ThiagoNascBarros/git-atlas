@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     super::git::{GitError, Repository},
     rebase::newest_stash,
+    rewrite::Author,
 };
 
 /// The journal keeps the start of what a command reads. The rest would only fill the disk.
@@ -108,21 +109,56 @@ impl<'a> Runner<'a> {
         arguments: impl IntoIterator<Item = S>,
         message: &str,
     ) -> Result<Vec<u8>, GitError> {
-        let folder = tempfile::tempdir()?;
-        let file = folder.path().join("message");
-        std::fs::write(&file, message)?;
-        let file = quoted(&file.to_string_lossy());
         let mut command = self.repository.command();
-        // Git adds the file that it wants to be edited at the end.
-        let editor = format!("answer() {{ [ ! -e {file} ] || mv -f -- {file} \"$1\"; }}; answer");
-        command.env("GIT_EDITOR", editor);
         // A line of the user may start with `#`.
         command.args(["-c", "commit.cleanup=whitespace"]);
+        self.start_editing(command, "GIT_EDITOR", arguments, message)
+    }
+
+    /// Runs a rebase that does these steps.
+    pub fn run_with_steps<S: AsRef<OsStr>>(
+        &mut self,
+        arguments: impl IntoIterator<Item = S>,
+        steps: &str,
+    ) -> Result<Vec<u8>, GitError> {
+        self.start_editing(self.repository.command(), "GIT_SEQUENCE_EDITOR", arguments, steps)
+    }
+
+    /// Answers with this text, once, in place of the editor in this variable.
+    fn start_editing<S: AsRef<OsStr>>(
+        &mut self,
+        mut command: std::process::Command,
+        editor: &str,
+        arguments: impl IntoIterator<Item = S>,
+        text: &str,
+    ) -> Result<Vec<u8>, GitError> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("text");
+        std::fs::write(&file, text)?;
+        let file = quoted(&file.to_string_lossy());
+        // Git adds the file that it wants to be edited at the end.
+        let answer = format!("answer() {{ [ ! -e {file} ] || mv -f -- {file} \"$1\"; }}; answer");
+        command.env(editor, answer);
         let result = self.start(command, arguments, None);
         if let Some(command) = self.commands.last_mut() {
-            command.input = Some(start_of(message.as_bytes()));
+            command.input = Some(start_of(text.as_bytes()));
         }
         result
+    }
+
+    /// Runs as if this person was doing it, with this in the standard input.
+    pub(super) fn run_as<S: AsRef<OsStr>>(
+        &mut self,
+        author: &Author,
+        arguments: impl IntoIterator<Item = S>,
+        input: &[u8],
+    ) -> Result<Vec<u8>, GitError> {
+        let mut command = self.repository.command();
+        command
+            .env("GIT_AUTHOR_NAME", &author.name)
+            .env("GIT_AUTHOR_EMAIL", &author.email)
+            .env("GIT_AUTHOR_DATE", &author.date);
+        self.start(command, arguments, Some(input))
     }
 
     /// Runs with this in the standard input.

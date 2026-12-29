@@ -1,6 +1,9 @@
 //! Taking the commits of a branch to another place.
 
-use super::*;
+use super::{
+    super::rebase::{Step, StepAction},
+    *,
+};
 
 /// On `x`, with two commits, away from `main`, that has another one in another file.
 fn apart() -> Bench {
@@ -103,4 +106,101 @@ fn the_configuration_does_not_change_what_it_does() {
     bench.engine.rebase("main", "main").unwrap();
     assert_eq!(bench.sandbox.git(&["rev-parse", "outra"]), other);
     assert_eq!(titles(&bench), ["fixup! Um", "Dois", "Um", "Main", "Base"]);
+}
+
+/// `x`, with its four commits from the first to the last, all of them about other files.
+fn four() -> (Bench, Vec<String>) {
+    let bench = apart();
+    bench.sandbox.commit("d.txt", "um\n", "Três\n\nCom descrição.");
+    bench.sandbox.commit("e.txt", "um\n", "Quatro");
+    let hashes = bench.sandbox.git(&["rev-list", "--reverse", "x~4..x"]);
+    let hashes = hashes.lines().map(str::to_owned).collect();
+    (bench, hashes)
+}
+
+fn steps(steps: &[(&String, StepAction)]) -> Vec<Step> {
+    let steps = steps
+        .iter()
+        .map(|(commit, action)| Step { commit: (*commit).clone(), action: action.clone() });
+    steps.collect()
+}
+
+#[test]
+fn commits_are_arranged_and_go_back() {
+    use StepAction::*;
+    let (bench, hashes) = four();
+    let [one, two, three, four] = &hashes[..] else { panic!() };
+    bench.sandbox.write("a.txt", "um\ndois\nTRÊS\n");
+    let author = bench.sandbox.git(&["log", "-1", "--format=%an %ae %ad", "x~1"]);
+    let steps = steps(&[
+        (three, Reword("Outra\n\n# Não é um comentário".into())),
+        (two, Join),
+        (four, Drop),
+        (one, Keep),
+    ]);
+    bench.goes_back_and_forth(|engine| {
+        let entry = engine.rebase_steps("main", "main", four, &steps).unwrap();
+        assert_eq!(entry.label, "Rebase interativo de x sobre main");
+        assert!(entry.can_undo && !entry.is_halfway && entry.notice.is_none());
+    });
+    assert_eq!(titles(&bench), ["Um", "Outra", "Main", "Base"]);
+    let git = |arguments: &[&str]| bench.sandbox.git(arguments).trim().to_owned();
+    assert_eq!(git(&["log", "-1", "--format=%B", "x~1"]), "Outra\n\n# Não é um comentário");
+    assert_eq!(git(&["log", "-1", "--format=%an %ae %ad", "x~1"]), author.trim());
+    assert_eq!(git(&["show", "--format=", "--name-only", "x~1"]), "c.txt\nd.txt");
+    assert_eq!(bench.sandbox.read("a.txt"), "UM\ndois\nTRÊS\n");
+}
+
+#[test]
+fn everything_may_be_left_out() {
+    let (bench, hashes) = four();
+    let steps: Vec<_> = hashes.iter().map(|it| (it, StepAction::Drop)).collect();
+    let entry = bench.engine.rebase_steps("main", "main", &hashes[3], &self::steps(&steps));
+    assert!(entry.unwrap().can_undo);
+    assert_eq!(titles(&bench), ["Main", "Base"]);
+}
+
+#[test]
+fn a_conflict_while_joining_is_solved_and_undone_whole() {
+    use StepAction::*;
+    let bench = apart();
+    bench.sandbox.commit("b.txt", "dois\n", "Muda");
+    bench.sandbox.commit("b.txt", "três\n", "Muda de novo");
+    let hashes = bench.sandbox.git(&["rev-list", "--reverse", "main..x"]);
+    let hashes: Vec<_> = hashes.lines().map(str::to_owned).collect();
+    let before = bench.everything();
+    let steps = steps(&[
+        (&hashes[0], Reword("Junto".into())),
+        (&hashes[3], Join),
+        (&hashes[1], Keep),
+        (&hashes[2], Drop),
+    ]);
+    let entry = bench.engine.rebase_steps("main", "main", &hashes[3], &steps).unwrap();
+    assert!(entry.is_halfway);
+    let operation = bench.sandbox.repository.operation().unwrap().unwrap();
+    assert_eq!(operation.message.as_deref(), Some("Junto"));
+    bench.sandbox.write("b.txt", "três\n");
+    bench.stage(&["b.txt"]).unwrap();
+    let entry = bench.engine.continue_operation(Some("Junto")).unwrap();
+    assert!(entry.can_undo && !entry.is_halfway);
+    assert_eq!(titles(&bench), ["Dois", "Junto", "Main", "Base"]);
+    assert_eq!(bench.sandbox.git(&["log", "-1", "--format=%B", "x~1"]).trim(), "Junto");
+    bench.engine.undo().unwrap().unwrap();
+    assert_eq!(bench.everything(), before);
+}
+
+#[test]
+fn what_makes_no_sense_changes_nothing() {
+    use StepAction::*;
+    let (bench, hashes) = four();
+    let [one, two, _, tip] = &hashes[..] else { panic!() };
+    let before = bench.everything();
+    let run = |tip: &str, list: &[(&String, StepAction)]| {
+        let error = bench.engine.rebase_steps("main", "main", tip, &steps(list)).unwrap_err();
+        assert_eq!(bench.everything(), before);
+        error.code()
+    };
+    assert_eq!(run(tip, &[(one, Drop), (two, Join)]), "nothing-to-join");
+    assert_eq!(run(two, &[(one, Keep)]), "branch-moved");
+    assert_eq!(run(tip, &[(one, Reword("  \n".into()))]), "no-title");
 }

@@ -8,6 +8,7 @@ mod ignore;
 mod journal;
 mod operation;
 mod rebase;
+mod rewrite;
 mod runner;
 mod stash;
 mod state;

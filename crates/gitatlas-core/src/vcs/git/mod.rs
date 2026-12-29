@@ -36,7 +36,7 @@ pub use merge::{Merge, MergeSide, Pick, Picked, Region, RegionKind};
 pub use message::{Message, Person};
 pub use model::*;
 pub use operation::{Operation, OperationKind};
-pub use rebase::{RebasePlan, Replayed};
+pub use rebase::{RebaseDraft, RebasePlan, Replayed};
 pub use refs::{LocalBranch, References, RemoteBranch, Tag};
 pub use repository::Repository;
 pub use search::{Canceller, NotADate, SearchQuery, filters};
