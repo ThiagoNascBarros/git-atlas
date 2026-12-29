@@ -30,7 +30,7 @@ use gpui_kit::{
     px,
 };
 
-pub use self::side::SideTab;
+pub use self::side::Side;
 use self::{
     commit_box::{CommitBox, CommitEvent},
     conflicts::ConflictsView,
@@ -115,7 +115,7 @@ pub struct RepositoryView {
     references: Entity<ReferencesView>,
     history: Entity<HistoryView>,
     search: Entity<SearchView>,
-    side: SideTab,
+    side: Side,
     /// What no commit has yet.
     files: Entity<FilesView>,
     commit_box: Entity<CommitBox>,
@@ -194,7 +194,7 @@ impl RepositoryView {
             references,
             history,
             search: cx.new(|_| SearchView::default()),
-            side: SideTab::default(),
+            side: Side::default(),
             files,
             commit_box,
             details: cx.new(|cx| DetailsView::new(as_tree, cx)),

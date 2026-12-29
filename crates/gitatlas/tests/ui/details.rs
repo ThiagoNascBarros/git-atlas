@@ -2,6 +2,8 @@
 
 use gitatlas_core::vcs::git::testing::Sandbox;
 
+use gitatlas::views::repository::history::Selection;
+
 use crate::common::Ui;
 
 fn subject(ui: &mut Ui) -> String {
@@ -37,7 +39,10 @@ fn shows_the_commit_and_goes_to_its_parent() {
     let copied = ui.with(|_, cx| cx.read_from_clipboard()).and_then(|item| item.text()).unwrap();
     assert_eq!(copied, sandbox.git(&["rev-parse", "HEAD"]).trim());
     let parent = sandbox.git(&["rev-parse", "HEAD~1"]);
-    ui.click(&format!("Ir para o pai {}", &parent[..7]));
+    let parent_button = format!("Ir para o pai {}", &parent[..7]);
+    assert!(!ui.shows(&parent_button));
+    ui.click("Mais detalhes");
+    ui.click(&parent_button);
     assert_eq!(subject(&mut ui), "Cores do tema");
 }
 
@@ -56,15 +61,34 @@ fn files_can_be_seen_by_folder() {
 }
 
 #[test]
-fn local_changes_have_their_own_tab() {
+fn local_changes_are_never_out_of_sight() {
     let sandbox = sandbox();
     sandbox.write("LEIAME.md", "dois\n");
     let mut ui = Ui::new();
     ui.open_folder(sandbox.path());
     assert!(ui.shows("Modificado LEIAME.md") && !ui.shows("Copiar hash"));
-    ui.click("Commit");
-    assert!(!ui.shows("Modificado LEIAME.md"));
+    assert!(ui.shows("Painel: Alterações"));
     ui.click("Commit: Cores do tema");
-    ui.click("Alterações");
+    assert!(ui.shows("Painel: Commit") && !ui.shows("Modificado LEIAME.md"));
+    assert!(ui.shows("1 arquivo ainda não commitado"));
+    ui.click("Ver alterações");
     assert!(ui.shows("Modificado LEIAME.md"));
+    let history = ui.history();
+    let selected = ui.with(|_, cx| history.read(cx).selected().cloned());
+    assert_eq!(selected, Some(Selection::Local));
+}
+
+#[test]
+fn the_message_comes_apart_from_what_is_for_programs() {
+    let sandbox = sandbox();
+    sandbox.write("LEIAME.md", "dois\n");
+    let message = "Explica como instalar\n\nSem falar de compilação.\n\n\
+                   Co-Authored-By: Bia <bia@example.com>\nClaude-Session: https://example.com/a";
+    sandbox.git(&["commit", "-qam", message]);
+    let mut ui = Ui::new();
+    ui.open_folder(sandbox.path());
+    assert!(ui.shows("Ana com Bia") && ui.shows("Mensagem do commit"));
+    ui.shot("mensagem-do-commit");
+    ui.click("Mais detalhes");
+    ui.shot("mais-detalhes");
 }

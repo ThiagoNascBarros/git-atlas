@@ -67,6 +67,7 @@ app_icons! {
     PinOff => "pin-off",
     Redo => "arrow-redo",
     Rename => "rename",
+    Save => "save",
     Search => "search",
     Settings => "settings",
     SplitHorizontal => "split-horizontal",
@@ -77,6 +78,7 @@ app_icons! {
     Undo => "arrow-undo",
     Warning => "warning",
     Whitespace => "text-paragraph",
+    Wrench => "wrench",
 }
 
 /// GitAtlas's files and, where they are missing, the ones the kit's components use.

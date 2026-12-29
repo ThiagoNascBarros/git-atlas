@@ -29,6 +29,23 @@ impl Place {
             Self::Commit(hash) => hash.get(..7).unwrap_or(hash).to_owned(),
         }
     }
+
+    /// With the server that it is on.
+    pub fn full_name(&self) -> String {
+        match self {
+            Self::Remote { remote, name } => format!("{remote}/{name}"),
+            _ => self.name(),
+        }
+    }
+
+    /// As Git knows it, without mistaking it for a tag of the same name.
+    pub fn reference(&self) -> String {
+        match self {
+            Self::Branch(name) => format!("refs/heads/{name}"),
+            Self::Remote { remote, name } => format!("refs/remotes/{remote}/{name}"),
+            Self::Commit(hash) => hash.clone(),
+        }
+    }
 }
 
 /// What to do with the changes that no commit has.
@@ -48,7 +65,7 @@ pub(super) struct Changes {
     /// The ones that Git knows.
     pub known: Vec<PathBuf>,
     new: Vec<PathBuf>,
-    in_the_way: Vec<PathBuf>,
+    pub in_the_way: Vec<PathBuf>,
     /// Among those, the ones that Git does not know. It would write over them or stop halfway.
     pub unknown_in_the_way: Vec<PathBuf>,
 }
@@ -56,6 +73,10 @@ pub(super) struct Changes {
 impl Changes {
     /// `target` is the commit to go to. It is relative to what is checked out.
     pub fn find(repository: &Repository, target: &str) -> Result<Self, GitError> {
+        Self::between(repository, &format!("HEAD..{target}"))
+    }
+
+    pub fn between(repository: &Repository, range: &str) -> Result<Self, GitError> {
         let status = repository.status()?;
         if status.operation.is_some() || !status.conflicts.is_empty() {
             return Err(GitError::OperationLeft);
@@ -71,7 +92,7 @@ impl Changes {
         if repository.head()?.is_some() {
             let compare = |filter| {
                 let (names, renames) = ("--name-only", "--no-renames");
-                repository.paths(["diff", names, renames, "-z", filter, "HEAD", target, "--"])
+                repository.paths(["diff", names, renames, "-z", filter, range, "--"])
             };
             differ = compare("--diff-filter=MDT")?;
             come = compare("--diff-filter=A")?;

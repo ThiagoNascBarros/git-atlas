@@ -65,7 +65,7 @@ fn a_conflict_stops_at_the_strip() {
     let stopped = "Rebase parado no passo 2 de 2: Mantém a aba aberta · 1 arquivo em conflito";
     ui.wait_until("parar", |ui| ui.shows(stopped));
     assert!(!ui.shows("Cancelar"));
-    ui.click("Alterações");
+    ui.click("Ver alterações");
     ui.right_click("Conflito a.txt");
     ui.click("Ficar com Entrada");
     ui.wait_until("resolver", |ui| ui.shows("Continuar de Mantém a aba aberta"));

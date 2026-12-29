@@ -319,15 +319,6 @@ impl FilesView {
                     this.move_files(kind, files.unwrap_or_default(), cx);
                 }))
         });
-        let discard = (self.can_discard(kind) && !section.files.is_empty()).then(|| {
-            icon_button("discard-all", AppIcon::Undo, "Descartar tudo").on_click(cx.listener(
-                move |this, _, _, cx| {
-                    let content = this.sections.iter().find(|section| section.kind == kind);
-                    let files = content.map(|content| content.files.clone());
-                    this.discard(kind, files.unwrap_or_default(), cx);
-                },
-            ))
-        });
         h_flex()
             .h(ui(ROW))
             .w_full()
@@ -343,7 +334,7 @@ impl FilesView {
                     .font_weight(gpui_kit::FontWeight::NORMAL)
                     .child(section.files.len().to_string()),
             )
-            .child(h_flex().flex_none().gap(ui(2.)).children(discard).children(button))
+            .children(button)
             .into_any_element()
     }
 

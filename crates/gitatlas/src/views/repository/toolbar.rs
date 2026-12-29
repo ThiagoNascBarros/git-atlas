@@ -50,6 +50,7 @@ impl RepositoryView {
             )
             .child(
                 icon_button("journal", AppIcon::History, "Diário de operações")
+                    .moving()
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Journal))),
             )
             .child(div().flex_1())
@@ -63,6 +64,7 @@ impl RepositoryView {
             )
             .child(
                 icon_button("settings", AppIcon::Settings, "Configurações")
+                    .moving()
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Settings))),
             )
     }
