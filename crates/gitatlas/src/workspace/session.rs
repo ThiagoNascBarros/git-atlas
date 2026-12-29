@@ -28,6 +28,7 @@ use self::{
     look::{HistoryOf, News, look},
     network::Running,
 };
+use super::questions::Asker;
 use crate::views::repository::{
     RepositoryView, SideTab,
     details::{DetailsEvent, DetailsView},
@@ -67,6 +68,7 @@ pub enum SessionEvent {
 pub struct RepositorySession {
     /// All that writes goes through it.
     engine: Arc<Engine>,
+    asker: Asker,
     repository: Repository,
     view: Entity<RepositoryView>,
     history: Entity<HistoryView>,
@@ -103,6 +105,7 @@ impl EventEmitter<SessionEvent> for RepositorySession {}
 impl RepositorySession {
     pub fn new(
         engine: Engine,
+        asker: Asker,
         status: Status,
         layout: Layout,
         window: &mut Window,
@@ -142,6 +145,7 @@ impl RepositorySession {
         cx.subscribe_in(&search, window, Self::on_search).detach();
         let mut this = Self {
             engine: Arc::new(engine),
+            asker,
             repository,
             view,
             history,

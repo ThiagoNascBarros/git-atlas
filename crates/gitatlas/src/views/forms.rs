@@ -22,7 +22,7 @@ use crate::{
 /// The way out and the button that goes on, at the end.
 pub fn footer(
     close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    submit: Button,
+    submit: impl Into<Option<Button>>,
 ) -> impl IntoElement {
     h_flex()
         .gap(ui(8.))
@@ -34,7 +34,7 @@ pub fn footer(
                 .accessibility_label("Cancelar")
                 .on_click(close),
         )
-        .child(submit)
+        .children(submit.into())
 }
 
 /// A field with its name over it.

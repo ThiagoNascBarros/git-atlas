@@ -1,6 +1,8 @@
 //! Git, always through the `git` program installed on the system, so that the user's credentials
 //! and configuration apply.
 
+mod askpass;
+mod credentials;
 mod diff;
 mod error;
 mod following;
@@ -25,6 +27,8 @@ mod version;
 mod watch;
 mod words;
 
+pub use askpass::{Askpass, Question, Reply, Request, SOCKET, ask};
+pub use credentials::Keeper;
 pub use diff::{DiffSource, FileDiff, OnlyChange};
 pub use error::GitError;
 pub use following::{Following, OnlyThere, PullMode};

@@ -159,14 +159,6 @@ impl Engine {
         })
     }
 
-    /// There is no way back from this one: it is not on this computer.
-    pub fn delete_remote_branch(&self, remote: &str, name: &str) -> Result<Entry, GitError> {
-        self.perform(format!("Excluir {name} de {remote}"), &[], |runner| {
-            let branch = format!("refs/heads/{name}");
-            runner.run(["push", "-q", "--delete", remote, &branch]).map(|_| ())
-        })
-    }
-
     fn check_new(&self, name: &str) -> Result<(), GitError> {
         if self.repository().run(["check-ref-format", "--branch", name]).is_err() {
             return Err(GitError::BadBranchName(name.to_owned()));

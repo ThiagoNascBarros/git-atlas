@@ -122,7 +122,9 @@ impl Workspace {
         let Opened { repository, status } = opened;
         let layout = self.layout;
         let engine = Engine::new(repository.clone(), self.dirs.journal_folder(repository.root()));
-        let session = cx.new(|cx| RepositorySession::new(engine, status, layout, window, cx));
+        let asker = self.asker.clone();
+        let session =
+            cx.new(|cx| RepositorySession::new(engine, asker, status, layout, window, cx));
         let view = session.read(cx).view().clone();
         let pull = self.settings.pull;
         view.update(cx, |view, cx| view.set_pull(pull, cx));

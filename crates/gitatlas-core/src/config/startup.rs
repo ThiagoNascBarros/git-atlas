@@ -12,6 +12,8 @@ pub struct Startup {
     pub settings: Settings,
     pub layout: Layout,
     pub session: Session,
+    /// The executable of the app, that Git runs to ask for a password. Without it, Git does not ask.
+    pub program: Option<PathBuf>,
     /// The folder asked for in the command line.
     pub open: Option<PathBuf>,
     /// What could not be read. The defaults took its place.
@@ -24,7 +26,7 @@ impl Startup {
         let settings = or_default(Settings::load, &dirs.settings_file(), &mut problems);
         let layout = or_default(Layout::load, &dirs.layout_file(), &mut problems);
         let session = or_default(Session::load, &dirs.session_file(), &mut problems);
-        Self { dirs, settings, layout, session, open: None, problems }
+        Self { dirs, settings, layout, session, program: None, open: None, problems }
     }
 }
 

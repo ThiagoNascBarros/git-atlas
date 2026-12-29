@@ -147,6 +147,18 @@ impl Engine {
         Ok(Sent { remote, is_new })
     }
 
+    /// There is no way back from this one: it is not on this computer.
+    pub fn delete_remote_branch(
+        &self,
+        network: &Network,
+        remote: &str,
+        name: &str,
+    ) -> Result<(), GitError> {
+        let branch = format!("refs/heads/{name}");
+        let arguments = ["push", "--progress", "--delete", remote, &branch];
+        self.online(network, &format!("Excluir {name} de {remote}"), &arguments)
+    }
+
     fn check_nothing_left(&self) -> Result<(), GitError> {
         let status = self.repository().status()?;
         match status.operation.is_some() || !status.conflicts.is_empty() {
