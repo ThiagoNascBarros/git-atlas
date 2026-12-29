@@ -164,6 +164,11 @@ pub enum GitError {
     #[error("{0} já é rastreado pelo Git LFS.")]
     AlreadyTracked(String),
     #[error(
+        "{0} não serve, porque o Git não aceita \"!\" no começo. Escreva só o que vai para o Git \
+         LFS, como *.psd."
+    )]
+    PatternNegated(String),
+    #[error(
         "O repositório já tem um hook {0} próprio, e o Git LFS precisa dele para enviar os \
          arquivos. Acrescente a esse hook a linha: git lfs {0} \"$@\""
     )]
@@ -270,6 +275,7 @@ impl GitError {
             Self::SubmoduleChanged => "submodule-changed",
             Self::SubmoduleLonely(_) => "submodule-lonely",
             Self::SubmoduleStays(_) => "submodule-stays",
+            Self::PatternNegated(_) => "pattern-negated",
             Self::LfsMissing => "lfs-missing",
             Self::AlreadyTracked(_) => "already-tracked",
             Self::HookInTheWay(_) => "hook-in-the-way",

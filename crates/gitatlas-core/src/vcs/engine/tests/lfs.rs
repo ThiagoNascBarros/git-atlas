@@ -62,6 +62,32 @@ fn a_hook_of_the_user_stays() {
 }
 
 #[test]
+fn hooks_in_the_project_also_go_back() {
+    let bench = bench();
+    bench.sandbox.commit("a.txt", "um\n", "Um");
+    bench.sandbox.git(&["config", "core.hooksPath", ".husky"]);
+    fs::create_dir(bench.sandbox.path().join(".husky")).unwrap();
+    script(&bench.sandbox.path().join(".husky/pre-commit"), "exit 0");
+    bench.goes_back_and_forth(|engine| {
+        engine.track_large("*.psd").unwrap();
+        assert!(engine.repository().root().join(".husky/pre-push").exists());
+    });
+    assert!(bench.sandbox.path().join(".husky/pre-push").exists());
+    bench.engine.undo().unwrap();
+    let hooks = fs::read_dir(bench.sandbox.path().join(".husky")).unwrap();
+    let hooks: Vec<_> = hooks.map(|it| it.unwrap().file_name()).collect();
+    assert_eq!(hooks, ["pre-commit"]);
+}
+
+#[test]
+fn a_pattern_that_git_ignores_is_refused() {
+    let bench = bench();
+    let error = bench.engine.track_large(" !*.psd").unwrap_err();
+    assert_eq!(error.code(), "pattern-negated");
+    assert!(!bench.sandbox.path().join(".gitattributes").exists());
+}
+
+#[test]
 fn sends_and_brings_the_content() {
     let (bench, server) = sent();
     let stored = server.path().join("lfs/objects");

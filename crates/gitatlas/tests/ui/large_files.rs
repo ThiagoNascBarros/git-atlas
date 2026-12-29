@@ -47,6 +47,11 @@ fn chooses_what_goes_to_git_lfs() {
     ui.fill("large-pattern", "*.psd");
     ui.click("Rastrear");
     ui.wait_until("why not", |ui| ui.shows("*.psd já é rastreado pelo Git LFS."));
+    ui.fill("large-pattern", "!*.psd");
+    ui.press("enter");
+    let negated = "!*.psd não serve, porque o Git não aceita \"!\" no começo. Escreva só o que vai \
+                   para o Git LFS, como *.psd.";
+    ui.wait_until("why not", |ui| ui.shows(negated));
     ui.click("Parar de rastrear *.psd");
     ui.wait_until("none", |ui| ui.shows(EMPTY));
     ui.click("Concluir");
