@@ -98,11 +98,13 @@ impl RepositorySession {
             trip,
             carry,
             move |problem, cx| {
-                let Some(problem) = problem else { return };
-                // Not now: the session is the one that tells.
-                cx.defer(move |cx| {
-                    this.update(cx, |_, cx| cx.emit(SessionEvent::Problem(problem.into()))).ok();
-                });
+                if let Some(problem) = problem {
+                    // This runs while the session is being updated.
+                    cx.defer(move |cx| {
+                        this.update(cx, |_, cx| cx.emit(SessionEvent::Problem(problem.into())))
+                            .ok();
+                    });
+                }
             },
             cx,
         );
