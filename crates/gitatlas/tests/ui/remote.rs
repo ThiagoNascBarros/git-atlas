@@ -41,7 +41,8 @@ fn fetching_shows_what_there_is_to_pull() {
         open(|_, bruno| send(bruno, "b.txt", "Do Bruno"));
     ui.click("Buscar");
     ui.wait_until("a busca acabar", |ui| ui.shows("Puxar main, 1 commit"));
-    assert!(ui.shows("Buscou agora"));
+    // The commits may show up while the fetch is still ending.
+    ui.wait_until("a hora da busca", |ui| ui.shows("Buscou agora"));
     ui.shot("buscar");
     ui.click("Puxar main, 1 commit");
     ui.wait_until("o commit chegar", |ui| ui.shows("main recebeu 1 commit."));
