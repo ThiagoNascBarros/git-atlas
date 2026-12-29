@@ -69,6 +69,10 @@ pub enum GitError {
     OperationLeft,
     #[error("Use um endereço https://, ssh://, usuario@servidor:pasta ou uma pasta.")]
     BadAddress,
+    #[error("Já existe um remoto chamado \"{0}\".")]
+    RemoteExists(String),
+    #[error("\"{0}\" não serve como nome de remoto. Use letras, números, - _ e . sem espaços.")]
+    BadRemoteName(String),
     #[error("{0} já existe e não está vazia.")]
     FolderTaken(PathBuf),
     #[error("Cancelado.")]
@@ -163,6 +167,8 @@ impl GitError {
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
             Self::BadAddress => "bad-address",
+            Self::RemoteExists(_) => "remote-exists",
+            Self::BadRemoteName(_) => "bad-remote-name",
             Self::FolderTaken(_) => "folder-taken",
             Self::Cancelled => "cancelled",
             Self::TimedOut => "timed-out",

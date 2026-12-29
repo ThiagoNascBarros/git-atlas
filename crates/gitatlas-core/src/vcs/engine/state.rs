@@ -79,7 +79,9 @@ impl Name {
     }
 }
 
-const TAGS: &str = "refs/tags/";
+const BRANCHES: &str = "refs/heads/";
+/// The copies of the branches of the servers. Any fetch changes them.
+const SERVERS: &str = "refs/remotes/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
@@ -90,7 +92,8 @@ pub struct State {
     index: BTreeMap<Name, Vec<String>>,
     /// The newest comes first.
     stashes: Vec<Stash>,
-    /// What the configuration says of each branch, such as the one of the server that it follows.
+    /// What the configuration says of each branch, such as the one of the server that it follows, and
+    /// of each server.
     branches: BTreeMap<String, Vec<String>>,
     pub operation: Option<OperationKind>,
     files: BTreeMap<Name, Option<Copy>>,
@@ -129,20 +132,20 @@ impl State {
     }
 
     /// The same for two states that are the same, without the files. What the configuration says of a
-    /// branch is not here, and neither are the tags, that come along with any fetch: they only matter
+    /// branch is not here, and neither is what any fetch changes, such as the tags: they only matter
     /// to who changes them, and the delta tells.
     pub fn digest(&self) -> String {
-        let is_branch = |(name, _): &(&String, &String)| !name.starts_with(TAGS);
+        let is_branch = |(name, _): &(&String, &String)| name.starts_with(BRANCHES);
         let branches: BTreeMap<_, _> = self.references.iter().filter(is_branch).collect();
         let all = (&self.head, branches, &self.index, &self.stashes, &self.operation);
         let digest = Sha256::digest(format!("{all:?}"));
         digest.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
-    /// The tags that the delta changed are as it left them.
-    pub fn has_tags_of(&self, delta: &Delta, direction: Direction) -> bool {
-        let mut tags = delta.references.iter().filter(|(name, _)| name.starts_with(TAGS));
-        tags.all(|(name, pair)| self.references.get(name) == pair.along(direction).0.as_ref())
+    /// The tags, and what is known of the servers, are as the delta left them.
+    pub fn has_others_of(&self, delta: &Delta, direction: Direction) -> bool {
+        let mut others = delta.references.iter().filter(|(name, _)| !name.starts_with(BRANCHES));
+        others.all(|(name, pair)| self.references.get(name) == pair.along(direction).0.as_ref())
     }
 
     /// With `moves`, what changed in the index also changed in the work tree.
@@ -152,11 +155,17 @@ impl State {
             let changed: BTreeSet<_> = files.iter().map(|(name, _)| name).collect();
             self.files.keys().filter(|name| !changed.contains(name)).cloned().collect()
         };
+        let branches = differences(&self.branches, &after.branches);
+        let mut references = differences(&self.references, &after.references);
+        // It was a fetch, that may run at the same time, and not what is being done.
+        if !branches.iter().any(|(name, _)| name.starts_with("remote.")) {
+            references.retain(|(name, _)| !name.starts_with(SERVERS));
+        }
         Delta {
             still: moves.then(copied),
-            branches: differences(&self.branches, &after.branches),
+            branches,
             head: Pair::new(&self.head, &after.head),
-            references: differences(&self.references, &after.references),
+            references,
             index: differences(&self.index, &after.index),
             stashes: Pair::new(&self.stashes, &after.stashes),
             files: files
@@ -184,9 +193,12 @@ fn read_head(repository: &Repository) -> Result<String, GitError> {
 }
 
 fn read_references(repository: &Repository) -> Result<BTreeMap<String, String>, GitError> {
-    let format = "--format=%(refname) %(objectname)";
-    let output = text(&repository.run(["for-each-ref", format, "refs/heads", "refs/tags"])?);
+    let format = "--format=%(refname) %(objectname)%(symref)";
+    let kinds = [BRANCHES, "refs/tags/", SERVERS];
+    let output = text(&repository.run(["for-each-ref", format].into_iter().chain(kinds))?);
     let pairs = output.lines().filter_map(|line| line.split_once(' '));
+    // The ones that point to another, such as `origin/HEAD`, go along with it.
+    let pairs = pairs.filter(|(_, hash)| !hash.contains('/'));
     Ok(pairs.map(|(name, hash)| (name.to_owned(), hash.to_owned())).collect())
 }
 
@@ -208,8 +220,9 @@ fn read_stashes(repository: &Repository) -> Result<Vec<Stash>, GitError> {
 }
 
 fn read_branches(repository: &Repository) -> Result<BTreeMap<String, Vec<String>>, GitError> {
-    let output = match repository.run(["config", "--local", "-z", "--get-regexp", r"^branch\."]) {
-        // Quiet: there is nothing about any branch.
+    let names = r"^(branch\.|remote\.|fetch\.prune$)";
+    let output = match repository.run(["config", "--local", "-z", "--get-regexp", names]) {
+        // Quiet: there is nothing about any of them.
         Err(GitError::Failed(text)) if text.is_empty() => return Ok(BTreeMap::new()),
         output => text(&output?),
     };
@@ -383,6 +396,28 @@ impl Delta {
             }
             for value in to.iter().flatten() {
                 runner.run(["config", "--local", "--add", name, value])?;
+            }
+        }
+        self.forget_servers(direction, runner)?;
+        Ok(())
+    }
+
+    /// What was fetched after the server came would stay without it.
+    fn forget_servers(
+        &self,
+        direction: Direction,
+        runner: &mut Runner<'_>,
+    ) -> Result<(), GitError> {
+        let left = self.branches.iter().filter(|(_, pair)| pair.along(direction).1.is_none());
+        let names = left.filter_map(|(name, _)| {
+            name.strip_prefix("remote.").and_then(|it| it.strip_suffix(".url"))
+        });
+        for name in names {
+            let format = "--format=delete %(refname)";
+            let all = format!("{SERVERS}{name}/");
+            let lines = runner.repository().run(["for-each-ref", format, &all])?;
+            if !lines.is_empty() {
+                runner.run_with(["update-ref", "--no-deref", "--stdin"], &lines)?;
             }
         }
         Ok(())

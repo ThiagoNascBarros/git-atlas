@@ -6,6 +6,7 @@ mod notice;
 mod photos;
 mod push;
 mod questions;
+mod remotes;
 mod saver;
 mod session;
 mod settings;

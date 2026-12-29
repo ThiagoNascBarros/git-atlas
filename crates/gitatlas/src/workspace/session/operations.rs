@@ -26,7 +26,7 @@ impl RepositorySession {
     }
 
     /// The same, and then tells what was done, if it worked.
-    fn operate_and(
+    pub(super) fn operate_and(
         &mut self,
         act: impl FnOnce(&Engine) -> Result<Entry, GitError> + Send + 'static,
         then: impl FnOnce(&mut Self, Option<Entry>, &mut Context<Self>) + 'static,

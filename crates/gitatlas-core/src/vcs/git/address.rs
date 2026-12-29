@@ -28,6 +28,18 @@ pub fn check_address(address: &str) -> Result<(), GitError> {
     if is_ssh { Ok(()) } else { wrong() }
 }
 
+/// For showing: the password that may be in it is not for who looks at the screen.
+pub fn without_password(address: &str) -> String {
+    let hidden = || {
+        let (scheme, rest) = address.split_once("://")?;
+        let end = rest.find('/').unwrap_or(rest.len());
+        let (user, _) = rest[..end].rsplit_once('@')?;
+        let (name, _) = user.split_once(':')?;
+        Some(format!("{scheme}://{name}:***{}", &rest[user.len()..]))
+    };
+    hidden().unwrap_or_else(|| address.to_owned())
+}
+
 /// The name of the folder for a clone, as Git picks it.
 pub fn name_in(address: &str) -> Option<&str> {
     let address = address.trim().trim_end_matches('/');
@@ -41,6 +53,19 @@ pub fn name_in(address: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hides_the_password_of_an_address() {
+        for (address, shown) in [
+            ("https://ana:segredo@servidor/loja.git", "https://ana:***@servidor/loja.git"),
+            ("https://ana:a@b@servidor/loja.git", "https://ana:***@servidor/loja.git"),
+            ("https://ana@servidor/loja.git", "https://ana@servidor/loja.git"),
+            ("https://servidor:8080/a@b", "https://servidor:8080/a@b"),
+            ("git@servidor:ana/loja.git", "git@servidor:ana/loja.git"),
+        ] {
+            assert_eq!(without_password(address), shown);
+        }
+    }
 
     #[test]
     fn knows_addresses_and_the_name_in_them() {

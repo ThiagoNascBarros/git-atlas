@@ -5,6 +5,7 @@ use crate::vcs::git::testing::Sandbox;
 
 mod branches;
 mod remote;
+mod remotes;
 
 struct Bench {
     sandbox: Sandbox,

@@ -19,6 +19,8 @@
   window of its own. What is typed only goes to Git or SSH, and Git keeps a password only when asked to (Atlas-031)
 - Clones a repository, with the progress and a way to stop, all of it or only the last commits, and creates one with the
   files to ignore, a license and the name of the first branch (Atlas-029)
+- Shows the servers of a repository, tests whether they answer, and adds, changes and removes them, with a way back. A
+  fetch can forget the branches that left the server (Atlas-032)
 
 ## 0.3.0 - 2026-12-28
 

@@ -4,6 +4,7 @@ mod branches;
 mod look;
 mod network;
 mod operations;
+mod remotes;
 
 use std::{
     path::PathBuf,
@@ -61,6 +62,8 @@ pub enum SessionEvent {
     Attention(SharedString),
     /// The server has commits that are not here, and did not take the branch.
     Rejected { branch: String, remote: String, commits: usize },
+    /// There is no server to talk to.
+    NoRemote,
     /// These changes would be lost on the way: someone has to choose.
     InTheWay { trip: Trip, files: Vec<PathBuf> },
 }

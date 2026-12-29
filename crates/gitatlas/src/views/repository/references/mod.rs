@@ -7,10 +7,9 @@ use std::ops::Range;
 use gitatlas_core::{config::ClosedGroups, vcs::git::References};
 use gpui_kit::{
     AnyElement, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    ParentElement as _, Render, Role, ScrollStrategy, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, UniformListScrollHandle,
-    Window,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
+    Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled,
+    TestSupportExt as _, UniformListScrollHandle, Window,
     component::{
         Icon, StyledExt as _, h_flex,
         input::{Input, InputEvent, InputState},
@@ -25,7 +24,7 @@ use gpui_kit::{
 };
 
 use self::rows::{Group, Item, Key, Row, Sign, rows};
-use super::menu::{self, Request, Shortcut};
+use super::menu::{self, Request, Shortcut, Target};
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
@@ -197,7 +196,7 @@ impl ReferencesView {
     ) -> AnyElement {
         let colors = colors(cx);
         let chevron = if is_open { AppIcon::ChevronDown } else { AppIcon::ChevronRight };
-        h_flex()
+        let row = h_flex()
             .id(("reference", at))
             .role(Role::TreeItem)
             .aria_label(format!("{name}, {count}"))
@@ -209,6 +208,13 @@ impl ReferencesView {
             .cursor_pointer()
             .hover(|row| row.bg(colors.hover))
             .when(is_selected, |row| row.bg(colors.selected))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, window, cx| {
+                    this.focus_handle.focus(window, cx);
+                    this.choose(at, cx);
+                }),
+            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.focus_handle.focus(window, cx);
                 this.choose(at, cx);
@@ -218,8 +224,32 @@ impl ReferencesView {
             .child(div().font_semibold().child(name.to_owned()))
             .child(div().flex_1().text_color(colors.secondary).child(count.to_string()))
             .child(Icon::new(chevron).size(ui(14.)).text_color(colors.secondary))
-            .test_support()
-            .into_any_element()
+            .test_support();
+        match group {
+            Group::Remote => self.with_menu(row, &Target::Server(name.to_owned()), cx),
+            _ => row.into_any_element(),
+        }
+    }
+
+    /// What a right click on the row offers.
+    fn with_menu(
+        &self,
+        row: impl ParentElement + Styled + InteractiveElement + IntoElement + 'static,
+        target: &Target,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let groups = menu::items(target, self.is_read_only);
+        if groups.is_empty() {
+            return row.into_any_element();
+        }
+        let this = cx.weak_entity();
+        row.context_menu(move |it, _, _| {
+            let this = this.clone();
+            menu::build(it, &groups, true, move |request, cx| {
+                this.update(cx, |_, cx| cx.emit(ReferencesEvent::Ask(request))).ok();
+            })
+        })
+        .into_any_element()
     }
 
     fn render_item(
@@ -301,18 +331,7 @@ impl ReferencesView {
                     .children(signs(item.sign)),
             )
             .test_support();
-        let groups = menu::items(&item.target, self.is_read_only);
-        if groups.is_empty() {
-            return row.into_any_element();
-        }
-        let this = cx.weak_entity();
-        row.context_menu(move |it, _, _| {
-            let this = this.clone();
-            menu::build(it, &groups, true, move |request, cx| {
-                this.update(cx, |_, cx| cx.emit(ReferencesEvent::Ask(request))).ok();
-            })
-        })
-        .into_any_element()
+        self.with_menu(row, &item.target, cx)
     }
 
     /// The field that filters, made the first time.

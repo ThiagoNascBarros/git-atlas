@@ -141,6 +141,9 @@ impl Workspace {
                     let workspace = cx.weak_entity();
                     Notice::Rejected { branch, remote, commits, session: from, workspace }
                 }
+                SessionEvent::NoRemote => {
+                    Notice::NoRemote { session: from, workspace: cx.weak_entity() }
+                }
                 SessionEvent::InTheWay { trip, files } => {
                     return Self::ask_carry(session, trip, files, window, cx);
                 }

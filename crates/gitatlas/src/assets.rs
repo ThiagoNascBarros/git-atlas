@@ -61,6 +61,7 @@ app_icons! {
     Globe => "globe",
     History => "history",
     Info => "info",
+    Link => "link",
     List => "text-bullet-list",
     Merge => "merge",
     Moon => "weather-moon",

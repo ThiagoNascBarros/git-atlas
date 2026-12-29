@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 use jiff::Timestamp;
 
-use super::{RepositoryEvent, RepositoryView};
+use super::{RepositoryEvent, RepositoryView, menu::Request};
 use crate::{
     assets::AppIcon,
     text::{count, fetched},
@@ -206,6 +206,11 @@ impl RepositoryView {
                     .item(
                         item("Puxar todas as branches", RepositoryEvent::PullAll)
                             .icon(Icon::new(AppIcon::ArrowDown)),
+                    )
+                    .separator()
+                    .item(
+                        item("Configurar remotos", RepositoryEvent::Ask(Request::Remotes))
+                            .icon(Icon::new(AppIcon::Settings)),
                     )
             })
     }

@@ -6,6 +6,7 @@ mod copies;
 mod ignore;
 mod journal;
 mod remote;
+mod remotes;
 mod runner;
 mod stash;
 mod state;
@@ -189,7 +190,7 @@ impl Engine {
             };
             let now = State::read(&self.repository, &[], copies)?;
             if now.digest() != *from
-                || !now.has_tags_of(&target.delta, direction)
+                || !now.has_others_of(&target.delta, direction)
                 || !target.delta.is_as_left(direction, &self.repository)?
             {
                 return Err(GitError::ChangedOutside(target.label));
