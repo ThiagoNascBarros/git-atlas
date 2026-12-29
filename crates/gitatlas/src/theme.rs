@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use gitatlas_core::config::ThemeChoice;
 use gpui_kit::{
-    App, Hsla, Pixels, Rems, Result, Window,
+    Anchor, App, Hsla, Pixels, Rems, Result, Window,
     component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry},
     px, rems,
 };
@@ -25,6 +25,9 @@ pub fn install(cx: &mut App) -> Result<()> {
     Theme::update(cx, |theme| {
         theme.light_theme = light;
         theme.dark_theme = dark;
+        // Over the history and the line at the bottom, where there is nothing to press.
+        theme.notification.placement = Anchor::BottomCenter;
+        theme.notification.margins.bottom = px(44.);
     });
     Theme::sync_system_appearance(None, cx);
     size_text(cx);

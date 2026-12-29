@@ -61,6 +61,13 @@ pub enum GitError {
     BranchExists(String),
     #[error("\"{0}\" não serve como nome de branch. Use letras, números, - _ . e / sem espaços.")]
     BadBranchName(String),
+    #[error("Já existe uma tag chamada \"{0}\".")]
+    TagExists(String),
+    #[error("\"{0}\" não serve como nome de tag. Use letras, números, - _ . e / sem espaços.")]
+    BadTagName(String),
+    /// The tag and the server.
+    #[error("A tag {0} não está no {1}.")]
+    TagNotThere(String, String),
     #[error("\"{0}\" é a branch atual. Mude para outra antes de excluir.")]
     BranchInUse(String),
     #[error(
@@ -83,6 +90,9 @@ pub enum GitError {
     Unreachable,
     #[error("O servidor não aceitou o seu acesso. Confira a sua conta, a senha ou a chave SSH.")]
     AccessDenied,
+    /// What was to be deleted there.
+    #[error("O servidor já não tem o que era para excluir.")]
+    AlreadyGone,
     #[error("O servidor não tem este repositório, ou a sua conta não pode vê-lo.")]
     RepositoryMissing,
     #[error("Este computador ainda não conhece o servidor, então o SSH não se conectou.")]
@@ -103,8 +113,6 @@ pub enum GitError {
     Diverged(String),
     #[error("\"{0}\" está aberta em outra pasta: {1}. Puxe por lá.")]
     BranchElsewhere(String, PathBuf),
-    #[error("Há arquivos preparados. Faça o commit ou retire-os antes de juntar os dois lados.")]
-    StagedLeft,
     /// Nothing was changed.
     #[error(
         "Os seus commits batem com os do servidor em {} ({}). Nada mudou. Puxe com merge para \
@@ -120,6 +128,29 @@ pub enum GitError {
     /// By a rule of the server, with what it said.
     #[error("O servidor recusou o envio.\n{0}")]
     PushRefused(String),
+    #[error("Há arquivos preparados. Faça o commit ou retire-os antes de continuar.")]
+    StagedLeft,
+    #[error("A branch atual já está como ficaria: não há nada para mudar.")]
+    NothingToCopy,
+    #[error("\"{0}\" já tem todos estes commits.")]
+    NothingToMerge(String),
+    #[error("\"{0}\" tem commits próprios, então não dá para só avançar. Crie um commit de merge.")]
+    CannotForward(String),
+    /// Nothing was changed.
+    #[error(
+        "Os dois lados mudaram as mesmas linhas em {} ({}). Nada mudou. Crie um commit de merge \
+         para resolver.",
+        files_of(.0), names(.0).trim_end_matches('.')
+    )]
+    MergeConflicts(Vec<PathBuf>),
+    #[error("Não há mais uma operação parada neste repositório.")]
+    NoOperation,
+    #[error("Este commit ficou sem nenhuma alteração. Use \"Pular commit\" para deixá-lo de fora.")]
+    EmptyStep,
+    #[error("Há alterações que não estão preparadas. Prepare ou descarte antes de continuar.")]
+    UnstagedLeft,
+    #[error("{0} não tem mais conflitos.")]
+    NoConflict(PathBuf),
     /// What Git said.
     #[error("{0}")]
     Failed(String),
@@ -164,6 +195,9 @@ impl GitError {
             Self::ChangesInTheWay(_) => "changes-in-the-way",
             Self::BranchExists(_) => "branch-exists",
             Self::BadBranchName(_) => "bad-branch-name",
+            Self::TagExists(_) => "tag-exists",
+            Self::BadTagName(_) => "bad-tag-name",
+            Self::TagNotThere(..) => "tag-not-there",
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
             Self::BadAddress => "bad-address",
@@ -174,6 +208,7 @@ impl GitError {
             Self::TimedOut => "timed-out",
             Self::Unreachable => "unreachable",
             Self::AccessDenied => "access-denied",
+            Self::AlreadyGone => "already-gone",
             Self::RepositoryMissing => "repository-missing",
             Self::ServerUnknown => "server-unknown",
             Self::ServerChanged => "server-changed",
@@ -181,11 +216,19 @@ impl GitError {
             Self::NoUpstream(_) => "no-upstream",
             Self::Diverged(_) => "diverged",
             Self::BranchElsewhere(..) => "branch-elsewhere",
-            Self::StagedLeft => "staged-left",
             Self::RebaseConflicts(_) => "rebase-conflicts",
             Self::PushRejected => "push-rejected",
             Self::LeaseBroken => "lease-broken",
             Self::PushRefused(_) => "push-refused",
+            Self::StagedLeft => "staged-left",
+            Self::NothingToCopy => "nothing-to-copy",
+            Self::NothingToMerge(_) => "nothing-to-merge",
+            Self::CannotForward(_) => "cannot-forward",
+            Self::MergeConflicts(_) => "merge-conflicts",
+            Self::NoOperation => "no-operation",
+            Self::EmptyStep => "empty-step",
+            Self::UnstagedLeft => "unstaged-left",
+            Self::NoConflict(_) => "no-conflict",
             Self::Failed(_) => "git-failed",
         }
     }

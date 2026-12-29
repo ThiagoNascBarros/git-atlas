@@ -125,6 +125,10 @@ impl RepositorySession {
                 let text = "O Git deixou de rastrear, e o que está na pasta ficou.".to_owned();
                 self.operate_and(move |engine| engine.untrack(&files), done(text), cx);
             }
+            FilesEvent::Resolve(path) => self.open_conflict(path.clone(), cx),
+            FilesEvent::TakeSide(files, side) => {
+                self.take_side(files.iter().map(|it| it.path.clone()).collect(), *side, cx);
+            }
             // For who has the window.
             FilesEvent::EditIgnore => {}
         }
@@ -307,6 +311,10 @@ impl RepositorySession {
         match event {
             CommitEvent::Commit { message, amend } => {
                 let (message, amend) = (message.clone(), *amend);
+                let operation = &self.view.read(cx).status().operation;
+                if !amend && operation.as_ref().is_some_and(|it| !it.is_paused) {
+                    return self.end_step(message, cx);
+                }
                 self.operate_and(
                     move |engine| engine.commit(&message, amend),
                     move |_, done, cx| {

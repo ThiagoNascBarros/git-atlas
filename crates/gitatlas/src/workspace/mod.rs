@@ -1,7 +1,9 @@
 //! Wiring: carries screen events to the backend and its answers back.
 
 mod branches;
+mod commits;
 mod create;
+mod merge;
 mod notice;
 mod photos;
 mod push;
@@ -12,6 +14,7 @@ mod session;
 mod settings;
 mod start;
 mod tabs;
+mod tags;
 mod templates;
 
 use std::cell::Cell;
@@ -39,7 +42,7 @@ use self::{
 };
 use crate::{
     actions::{
-        CloseSettings, CloseTab, CreateBranch, FindCommit, NewTab, NextTab, OpenFolder,
+        CloseSettings, CloseTab, CreateBranch, CreateTag, FindCommit, NewTab, NextTab, OpenFolder,
         OpenSettings, PreviousTab, PutAway, Quit, Redo, Undo,
     },
     assets::AppIcon,
@@ -246,6 +249,12 @@ impl Workspace {
                     session.update(cx, |it, cx| it.create_branch(name, from, switch, cx));
                 }
             }
+            // For the session.
+            RepositoryEvent::Abort => self.ask_abort(window, cx),
+            RepositoryEvent::Resolve
+            | RepositoryEvent::LeaveConflicts
+            | RepositoryEvent::Continue
+            | RepositoryEvent::Skip => {}
         }
     }
 
@@ -273,6 +282,8 @@ impl Workspace {
             if is_first.replace(false) {
                 form.update(cx, |form, cx| form.focus(window, cx));
             }
+            // Enter is for the form. Without motion, the dialog would leave before the form tells.
+            let dialog = dialog.on_ok(|_, _, _| false);
             dialog.w(ui_px(440., cx)).title("Guardar alterações para depois").child(form.clone())
         });
     }
@@ -432,6 +443,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &CreateBranch, window, cx| {
                 this.on_shortcut(Request::CreateBranch(None), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CreateTag, window, cx| {
+                this.on_shortcut(Request::CreateTag(None), window, cx);
             }))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .size_full()

@@ -83,19 +83,49 @@ const BRANCHES: &str = "refs/heads/";
 /// The copies of the branches of the servers. Any fetch changes them.
 const SERVERS: &str = "refs/remotes/";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Maps as lists of pairs: a key of JSON can only be a text.
+mod pairs {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<K: Serialize, V: Serialize, S: Serializer>(
+        map: &BTreeMap<K, V>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(map)
+    }
+
+    pub fn deserialize<'de, K, V, D>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+    where
+        K: Deserialize<'de> + Ord,
+        V: Deserialize<'de>,
+        D: Deserializer<'de>,
+    {
+        Ok(Vec::<(K, V)>::deserialize(deserializer)?.into_iter().collect())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
     /// The full name of the branch, or a commit.
     head: String,
     references: BTreeMap<String, String>,
     /// Each path with `mode hash stage`. In a conflict, there are up to three.
+    #[serde(with = "pairs")]
     index: BTreeMap<Name, Vec<String>>,
     /// The newest comes first.
     stashes: Vec<Stash>,
     /// What the configuration says of each branch, such as the one of the server that it follows, and
     /// of each server.
     branches: BTreeMap<String, Vec<String>>,
+    /// Only what was before an operation goes to the disk.
+    #[serde(skip)]
     pub operation: Option<OperationKind>,
+    /// To tell the operation from another one.
+    #[serde(skip)]
+    origin: Option<String>,
+    #[serde(with = "pairs")]
     files: BTreeMap<Name, Option<Copy>>,
 }
 
@@ -113,13 +143,16 @@ impl State {
             let stashes = scope.spawn(|| read_stashes(repository));
             let branches = scope.spawn(|| read_branches(repository));
             let operation = scope.spawn(|| repository.operation());
+            let head = read_head(repository)?;
+            let operation = finished(operation.join())?;
             Ok::<_, GitError>(Self {
-                head: read_head(repository)?,
+                head,
                 references: finished(references.join())?,
                 index: finished(index.join())?,
                 stashes: finished(stashes.join())?,
                 branches: finished(branches.join())?,
-                operation: finished(operation.join())?.map(|operation| operation.kind),
+                operation: operation.as_ref().map(|operation| operation.kind),
+                origin: operation.map(|operation| operation.origin),
                 files: BTreeMap::new(),
             })
         })?;
@@ -129,6 +162,48 @@ impl State {
             state.files.insert(name, copy);
         }
         Ok(state)
+    }
+
+    /// The commit that is checked out. `None` before the first one.
+    pub fn commit(&self) -> Option<&String> {
+        match self.head.starts_with("refs/") {
+            true => self.references.get(&self.head),
+            false => Some(&self.head),
+        }
+    }
+
+    /// The same from the start to the end of an operation, and only for it.
+    pub fn origin(&self) -> Option<String> {
+        let origin = self.origin.as_ref()?;
+        // These two only move at the end.
+        let is_whole = origin.starts_with("rebase ") || origin.starts_with("sequence ");
+        let commit = self.commit().filter(|_| !is_whole);
+        Some(format!("{origin} {}", commit.map_or("", String::as_str)))
+    }
+
+    /// The files of which there is a copy.
+    pub fn files(&self) -> Vec<PathBuf> {
+        self.files.keys().map(|name| PathBuf::from(OsStr::from_bytes(name.bytes()))).collect()
+    }
+
+    /// The names of the copies.
+    pub fn copies(&self) -> impl Iterator<Item = &str> {
+        self.files.values().flatten().map(|copy| copy.content.as_str())
+    }
+
+    /// This same state, with the references that others changed since then. `mine` is what the
+    /// operation changed, besides the branch that it is about.
+    pub fn with_others(mut self, after: &Self, mine: &Delta) -> Self {
+        let is_mine = |name: &String| {
+            *name == self.head || mine.references.iter().any(|(changed, _)| changed == name)
+        };
+        let others = after.references.iter().filter(|(name, _)| !is_mine(name));
+        let mut references: BTreeMap<_, _> =
+            others.map(|(name, hash)| (name.clone(), hash.clone())).collect();
+        let kept = self.references.iter().filter(|(name, _)| is_mine(name));
+        references.extend(kept.map(|(name, hash)| (name.clone(), hash.clone())));
+        self.references = references;
+        self
     }
 
     /// The same for two states that are the same, without the files. What the configuration says of a
@@ -278,6 +353,11 @@ impl Delta {
         Self { still: None, ..self.clone() } == Self::default()
     }
 
+    /// Nothing changed besides what is ready for the next commit.
+    pub fn is_only_index(&self) -> bool {
+        Self { still: None, index: Vec::new(), ..self.clone() } == Self::default()
+    }
+
     /// The files that go along with the index, and whether there is one before and after.
     fn moved(&self, direction: Direction) -> impl Iterator<Item = (&Name, bool, bool)> {
         let copied: BTreeSet<_> = self.files.iter().map(|(name, _)| name).collect();
@@ -368,21 +448,7 @@ impl Delta {
                 runner.run(["stash", "store", "-q", "-m", &stash.message, &stash.hash])?;
             }
         }
-        if !self.index.is_empty() {
-            let mut input = Vec::new();
-            for (name, pair) in &self.index {
-                let (from, to) = pair.along(direction);
-                // Without this, the other sides of a conflict would stay.
-                if from.is_some() {
-                    let none = "0".repeat(40);
-                    input.extend([format!("0 {none}\t").as_bytes(), name.bytes(), b"\0"].concat());
-                }
-                for entry in to.iter().flatten() {
-                    input.extend([entry.as_bytes(), b"\t", name.bytes(), b"\0"].concat());
-                }
-            }
-            runner.run_with(["update-index", "-z", "--index-info"], &input)?;
-        }
+        self.apply_index(direction, runner)?;
         let come = self.moved(direction).filter(|(_, _, comes)| *comes);
         let come: Vec<u8> = come.flat_map(|(name, _, _)| [name.bytes(), b"\0"].concat()).collect();
         if !come.is_empty() {
@@ -421,6 +487,30 @@ impl Delta {
             }
         }
         Ok(())
+    }
+
+    /// Only what is ready for the next commit.
+    pub fn apply_index(
+        &self,
+        direction: Direction,
+        runner: &mut Runner<'_>,
+    ) -> Result<(), GitError> {
+        if self.index.is_empty() {
+            return Ok(());
+        }
+        let mut input = Vec::new();
+        for (name, pair) in &self.index {
+            let (from, to) = pair.along(direction);
+            // Without this, the other sides of a conflict would stay.
+            if from.is_some() {
+                let none = "0".repeat(40);
+                input.extend([format!("0 {none}\t").as_bytes(), name.bytes(), b"\0"].concat());
+            }
+            for entry in to.iter().flatten() {
+                input.extend([entry.as_bytes(), b"\t", name.bytes(), b"\0"].concat());
+            }
+        }
+        runner.run_with(["update-index", "-z", "--index-info"], &input).map(|_| ())
     }
 
     fn apply_references(

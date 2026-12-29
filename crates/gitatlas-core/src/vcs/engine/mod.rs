@@ -2,14 +2,19 @@
 //! the exact commands and with what it takes to go back.
 
 mod branches;
+mod commits;
+mod conflicts;
 mod copies;
 mod ignore;
 mod journal;
+mod merge;
+mod operation;
 mod remote;
 mod remotes;
 mod runner;
 mod stash;
 mod state;
+mod tags;
 #[cfg(test)]
 mod tests;
 
@@ -32,12 +37,25 @@ use super::git::{
 
 pub use self::{
     branches::{Carry, Place},
+    commits::{Reset, ResetPreview},
     ignore::{IGNORE_FILE, Ignore},
     journal::{Entry, EntryKind, Failure},
+    merge::{Joining, MergeWay},
     remote::{Pulled, Sent},
     runner::{Command, Runner},
     state::Direction,
 };
+
+/// What something does to the files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum How {
+    /// Only to the ones it says.
+    InPlace,
+    /// They go along with the index.
+    Moving,
+    /// The same, back to how it was before the operation that is halfway.
+    Cancelling,
+}
 
 /// Writes in a repository. Every method blocks.
 #[derive(Debug)]
@@ -53,7 +71,7 @@ pub struct Engine {
 impl Engine {
     /// Keeps the journal in this folder, which must be only of this repository.
     pub fn new(repository: Repository, folder: PathBuf) -> Self {
-        let journal = Mutex::new(Journal::new(folder.join("journal.jsonl")));
+        let journal = Mutex::new(Journal::new(&folder));
         Self { repository, folder, journal, can_write: OnceLock::new() }
     }
 
@@ -69,7 +87,7 @@ impl Engine {
         files: &[PathBuf],
         act: impl FnOnce(&mut Runner<'_>) -> Result<(), GitError>,
     ) -> Result<Entry, GitError> {
-        self.perform_with(label.into(), files, false, act)
+        self.perform_with(label.into(), files, How::InPlace, act)
     }
 
     /// The same, for what goes to another commit: what changes in the index also changes in the work
@@ -80,14 +98,14 @@ impl Engine {
         files: &[PathBuf],
         act: impl FnOnce(&mut Runner<'_>) -> Result<(), GitError>,
     ) -> Result<Entry, GitError> {
-        self.perform_with(label.into(), files, true, act)
+        self.perform_with(label.into(), files, How::Moving, act)
     }
 
     fn perform_with(
         &self,
         label: String,
         files: &[PathBuf],
-        moves: bool,
+        how: How,
         act: impl FnOnce(&mut Runner<'_>) -> Result<(), GitError>,
     ) -> Result<Entry, GitError> {
         self.alone(|journal, copies| {
@@ -95,7 +113,7 @@ impl Engine {
             let mut runner = Runner::new(&self.repository);
             let result = act(&mut runner);
             let after = State::read(&self.repository, files, copies)?;
-            let delta = before.delta(&after, moves);
+            let delta = before.delta(&after, how != How::InPlace);
             let kind = EntryKind::Do;
             let mut entry = Entry {
                 id: journal.next_id(),
@@ -103,7 +121,10 @@ impl Engine {
                 kind,
                 label,
                 commands: Vec::new(),
-                can_undo: before.operation == after.operation,
+                can_undo: before.operation == after.operation
+                    && (after.operation.is_none() || before.commit() == after.commit()),
+                since: None,
+                notice: runner.take_notice(),
                 error: None,
                 before: before.digest(),
                 after: after.digest(),
@@ -121,6 +142,13 @@ impl Engine {
                     )),
                 }
             });
+            if result.is_ok() {
+                let states = (before, &after);
+                let missing = self.follow_operation(journal, copies, states, how, &mut entry)?;
+                if let Some(index) = missing {
+                    index.apply_index(Direction::Back, &mut runner)?;
+                }
+            }
             entry.commands = runner.into_commands();
             entry.error = result.as_ref().err().map(Failure::from);
             journal.add(entry.clone(), copies)?;
@@ -143,6 +171,8 @@ impl Engine {
                 label: label.to_owned(),
                 commands: vec![Command::from(&git)],
                 can_undo: false,
+                since: None,
+                notice: None,
                 error,
                 before: String::new(),
                 after: String::new(),
@@ -182,7 +212,10 @@ impl Engine {
             };
             let Some(target) = next.cloned() else { return Ok(None) };
             if !target.can_undo {
-                return Err(GitError::CannotUndo(target.label));
+                return Err(match self.repository.operation()? {
+                    Some(_) => GitError::OperationLeft,
+                    None => GitError::CannotUndo(target.label),
+                });
             }
             let (from, to) = match direction {
                 Direction::Back => (&target.after, &target.before),
@@ -207,6 +240,8 @@ impl Engine {
                 label: target.label.clone(),
                 commands: runner.into_commands(),
                 can_undo: false,
+                since: None,
+                notice: None,
                 error: result.as_ref().err().map(Failure::from),
                 before: from.clone(),
                 after: to.clone(),
@@ -351,29 +386,31 @@ impl Engine {
             false => format!("Commit: {title}"),
             true => format!("Corrigir commit: {title}"),
         };
-        self.perform(label, &[], |runner| {
-            let repository = runner.repository();
-            if !repository.run(["ls-files", "--unmerged"])?.is_empty() {
-                return Err(GitError::ConflictsLeft);
-            }
-            let mut arguments = vec!["commit", "-q", "-F", "-"];
-            if amend {
-                arguments.push("--amend");
-            }
-            let error = match runner.run_with(arguments, message.as_bytes()) {
-                Ok(_) => return Ok(()),
-                Err(error) => error,
-            };
-            // Git answers in the language of the system, so the reason comes from asking again.
-            if repository.run(["var", "GIT_COMMITTER_IDENT"]).is_err() {
-                return Err(GitError::IdentityMissing);
-            }
-            if !amend && repository.run(["diff", "--cached", "--quiet"]).is_ok() {
-                return Err(GitError::NothingToCommit);
-            }
-            Err(error)
-        })
+        self.perform(label, &[], |runner| commit(runner, message, amend))
     }
+}
+
+fn commit(runner: &mut Runner<'_>, message: &str, amend: bool) -> Result<(), GitError> {
+    let repository = runner.repository();
+    if !repository.run(["ls-files", "--unmerged"])?.is_empty() {
+        return Err(GitError::ConflictsLeft);
+    }
+    let mut arguments = vec!["commit", "-q", "-F", "-"];
+    if amend {
+        arguments.push("--amend");
+    }
+    let error = match runner.run_with(arguments, message.as_bytes()) {
+        Ok(_) => return Ok(()),
+        Err(error) => error,
+    };
+    // Git answers in the language of the system, so the reason comes from asking again.
+    if repository.run(["var", "GIT_COMMITTER_IDENT"]).is_err() {
+        return Err(GitError::IdentityMissing);
+    }
+    if !amend && repository.run(["diff", "--cached", "--quiet"]).is_ok() {
+        return Err(GitError::NothingToCommit);
+    }
+    Err(error)
 }
 
 /// What was done to the files, such as `Preparar a.txt` or `Preparar 3 arquivos`.

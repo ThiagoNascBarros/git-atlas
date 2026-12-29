@@ -55,6 +55,18 @@ impl References {
     pub fn current(&self) -> Option<&LocalBranch> {
         self.local.iter().find(|branch| branch.is_current)
     }
+
+    /// The server that people mean when they do not say which one.
+    pub fn main_remote(&self) -> Option<&str> {
+        let upstream = self.current().and_then(|branch| branch.upstream.as_deref());
+        let is_followed = |remote: &&String| {
+            let rest = upstream.and_then(|name| name.strip_prefix(remote.as_str()));
+            rest.is_some_and(|rest| rest.starts_with('/'))
+        };
+        let followed = self.remotes.iter().filter(is_followed).max_by_key(|it| it.len());
+        let origin = || self.remotes.iter().find(|remote| *remote == "origin");
+        followed.or_else(origin).or(self.remotes.first()).map(String::as_str)
+    }
 }
 
 const FORMAT: &str = "--format=%(HEAD)%00%(refname)%00%(symref)%00%(objectname)%00%(*objectname)\
@@ -184,6 +196,27 @@ mod tests {
         // The tag with a message points to the same commit.
         assert_eq!(references.tags[0].hash, references.tags[1].hash);
         assert_eq!(references.head.as_ref(), Some(&references.local[0].hash));
+    }
+
+    #[test]
+    fn suggests_the_server_of_the_branch_or_origin() {
+        let branch = |upstream: &str| LocalBranch {
+            is_current: true,
+            upstream: Some(upstream.into()),
+            ..LocalBranch::default()
+        };
+        let remotes = |names: &[&str]| names.iter().map(|it| it.to_string()).collect();
+        let mut references = References {
+            remotes: remotes(&["ana", "ana/casa", "origin"]),
+            ..References::default()
+        };
+        assert_eq!(references.main_remote(), Some("origin"));
+        references.local = vec![branch("ana/casa/x")];
+        assert_eq!(references.main_remote(), Some("ana/casa"));
+        references.local = vec![branch("anais/x")];
+        references.remotes = remotes(&["ana"]);
+        assert_eq!(references.main_remote(), Some("ana"));
+        assert_eq!(References::default().main_remote(), None);
     }
 
     #[test]
