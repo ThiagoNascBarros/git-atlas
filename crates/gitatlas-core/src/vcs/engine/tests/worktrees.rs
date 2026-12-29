@@ -56,12 +56,48 @@ fn a_new_branch_starts_here_and_follows_nothing() {
     assert_eq!(fs::read_to_string(folder.join("a.txt")).unwrap(), "dois\n");
     let upstream = bench.sandbox.git(&["for-each-ref", "--format=%(upstream)", "refs/heads/novo"]);
     assert_eq!(upstream.trim(), "");
-    // The branch cannot leave while a folder has it.
-    let error = bench.engine.undo().unwrap_err();
-    assert_eq!(error.code(), "branch-open");
+    // Going back takes the folder too, and then what came before can go back.
+    for _ in 0..2 {
+        bench.engine.undo().unwrap().unwrap();
+        assert_eq!((bench.everything(), bench.worktrees()), (before.clone(), 1));
+        assert!(!folder.exists());
+        bench.engine.redo().unwrap().unwrap();
+        assert_eq!(fs::read_to_string(folder.join("a.txt")).unwrap(), "dois\n");
+        assert_eq!(
+            bench.sandbox.repository.worktrees().unwrap()[1].branch.as_deref(),
+            Some("novo")
+        );
+    }
+    // One that already left takes nothing else with it.
     bench.engine.remove_worktree(&folder, &Leaving::default()).unwrap();
     bench.engine.undo().unwrap().unwrap();
     assert_eq!(bench.everything(), before);
+    // Someone needs the folder now.
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("meu.txt"), "meu\n").unwrap();
+    assert_eq!(bench.engine.redo().unwrap_err().code(), "folder-taken");
+    assert_eq!(bench.everything(), before);
+}
+
+#[test]
+fn going_back_never_deletes_what_is_only_there() {
+    let (bench, _place, folder) = ready();
+    bench.sandbox.commit(".gitignore", "*.env\n", "Ignora");
+    bench.add(&folder, "novo", true).unwrap();
+    for file in ["novo.txt", "s.env"] {
+        fs::write(folder.join(file), "meu\n").unwrap();
+        let error = bench.engine.undo().unwrap_err();
+        assert_eq!(error.code(), "folder-first");
+        assert!(error.to_string().contains(folder.to_str().unwrap()), "{error}");
+        fs::remove_file(folder.join(file)).unwrap();
+    }
+    bench.sandbox.git(&["worktree", "lock", folder.to_str().unwrap()]);
+    assert_eq!(bench.engine.undo().unwrap_err().code(), "worktree-locked");
+    bench.sandbox.git(&["worktree", "unlock", folder.to_str().unwrap()]);
+    // With another branch there, this one is not the only thing to take back.
+    bench.sandbox.git(&["-C", folder.to_str().unwrap(), "switch", "-q", "fix/abas"]);
+    assert_eq!(bench.engine.undo().unwrap_err().code(), "folder-first");
+    assert!(folder.exists());
 }
 
 #[test]

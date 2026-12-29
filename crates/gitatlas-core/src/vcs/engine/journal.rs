@@ -132,6 +132,11 @@ impl Journal {
 }
 
 impl Entry {
+    /// `undo` has something to take back.
+    pub fn has_way_back(&self) -> bool {
+        self.can_undo && !self.delta.is_empty()
+    }
+
     fn copies(&self) -> impl Iterator<Item = &str> {
         self.delta.copies().map(|copy| copy.content.as_str())
     }
