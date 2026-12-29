@@ -117,6 +117,8 @@ pub enum GitError {
     /// By a rule of the server, with what it said.
     #[error("O servidor recusou o envio.\n{0}")]
     PushRefused(String),
+    #[error("O hook {hook} terminou com o código {code}.\n{output}")]
+    HookRefused { hook: String, code: i32, output: String },
     /// What Git said.
     #[error("{0}")]
     Failed(String),
@@ -180,6 +182,7 @@ impl GitError {
             Self::PushRejected => "push-rejected",
             Self::LeaseBroken => "lease-broken",
             Self::PushRefused(_) => "push-refused",
+            Self::HookRefused { .. } => "hook-refused",
             Self::Failed(_) => "git-failed",
         }
     }

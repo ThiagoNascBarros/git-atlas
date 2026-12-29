@@ -20,7 +20,7 @@ use gitatlas_core::{
     vcs::{
         engine::{Engine, NewCommit},
         git::{
-            Change, ChangeKind, Changed, DiffSource, GitError, HistoryReader, Repository,
+            Cancel, Change, ChangeKind, Changed, DiffSource, GitError, HistoryReader, Repository,
             SigningProblem, Status, Watcher,
         },
     },
@@ -69,6 +69,8 @@ pub enum SessionEvent {
     InTheWay { trip: Trip, files: Vec<PathBuf> },
     /// Git could not sign the commit, and it was not made.
     NotSigned { commit: NewCommit, problem: SigningProblem, output: String },
+    /// A hook said no to the commit.
+    HookRefused { commit: NewCommit, hook: String, code: i32, output: String },
 }
 
 pub struct RepositorySession {
@@ -106,6 +108,8 @@ pub struct RepositorySession {
     /// Dropping it stops the search.
     searching: Task<()>,
     is_searching: bool,
+    /// Stops the commit that is being made.
+    committing: Option<Cancel>,
     /// What talks to a server.
     running: Option<Running>,
     listening: Task<()>,
@@ -186,6 +190,7 @@ impl RepositorySession {
             reading_ways_back: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,
+            committing: None,
             running: None,
             listening: Task::ready(()),
             clock: Task::ready(()),
@@ -428,7 +433,11 @@ impl RepositorySession {
 
     /// Looks at what may have changed and updates only what did.
     fn refresh(&mut self, changed: Changed, cx: &mut Context<Self>) -> Task<()> {
-        self.reading_ways_back = self.read_ways_back(cx);
+        // The engine has one thing at a time, and a commit may wait minutes for a hook. There is
+        // another look when it ends.
+        if self.committing.is_none() {
+            self.reading_ways_back = self.read_ways_back(cx);
+        }
         self.looks += 1;
         let look_number = self.looks;
         let (repository, known) = (self.repository.clone(), self.references_state.clone());

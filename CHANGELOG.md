@@ -8,6 +8,8 @@
   list. Each repository keeps its choice (Atlas-041)
 - Signed commits show whether the signature matches and whose key it is. When Git cannot sign, the reason comes with
   what to do about it, and that commit can go without a signature (Atlas-045)
+- Shows what a hook says while a commit waits for it, with a way to stop it. When a hook says no, all of its answer shows,
+  and going without hooks is a choice for that commit only (Atlas-046)
 - Switches to branches, remote branches, tags and commits, from the menu, with two clicks or with Enter. Changes in the
   way are put away, taken along or left alone, as the user picks (Atlas-022)
 - Creates branches from the toolbar or from any place in the history, renames them and deletes them here and on the

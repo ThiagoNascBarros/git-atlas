@@ -13,6 +13,7 @@ mod discard;
 mod file;
 mod graph_filter;
 mod history;
+mod hooks;
 mod ignore;
 mod references;
 mod refresh;

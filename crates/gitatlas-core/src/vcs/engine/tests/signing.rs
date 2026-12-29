@@ -105,7 +105,7 @@ fn what_is_not_about_signing_keeps_its_reason() {
     fs::create_dir_all(&hooks).unwrap();
     script(&hooks.join("pre-commit"), "echo não passou >&2; exit 3");
     let error = commit(&bench, false).unwrap_err();
-    assert_eq!(error.to_string(), "não passou");
+    assert!(matches!(error, GitError::HookRefused { code: 3, .. }), "{error}");
     fs::remove_file(hooks.join("pre-commit")).unwrap();
     bench.unstage(&["a.txt"]).unwrap();
     assert!(matches!(commit(&bench, false), Err(GitError::NothingToCommit)));

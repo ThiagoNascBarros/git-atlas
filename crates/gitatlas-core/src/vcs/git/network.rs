@@ -23,7 +23,7 @@ const GRACE: Duration = Duration::from_secs(3);
 const SILENCE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reason {
+pub(super) enum Reason {
     Cancelled,
     Silent,
 }
@@ -33,14 +33,14 @@ enum Reason {
 pub struct Cancel(Arc<Mutex<Running>>);
 
 #[derive(Debug, Default)]
-struct Running {
-    stopped: Option<Reason>,
+pub(super) struct Running {
+    pub stopped: Option<Reason>,
     /// The group with Git and what it started.
-    group: Option<Pid>,
+    pub group: Option<Pid>,
 }
 
 impl Cancel {
-    fn with<R>(&self, act: impl FnOnce(&mut Running) -> R) -> R {
+    pub(super) fn with<R>(&self, act: impl FnOnce(&mut Running) -> R) -> R {
         act(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 

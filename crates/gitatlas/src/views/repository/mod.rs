@@ -6,6 +6,7 @@ pub mod diff;
 pub mod file;
 pub mod files;
 pub mod history;
+mod hook;
 pub mod menu;
 pub mod references;
 mod seal;
@@ -39,6 +40,7 @@ use self::{
     file::FileView,
     files::{FilesEvent, FilesView, Section, SectionKind},
     history::{HistoryEvent, HistoryView},
+    hook::RunningHook,
     menu::{Origin, Request},
     references::{ReferencesEvent, ReferencesView},
     search::SearchView,
@@ -106,6 +108,8 @@ pub enum RepositoryEvent {
     Push,
     /// Stop what is talking to the server.
     Cancel,
+    /// Stop the hook that a commit waits for, and the commit with it.
+    StopHook,
     /// Something asked from a menu, for who has the window and the repository.
     Ask(Request),
     /// Make this branch. [`RepositoryView::branch_made`] tells how it went.
@@ -141,6 +145,7 @@ pub struct RepositoryView {
     /// The version of a Git that is too old to write with.
     read_only: Option<GitVersion>,
     server: Server,
+    hook: Option<RunningHook>,
     layout: Layout,
     columns: Entity<ResizableState>,
     rows: Entity<ResizableState>,
@@ -214,6 +219,7 @@ impl RepositoryView {
             next_undo: None,
             next_redo: None,
             read_only: None,
+            hook: None,
             server: Server::default(),
             layout,
             columns: cx.new(|_| ResizableState::default()),
@@ -493,6 +499,7 @@ impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = Self::is_narrow(window, cx);
         v_flex()
+            .relative()
             .size_full()
             .on_key_down(cx.listener(Self::on_key))
             .child(self.render_toolbar(narrow, cx))
@@ -505,5 +512,6 @@ impl Render for RepositoryView {
                     .child(self.render_panels(window, cx)),
             )
             .child(self.render_status_bar(cx))
+            .children(self.render_hook(cx))
     }
 }

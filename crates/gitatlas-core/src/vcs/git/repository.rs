@@ -3,7 +3,7 @@ use std::{
     io::Write as _,
     os::unix::ffi::OsStrExt as _,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Command, Stdio},
     thread,
 };
 
@@ -76,12 +76,7 @@ impl Repository {
     }
 
     /// Runs a command to the end with this in its input.
-    pub(crate) fn finish(&self, command: Command, input: &[u8]) -> Result<Vec<u8>, GitError> {
-        check(Ok(self.answer(command, input)?))
-    }
-
-    /// The same, also for who wants to know how it ended.
-    pub(crate) fn answer(&self, mut command: Command, input: &[u8]) -> Result<Output, GitError> {
+    pub(crate) fn finish(&self, mut command: Command, input: &[u8]) -> Result<Vec<u8>, GitError> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(spawn_error)?;
         let stdin = child.stdin.take();
@@ -91,7 +86,7 @@ impl Repository {
                 // If the command left without reading it all, its answer tells why.
                 stdin.map(|mut stdin| stdin.write_all(input));
             });
-            child.wait_with_output().map_err(spawn_error)
+            check(child.wait_with_output())
         })
     }
 

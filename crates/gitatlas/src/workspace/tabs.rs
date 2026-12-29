@@ -157,6 +157,9 @@ impl Workspace {
                 SessionEvent::NotSigned { commit, problem, output } => {
                     return Self::tell_not_signed(session, commit, &problem, output, window, cx);
                 }
+                SessionEvent::HookRefused { commit, hook, code, output } => {
+                    return Self::tell_refused(session, commit, &hook, code, output, window, cx);
+                }
             });
             cx.notify();
         })

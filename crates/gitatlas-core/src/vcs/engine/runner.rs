@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 
 use serde::{Deserialize, Serialize};
 
-use super::super::git::{GitError, Repository, check};
+use super::super::git::{Ended, GitError, HookWatcher, Repository};
 
 /// The journal keeps the start of what a command reads. The rest would only fill the disk.
 const MOST_INPUT: usize = 4_000;
@@ -29,23 +29,15 @@ impl From<&std::process::Command> for Command {
 pub struct Runner<'a> {
     repository: &'a Repository,
     commands: Vec<Command>,
-    /// How the last one ended.
-    code: Option<i32>,
 }
 
 impl<'a> Runner<'a> {
     pub(super) fn new(repository: &'a Repository) -> Self {
-        Self { repository, commands: Vec::new(), code: None }
+        Self { repository, commands: Vec::new() }
     }
 
     pub(super) fn into_commands(self) -> Vec<Command> {
         self.commands
-    }
-
-    /// How the last command ended: Git uses 1 when it was told no, as by a hook, and 128 when it
-    /// could not go on.
-    pub(super) fn code(&self) -> Option<i32> {
-        self.code
     }
 
     /// To read from it. What writes goes through [`Self::run`].
@@ -58,6 +50,19 @@ impl<'a> Runner<'a> {
         arguments: impl IntoIterator<Item = S>,
     ) -> Result<Vec<u8>, GitError> {
         self.start(self.repository.command(), arguments, None)
+    }
+
+    /// The same, while someone watches the hooks.
+    pub(super) fn run_watched(
+        &mut self,
+        arguments: &[&str],
+        input: &[u8],
+        watcher: &HookWatcher,
+    ) -> Result<Ended, GitError> {
+        let mut command = self.repository.command();
+        command.args(arguments);
+        self.commands.push(Command { input: Some(start_of(input)), ..Command::from(&command) });
+        watcher.run(&command, input)
     }
 
     /// Tells what was written without Git.
@@ -92,14 +97,17 @@ impl<'a> Runner<'a> {
     ) -> Result<Vec<u8>, GitError> {
         command.args(arguments);
         self.commands.push(Command { input: input.map(start_of), ..Command::from(&command) });
-        let output = self.repository.answer(command, input.unwrap_or_default())?;
-        self.code = output.status.code();
-        check(Ok(output)).map_err(|error| match error {
-            // Such as `index.lock`. The name is the same in every language.
-            GitError::Failed(text) if text.contains(".lock'") => GitError::Busy(text),
+        self.repository.finish(command, input.unwrap_or_default()).map_err(|error| match error {
+            GitError::Failed(text) => failed(text),
             error => error,
         })
     }
+}
+
+/// What Git said when it could not do it.
+pub(super) fn failed(text: String) -> GitError {
+    // Such as `index.lock`. The name is the same in every language.
+    if text.contains(".lock'") { GitError::Busy(text) } else { GitError::Failed(text) }
 }
 
 fn start_of(input: &[u8]) -> String {

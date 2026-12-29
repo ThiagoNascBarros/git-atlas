@@ -1,6 +1,11 @@
 //! Makes commits, and knows what to do with the ones that did not come out.
 
-use gitatlas_core::vcs::{engine::NewCommit, git::GitError};
+use std::thread;
+
+use gitatlas_core::vcs::{
+    engine::NewCommit,
+    git::{Cancel, Changed, GitError, HookNews, HookWatcher},
+};
 use gpui_kit::{AppContext as _, Context, Entity};
 
 use super::{RepositorySession, SessionEvent, report};
@@ -37,21 +42,77 @@ impl RepositorySession {
     /// The message stays in the fields until there is a commit with it.
     pub fn commit(&mut self, commit: NewCommit, cx: &mut Context<Self>) {
         let commit_box = self.view.read(cx).commit_box().clone();
+        let (sender, receiver) = async_channel::unbounded();
+        let cancel = Cancel::default();
+        // On a thread of its own, as a hook may take minutes.
+        let started = thread::Builder::new().name("commit".into()).spawn({
+            let (engine, commit, cancel) = (self.engine.clone(), commit.clone(), cancel.clone());
+            move || {
+                let news = sender.clone();
+                let tell = move |it| drop(news.try_send(Message::Hook(it)));
+                let watcher = HookWatcher { cancel, tell: Box::new(tell) };
+                let done = engine.commit_watched(&commit, &watcher).map(|_| ());
+                sender.try_send(Message::Ended(done)).ok();
+            }
+        });
+        if let Err(error) = started {
+            return report(&error.into(), cx);
+        }
+        self.committing = Some(cancel);
         commit_box.update(cx, CommitBox::started);
-        let same = commit.clone();
-        self.perform(
-            move |engine| engine.commit_with(&commit),
-            move |_, done, cx| {
-                commit_box.update(cx, |it, cx| it.finished(done.is_ok(), cx));
-                match done {
-                    Ok(_) => {}
-                    Err(GitError::NotSigned { problem, output }) => {
-                        cx.emit(SessionEvent::NotSigned { commit: same, problem, output });
-                    }
-                    Err(error) => report(&error, cx),
+        cx.spawn(async move |this, cx| {
+            let mut done = None;
+            while let Ok(message) = receiver.recv().await {
+                let told = this.update(cx, |this, cx| match message {
+                    Message::Hook(news) => this.view.update(cx, |view, cx| match news {
+                        HookNews::Started(name) => view.set_hook(Some(name), cx),
+                        HookNews::Said(line) => view.hook_said(line, cx),
+                        HookNews::Ended => view.set_hook(None, cx),
+                    }),
+                    Message::Ended(ended) => done = Some(ended),
+                });
+                if told.is_err() {
+                    return;
                 }
-            },
-            cx,
-        );
+            }
+            this.update(cx, |this, cx| {
+                this.committing = None;
+                this.view.update(cx, |view, cx| view.set_hook(None, cx));
+                commit_box.update(cx, |it, cx| it.finished(matches!(done, Some(Ok(()))), cx));
+                if let Some(Err(error)) = done {
+                    tell(commit, error, cx);
+                }
+                this.refresh(Changed::everything(), cx).detach();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The commit is not made, and its message stays.
+    pub(super) fn stop_hook(&self) {
+        if let Some(cancel) = &self.committing {
+            cancel.cancel();
+        }
+    }
+}
+
+enum Message {
+    Hook(HookNews),
+    Ended(Result<(), GitError>),
+}
+
+/// Why there is no commit, with the ways to go on when there are some.
+fn tell(commit: NewCommit, error: GitError, cx: &mut Context<RepositorySession>) {
+    match error {
+        // The user asked for it.
+        GitError::Cancelled => {}
+        GitError::NotSigned { problem, output } => {
+            cx.emit(SessionEvent::NotSigned { commit, problem, output });
+        }
+        GitError::HookRefused { hook, code, output } => {
+            cx.emit(SessionEvent::HookRefused { commit, hook, code, output });
+        }
+        error => report(&error, cx),
     }
 }

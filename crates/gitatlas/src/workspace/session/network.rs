@@ -132,6 +132,7 @@ impl RepositorySession {
                     running.0.cancel();
                 }
             }
+            RepositoryEvent::StopHook => self.stop_hook(),
             // For who has the window.
             _ => {}
         }
