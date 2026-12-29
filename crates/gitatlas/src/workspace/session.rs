@@ -1,5 +1,6 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
+mod network;
 mod operations;
 
 use std::{
@@ -14,13 +15,15 @@ use gitatlas_core::{
     vcs::{
         engine::Engine,
         git::{
-            Canceller, Change, ChangeKind, Changed, DiffSource, GitError, HistoryReader,
+            Canceller, Change, ChangeKind, Changed, DiffSource, GitError, HistoryReader, PullMode,
             References, Repository, SearchQuery, Stash, Status, Watcher,
         },
     },
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, Window};
+use jiff::Timestamp;
 
+use self::network::{Running, read_server};
 use crate::views::repository::{
     RepositoryView, SideTab,
     details::{DetailsEvent, DetailsView},
@@ -39,6 +42,7 @@ const NEXT_PAGE: usize = 50_000;
 const TYPING: Duration = Duration::from_millis(200);
 /// Programs change many files at once: how long to wait for the others.
 const SETTLING: Duration = Duration::from_millis(200);
+const MINUTE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionEvent {
@@ -46,6 +50,12 @@ pub enum SessionEvent {
     Problem(SharedString),
     /// Something was done that the user may want to take back, by its place in the journal.
     Done { text: SharedString, entry: u64 },
+    /// Something was done, without a way back.
+    Told(SharedString),
+    /// Something was done and waits for the user.
+    Attention(SharedString),
+    /// The server has commits that are not here, and did not take the branch.
+    Rejected { branch: String, remote: String, commits: usize },
 }
 
 pub struct RepositorySession {
@@ -76,6 +86,10 @@ pub struct RepositorySession {
     /// Dropping it stops the search.
     searching: Task<()>,
     is_searching: bool,
+    /// What talks to a server.
+    running: Option<Running>,
+    listening: Task<()>,
+    clock: Task<()>,
 }
 
 impl EventEmitter<SessionEvent> for RepositorySession {}
@@ -108,14 +122,23 @@ impl HistoryOf {
 struct News {
     status: Option<Status>,
     references: Option<(String, References)>,
+    server: Option<(Option<Timestamp>, PullMode)>,
 }
 
-fn look(repository: &Repository, changed: &Changed, known: &str) -> Result<News, GitError> {
+/// `branch` is the one that is checked out, as far as it is known.
+fn look(
+    repository: &Repository,
+    changed: &Changed,
+    known: &str,
+    branch: Option<&str>,
+) -> Result<News, GitError> {
     let mut news = News::default();
     if changed.files {
         news.status = Some(repository.status()?);
     }
     if changed.references {
+        let branch = news.status.as_ref().map_or(branch, |status| status.branch.as_deref());
+        news.server = Some(read_server(repository, branch));
         // Before the references: if they change in between, the next look sees it.
         let state = repository.references_state()?;
         if state != known {
@@ -135,6 +158,7 @@ impl RepositorySession {
     ) -> Self {
         let repository = engine.repository().clone();
         let view = cx.new(|cx| RepositoryView::new(repository.name(), status, layout, cx));
+        cx.subscribe(&view, |this, _, event, cx| this.on_view_event(event, cx)).detach();
         let history = view.read(cx).history().clone();
         let details = view.read(cx).details().clone();
         cx.subscribe(&history, |this, _, event, cx| match event {
@@ -183,9 +207,26 @@ impl RepositorySession {
             reading_ways_back: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,
+            running: None,
+            listening: Task::ready(()),
+            clock: Task::ready(()),
         };
+        this.start_clock(cx);
         this.watch(window, cx);
         this
+    }
+
+    /// What was fetched some time ago was fetched a little longer ago.
+    fn start_clock(&mut self, cx: &mut Context<Self>) {
+        let view = self.view.downgrade();
+        self.clock = cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor().timer(MINUTE).await;
+                if view.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        });
     }
 
     pub fn root(&self) -> &std::path::Path {
@@ -455,7 +496,11 @@ impl RepositorySession {
         self.looks += 1;
         let look_number = self.looks;
         let (repository, known) = (self.repository.clone(), self.references_state.clone());
-        let news = cx.background_spawn(async move { look(&repository, &changed, &known) });
+        let branch = self.view.read(cx).status().branch.clone();
+        let news =
+            cx.background_spawn(
+                async move { look(&repository, &changed, &known, branch.as_deref()) },
+            );
         cx.spawn(async move |this, cx| {
             let news = news.await;
             this.update(cx, |this, cx| match news {
@@ -478,6 +523,9 @@ impl RepositorySession {
                 self.view.update(cx, |view, cx| view.set_status(status, cx));
             }
             self.refresh_diff(cx);
+        }
+        if let Some((last_fetch, pull)) = news.server {
+            self.view.update(cx, |view, cx| view.set_server(last_fetch, pull, cx));
         }
         let list = self.view.read(cx).references().clone();
         if let Some((state, references)) = news.references.filter(|_| look > self.shown_references)

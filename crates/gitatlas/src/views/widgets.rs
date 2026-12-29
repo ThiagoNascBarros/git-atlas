@@ -144,15 +144,13 @@ pub fn keys(names: &'static [&'static str], color: Hsla) -> Div {
 /// A message over the window. Assistive technology reads it as it comes.
 pub fn toast(kind: NotificationType, text: impl Into<SharedString>) -> Notification {
     let text = text.into();
-    Notification::new().with_type(kind).content(move |_, _, _| {
-        div()
-            .id("toast-text")
-            .role(Role::Status)
-            .aria_label(text.clone())
-            .child(text.clone())
-            .test_support()
-            .into_any_element()
-    })
+    let toast = Notification::new().with_type(kind);
+    toast.content(move |_, _, _| toast_text(text.clone()).into_any_element())
+}
+
+/// What a message says, for the ones that have more than text.
+pub fn toast_text(text: SharedString) -> impl IntoElement {
+    div().id("toast-text").role(Role::Status).aria_label(text.clone()).child(text).test_support()
 }
 
 /// One of a few options, all of them in sight. Changing takes effect at once.

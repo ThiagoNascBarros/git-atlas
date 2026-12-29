@@ -64,6 +64,7 @@ impl RepositoryView {
             .child(div().flex_none().child(changed))
             .children(read_only)
             .child(div().flex_1())
+            .children(self.render_server_status(cx))
             .child(
                 IconButton::new("theme", icon)
                     .icon_size(14.)

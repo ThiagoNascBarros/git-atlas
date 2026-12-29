@@ -7,13 +7,14 @@ pub mod files;
 pub mod history;
 pub mod references;
 pub mod search;
+mod server;
 mod side;
 mod status_bar;
 mod toolbar;
 
 use gitatlas_core::{
     config::{Layout, ThemeChoice},
-    vcs::git::{GitVersion, Status},
+    vcs::git::{GitVersion, PullMode, Status},
 };
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
@@ -27,7 +28,6 @@ use gpui_kit::{
     px,
 };
 
-pub use self::side::SideTab;
 use self::{
     commit_box::{CommitBox, CommitEvent},
     details::DetailsView,
@@ -36,6 +36,11 @@ use self::{
     history::HistoryView,
     references::{ReferencesEvent, ReferencesView},
     search::SearchView,
+    server::Server,
+};
+pub use self::{
+    server::{Work, WorkKind, server_of},
+    side::SideTab,
 };
 use super::widgets::{card, gap_handle};
 use crate::theme::{colors, ui, ui_px};
@@ -81,6 +86,16 @@ pub enum RepositoryEvent {
     EditIgnore,
     /// Show the templates of messages.
     Templates,
+    Fetch,
+    /// The branch that is checked out.
+    Pull,
+    PullAll,
+    /// What to do from now on when both sides have commits of their own.
+    PullMode(PullMode),
+    /// The branch that is checked out.
+    Push,
+    /// Stop what is talking to the server.
+    Cancel,
 }
 
 pub struct RepositoryView {
@@ -102,6 +117,7 @@ pub struct RepositoryView {
     next_redo: Option<String>,
     /// The version of a Git that is too old to write with.
     read_only: Option<GitVersion>,
+    server: Server,
     layout: Layout,
     columns: Entity<ResizableState>,
     rows: Entity<ResizableState>,
@@ -159,6 +175,7 @@ impl RepositoryView {
             next_undo: None,
             next_redo: None,
             read_only: None,
+            server: Server::default(),
             layout,
             columns: cx.new(|_| ResizableState::default()),
             rows: cx.new(|_| ResizableState::default()),

@@ -46,6 +46,12 @@ impl Engine {
         self.online(network, "Buscar", &["fetch", "--progress", "--all"])
     }
 
+    /// The same, from one of them.
+    pub fn fetch_from(&self, network: &Network, remote: &str) -> Result<(), GitError> {
+        let label = format!("Buscar de {remote}");
+        self.online(network, &label, &["fetch", "--progress", remote])
+    }
+
     /// Brings what the server has in this branch, that may not be the one that is checked out.
     pub fn pull(
         &self,
@@ -58,8 +64,7 @@ impl Engine {
             self.check_nothing_left()?;
         }
         let following = self.followed(branch)?;
-        let label = format!("Buscar de {}", following.remote);
-        self.online(network, &label, &["fetch", "--progress", &following.remote])?;
+        self.fetch_from(network, &following.remote)?;
         // The fetch may have found out that it left.
         let following = self.followed(branch)?;
         let label = format!("Puxar {branch}");

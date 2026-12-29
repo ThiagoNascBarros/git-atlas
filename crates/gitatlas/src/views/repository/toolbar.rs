@@ -3,7 +3,7 @@
 use gpui_kit::{
     Context, IntoElement, ParentElement as _, Styled as _,
     component::{Disableable as _, h_flex},
-    div,
+    div, px,
 };
 
 use super::{HALF_GAP, RepositoryEvent, RepositoryView};
@@ -25,6 +25,8 @@ impl RepositoryView {
         };
         let undo = about("Desfazer", &self.next_undo);
         let redo = about("Refazer", &self.next_redo);
+        let border = colors(cx).border;
+        let separator = || div().flex_none().mx(ui(4.)).w(px(1.)).h(ui(18.)).bg(border);
         h_flex()
             .flex_none()
             .h(ui(40.))
@@ -41,6 +43,9 @@ impl RepositoryView {
                     .disabled(self.next_redo.is_none())
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Redo))),
             )
+            .child(separator())
+            .child(self.render_server_tools(narrow, cx))
+            .child(separator())
             .child(
                 tool("stash", AppIcon::Archive, "Guardar", !narrow)
                     .disabled(

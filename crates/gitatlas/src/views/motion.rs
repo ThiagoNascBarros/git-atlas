@@ -65,6 +65,8 @@ const RISE: &[Frame] = &[
     (0.3301, at(0., 16.), ARRIVE),
     (1., REST, STANDARD),
 ];
+const LAND: &[Frame] =
+    &[(0., at(0., -5.), STANDARD), (0.6, at(0., 1.), STANDARD), (1., REST, STANDARD)];
 const PULL: &[Frame] = &[
     (0., REST, STANDARD),
     (0.2, at(0., -2.5), LEAVE),
@@ -80,6 +82,8 @@ enum Gesture {
     Grows,
     /// Shows itself from left to right.
     Reveals,
+    /// The arrow comes down from the cloud, that stays.
+    Lands,
 }
 
 fn gesture(icon: AppIcon) -> Gesture {
@@ -87,6 +91,7 @@ fn gesture(icon: AppIcon) -> Gesture {
     Gesture::Moves(match icon {
         AppIcon::Branch => return Gesture::Grows,
         AppIcon::Merge | AppIcon::Checkmark => return Gesture::Reveals,
+        AppIcon::CloudArrowDown => return Gesture::Lands,
         AppIcon::ArrowUp => RISE,
         AppIcon::ArrowDown => PULL,
         AppIcon::Archive => {
@@ -138,6 +143,7 @@ fn duration(icon: AppIcon) -> Duration {
     Duration::from_millis(match icon {
         AppIcon::ArrowUp => 600,
         AppIcon::ArrowDown => 700,
+        AppIcon::CloudArrowDown => 500,
         _ => 400,
     })
 }
@@ -155,17 +161,28 @@ fn pose(frames: &[Frame], time: f32) -> Pose {
 }
 
 fn draw(icon: AppIcon, side: f32, time: f32) -> AnyElement {
-    let drawing = Icon::new(icon).size(ui(side)).flex_none();
+    let part = |icon| Icon::new(icon).size(ui(side)).flex_none();
+    let drawing = part(icon);
+    let moved = |drawing: Icon, pose: Pose| {
+        let scale = side / 16.;
+        let moved = Transformation::translate(point(px(pose.x * scale), px(pose.y * scale)));
+        let turned = moved.with_rotation(radians(pose.degrees.to_radians()));
+        drawing.transform(turned.with_scaling(size(pose.width, pose.height)))
+    };
     let shown = |part: f32| cubic_bezier(0.2, 0., 0., 1.)(part);
     match gesture(icon) {
-        Gesture::Moves(frames) => {
-            let pose = pose(frames, time);
-            let scale = side / 16.;
-            let moved = Transformation::translate(point(px(pose.x * scale), px(pose.y * scale)))
-                .with_rotation(radians(pose.degrees.to_radians()))
-                .with_scaling(size(pose.width, pose.height));
-            drawing.transform(moved).into_any_element()
-        }
+        Gesture::Moves(frames) => moved(drawing, pose(frames, time)).into_any_element(),
+        Gesture::Lands => div()
+            .size_full()
+            .child(part(AppIcon::CloudArrowDownBack).absolute().inset_0())
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .opacity((time / 0.6).min(1.))
+                    .child(moved(part(AppIcon::CloudArrowDownFront), pose(LAND, time))),
+            )
+            .into_any_element(),
         Gesture::Grows => div()
             .absolute()
             .bottom_0()
@@ -185,6 +202,19 @@ fn draw(icon: AppIcon, side: f32, time: f32) -> AnyElement {
             .child(drawing.absolute().top_0().left_0())
             .into_any_element(),
     }
+}
+
+/// Something without a button is going on.
+pub fn working(id: &'static str, side: f32, cx: &App) -> AnyElement {
+    let icon = Icon::new(AppIcon::ArrowSync).size(ui(side)).flex_none();
+    if cx.reduce_motion() {
+        return icon.into_any_element();
+    }
+    let turn = |icon: Icon, time: f32| {
+        icon.transform(Transformation::rotate(radians(time * std::f32::consts::TAU)))
+    };
+    icon.with_animation(id, Animation::new(Duration::from_millis(1100)).repeat(), turn)
+        .into_any_element()
 }
 
 /// When the gesture of a button starts.

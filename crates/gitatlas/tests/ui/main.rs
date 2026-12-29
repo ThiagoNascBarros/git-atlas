@@ -13,6 +13,7 @@ mod history;
 mod ignore;
 mod references;
 mod refresh;
+mod remote;
 mod search;
 mod settings;
 mod stage;

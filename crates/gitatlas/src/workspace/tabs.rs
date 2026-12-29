@@ -124,15 +124,23 @@ impl Workspace {
         let engine = Engine::new(repository.clone(), self.dirs.journal_folder(repository.root()));
         let session = cx.new(|cx| RepositorySession::new(engine, status, layout, window, cx));
         let view = session.read(cx).view().clone();
+        let pull = self.settings.pull;
+        view.update(cx, |view, cx| view.set_pull(pull, cx));
         cx.subscribe_in(&view, window, Self::on_repository).detach();
         self.read_templates(&view, repository.root(), cx);
-        cx.subscribe(&session, |this, session, event, cx| match event {
-            SessionEvent::Problem(problem) => this.report(problem.clone(), cx),
-            SessionEvent::Done { text, entry } => {
-                let (text, entry, session) = (text.clone(), *entry, session.downgrade());
-                this.notices.push(Notice::Done { text, entry, session });
-                cx.notify();
-            }
+        cx.subscribe(&session, |this, session, event, cx| {
+            let session = session.downgrade();
+            this.notices.push(match event.clone() {
+                SessionEvent::Problem(problem) => Notice::Problem(problem),
+                SessionEvent::Told(text) => Notice::Told(text),
+                SessionEvent::Attention(text) => Notice::Attention(text),
+                SessionEvent::Done { text, entry } => Notice::Done { text, entry, session },
+                SessionEvent::Rejected { branch, remote, commits } => {
+                    let workspace = cx.weak_entity();
+                    Notice::Rejected { branch, remote, commits, session, workspace }
+                }
+            });
+            cx.notify();
         })
         .detach();
         Content::Ready(session)
