@@ -47,7 +47,7 @@ fn news_come_without_asking_and_can_be_turned_off() {
     let chosen = ui.with(|_, cx| workspace.read(cx).settings().auto_fetch);
     assert_eq!(chosen, AutoFetch::FiveMinutes);
     ui.wait_until("o commit aparecer", |ui| ui.shows("Puxar main, 1 commit"));
-    assert!(ui.shows("Buscou agora"));
+    ui.wait_until("a hora da busca", |ui| ui.shows("Buscou agora"));
 
     // It was just now, so nothing happens until the time comes.
     send(&bruno, "c.txt");
@@ -98,6 +98,27 @@ fn it_never_asks_and_stops_after_being_refused() {
     }
     // Trying again and again could lock the account.
     assert!(visits.try_recv().is_err());
+}
+
+#[test]
+fn one_that_refuses_does_not_stop_the_others() {
+    let (mut ui, ana, bruno, _server) = on_server();
+    ana.git(&["remote", "add", "casa", "/nao/existe.git"]);
+    send(&bruno, "b.txt");
+    choose(&mut ui, "5 min");
+    let why = "A busca automática em casa parou: O servidor não tem este repositório, ou a sua \
+               conta não pode vê-lo.";
+    ui.wait_until("o aviso", |ui| ui.shows(why));
+    ui.wait_until("o commit aparecer", |ui| ui.shows("Puxar main, 1 commit"));
+    ui.shot("busca-parada-em-um");
+    send(&bruno, "c.txt");
+    let old = std::time::SystemTime::now() - Duration::from_secs(6 * 60);
+    let head = std::fs::File::options().write(true).open(ana.path().join(".git/FETCH_HEAD"));
+    head.unwrap().set_modified(old).unwrap();
+    ui.cx.advance_clock(Duration::from_secs(61));
+    ui.wait_until("o outro commit aparecer", |ui| ui.shows("Puxar main, 2 commits"));
+    // It is still so.
+    assert!(ui.shows(why));
 }
 
 #[test]

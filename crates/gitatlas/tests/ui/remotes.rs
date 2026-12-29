@@ -72,6 +72,35 @@ fn tells_which_servers_answer() {
 }
 
 #[test]
+fn a_key_in_the_address_is_not_shown() {
+    let (mut ui, ana, _server) = on_server();
+    ana.git(&["remote", "add", "fork", "https://ghp_segredo@localhost/x.git"]);
+    ui.click("Como puxar");
+    ui.click("Configurar remotos");
+    ui.wait_until("a lista chegar", |ui| ui.shows("fork, https://***@localhost/x.git"));
+    ui.shot("remoto-com-chave");
+    ui.click("Remover fork");
+    ui.wait_until("o remoto sair", |ui| !ui.shows("Testar fork"));
+    // After closing the app, nobody here knows the key.
+    let mut ui = ui.reopen();
+    ui.wait_until("abrir de novo", |ui| ui.shows("origin/main"));
+    ui.press("ctrl-z");
+    ui.wait_until("o remoto voltar", |_| addresses(&ana).contains("https://localhost/x.git"));
+    let notice = "O endereço do remoto voltou sem a senha, que o GitAtlas não guarda. O Git vai \
+                  pedir de novo.";
+    ui.wait_until("o aviso", |ui| ui.shows(notice));
+}
+
+#[test]
+fn a_fetch_from_several_tells_which_one_failed() {
+    let (mut ui, ana, _server) = on_server();
+    ana.git(&["remote", "add", "casa", "/nao/existe.git"]);
+    ui.click("Buscar");
+    let why = "casa: O servidor não tem este repositório, ou a sua conta não pode vê-lo.";
+    ui.wait_until("a falha", |ui| ui.shows(why));
+}
+
+#[test]
 fn a_fetch_takes_out_what_left_when_asked() {
     let (mut ui, ana, server) = on_server();
     let bruno = Sandbox::colleague(server.path());

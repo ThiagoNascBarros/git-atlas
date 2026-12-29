@@ -6,7 +6,9 @@ use std::{path::PathBuf, time::Duration};
 use jiff::Timestamp;
 
 use super::{
-    super::git::{Following, GitError, Network, OperationKind, PullMode, Repository},
+    super::git::{
+        Following, GitError, Network, OperationKind, PullMode, Repository, without_password,
+    },
     Engine, Entry, Runner,
     branches::{Changes, aside},
 };
@@ -44,10 +46,34 @@ struct Forward {
 impl Engine {
     /// Brings what every server has, and changes no branch.
     pub fn fetch(&self, network: &Network) -> Result<(), GitError> {
-        if self.repository().run(["remote"])?.is_empty() {
+        let (servers, is_only) = self.servers()?;
+        let commands: Vec<_> = servers.iter().map(|it| ["fetch", "--progress", it]).collect();
+        let commands: Vec<_> = commands.iter().map(<[&str; 3]>::as_slice).collect();
+        self.online_with(network, "Buscar", &commands, |results| {
+            if is_only {
+                return results.into_iter().collect();
+            }
+            let results = servers.iter().cloned().zip(results);
+            let failures = results.filter_map(|(name, result)| Some((name, result.err()?)));
+            GitError::of_servers(failures.collect())
+        })
+    }
+
+    /// The ones that take part when it is from all of them, and whether there are no others.
+    fn servers(&self) -> Result<(Vec<String>, bool), GitError> {
+        let names = self.repository().run(["remote"])?;
+        let names = String::from_utf8_lossy(&names);
+        let all: Vec<_> = names.lines().map(str::to_owned).collect();
+        if all.is_empty() {
             return Err(GitError::NoRemote);
         }
-        self.online(network, "Buscar", &["fetch", "--progress", "--all"])
+        let is_only = all.len() == 1;
+        let takes_part = |name: &String| {
+            let key = format!("remote.{name}.skipFetchAll");
+            let value = self.repository().run(["config", "--get", "--type=bool", &key]);
+            !value.is_ok_and(|value| value.trim_ascii() == b"true")
+        };
+        Ok((all.into_iter().filter(takes_part).collect(), is_only))
     }
 
     /// The same, from one of them.
@@ -57,8 +83,13 @@ impl Engine {
     }
 
     /// The same as `fetch`, for when nobody asked: only if the last one is older than `age`, and
-    /// without going to the journal. Tells whether it went.
-    pub fn fetch_quietly(&self, network: &Network, age: Duration) -> Result<bool, GitError> {
+    /// without going to the journal. The servers in `except` stay out. Tells whether it went.
+    pub fn fetch_quietly(
+        &self,
+        network: &Network,
+        age: Duration,
+        except: &[String],
+    ) -> Result<bool, GitError> {
         self.check_can_write()?;
         let last = self.repository().last_fetch();
         // A clock that went back does not stop it.
@@ -66,13 +97,28 @@ impl Engine {
             let passed = Timestamp::now().duration_since(last).unsigned_abs();
             passed < age
         });
-        if is_recent || self.repository().run(["remote"])?.is_empty() {
+        if is_recent {
             return Ok(false);
         }
-        let mut git = self.repository().command();
-        // Cleaning up may take long, and is for when the user is waiting anyway.
-        git.args(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--all"]);
-        network.run(&git).map(|()| true)
+        let (mut servers, is_only) = match self.servers() {
+            Err(GitError::NoRemote) => return Ok(false),
+            servers => servers?,
+        };
+        servers.retain(|name| !except.contains(name));
+        if servers.is_empty() {
+            return Ok(false);
+        }
+        let mut failures = Vec::new();
+        for name in servers {
+            let mut git = self.repository().command();
+            // Cleaning up may take long, and is for when the user is waiting anyway.
+            git.args(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", &name]);
+            match network.run(&git) {
+                Err(error) if is_only => return Err(error),
+                result => failures.extend(result.err().map(|error| (name, error))),
+            }
+        }
+        GitError::of_servers(failures).map(|()| true)
     }
 
     /// Brings what the server has in this branch, that may not be the one that is checked out.
@@ -82,14 +128,34 @@ impl Engine {
         branch: &str,
         mode: PullMode,
     ) -> Result<Pulled, GitError> {
+        self.pull_from(network, branch, mode, || self.followed(branch))
+    }
+
+    /// The same, from where the branch is sent, that refused it.
+    pub fn pull_before_push(
+        &self,
+        network: &Network,
+        branch: &str,
+        mode: PullMode,
+    ) -> Result<Pulled, GitError> {
+        self.pull_from(network, branch, mode, || self.repository().destination(branch))
+    }
+
+    fn pull_from(
+        &self,
+        network: &Network,
+        branch: &str,
+        mode: PullMode,
+        find: impl Fn() -> Result<Following, GitError>,
+    ) -> Result<Pulled, GitError> {
         let is_current = self.repository().status()?.branch.as_deref() == Some(branch);
         if is_current {
             self.check_nothing_left()?;
         }
-        let following = self.followed(branch)?;
-        self.fetch_from(network, &following.remote)?;
-        // The fetch may have found out that it left.
-        let following = self.followed(branch)?;
+        self.fetch_from(network, &find()?.remote)?;
+        // The fetch may have found out that it left, or that it is there.
+        let following = Some(find()?).filter(|it| !it.is_gone);
+        let following = following.ok_or_else(|| GitError::NoUpstream(branch.to_owned()))?;
         let label = format!("Puxar {branch}");
         if is_current {
             return self.join(label, branch, &following, mode, Vec::new());
@@ -120,15 +186,19 @@ impl Engine {
             }
         }
         let label = "Puxar todas as branches".to_owned();
-        let current = references.current().filter(|branch| branch.behind > 0);
+        let status = self.repository().status()?;
+        let is_behind = references.current().is_some_and(|branch| branch.behind > 0);
+        // Before the first commit, there is nothing to count.
+        let current = status.branch.filter(|_| is_behind || !status.has_commits);
         let following = match current {
-            Some(branch) => self.repository().following(&branch.name)?.map(|it| (branch, it)),
+            Some(branch) => {
+                let following = self.repository().following(&branch)?;
+                following.filter(|it| !it.is_gone).map(|it| (branch, it))
+            }
             None => None,
         };
         let mut pulled = match following {
-            Some((branch, following)) => {
-                self.join(label, &branch.name, &following, mode, forwards)?
-            }
+            Some((branch, following)) => self.join(label, &branch, &following, mode, forwards)?,
             None if forwards.is_empty() => Pulled::default(),
             None => {
                 let all: Vec<_> = forwards.iter().collect();
@@ -151,29 +221,34 @@ impl Engine {
         branch: &str,
         over: Option<&str>,
     ) -> Result<Sent, GitError> {
-        // A branch made from one of the server follows it, and what is sent must not go there.
-        let following = self.repository().following(branch)?.filter(|it| it.name == branch);
-        let is_new = following.as_ref().is_none_or(|it| it.is_gone);
+        let repository = self.repository();
+        let status = repository.status()?;
+        if !status.has_commits && status.branch.as_deref() == Some(branch) {
+            return Err(GitError::NothingToSend);
+        }
+        let there = repository.destination(branch)?;
         // Asked before, as the copy of it that is here changes along with the server.
-        let had_all = match &following {
-            Some(it) if !is_new => {
-                self.repository().apart(&format!("refs/heads/{branch}"), &it.reference)?.0 == 0
-            }
-            _ => false,
-        };
-        let remote = match following {
-            Some(following) => following.remote,
-            None => self.repository().main_remote(branch)?,
-        };
+        let is_new = there.is_gone;
+        let had_all =
+            !is_new && repository.apart(&format!("refs/heads/{branch}"), &there.reference)?.0 == 0;
+        // What it receives from stays, also when it is not where this goes.
+        let is_followed = repository.following(branch)?.is_some_and(|it| {
+            !it.is_gone
+                && (it.name == branch
+                    || repository.push_remote(branch).is_some_and(|remote| remote != it.remote))
+        });
+        let remote = there.remote;
         let reference = format!("refs/heads/{branch}");
         let lease = over.map(|over| format!("--force-with-lease={reference}:{over}"));
         let what = format!("{reference}:{reference}");
         let mut arguments = vec!["push", "--progress"];
-        arguments.extend(is_new.then_some("--set-upstream"));
+        arguments.extend((!is_followed).then_some("--set-upstream"));
         arguments.extend(lease.as_deref());
         arguments.extend([remote.as_str(), &what]);
         let verb = if over.is_some() { "Forçar envio de" } else { "Enviar" };
-        self.online(network, &format!("{verb} {branch} para {remote}"), &arguments)?;
+        let shown = without_password(&remote);
+        self.online(network, &format!("{verb} {branch} para {shown}"), &arguments)?;
+        let remote = shown;
         Ok(Sent { remote, is_new, had_all })
     }
 
@@ -202,7 +277,7 @@ impl Engine {
     }
 
     fn followed(&self, branch: &str) -> Result<Following, GitError> {
-        let following = self.repository().following(branch)?.filter(|it| !it.is_gone);
+        let following = self.repository().following(branch)?;
         following.ok_or_else(|| GitError::NoUpstream(branch.to_owned()))
     }
 
@@ -234,7 +309,10 @@ impl Engine {
     ) -> Result<Pulled, GitError> {
         let repository = self.repository();
         let target = following.reference.as_str();
-        let (mine, theirs) = repository.apart("HEAD", target)?;
+        let (mine, theirs) = match repository.head()? {
+            Some(_) => repository.apart("HEAD", target)?,
+            None => (0, repository.count(target)?),
+        };
         if theirs == 0 && others.is_empty() {
             return Ok(Pulled::default());
         }
@@ -297,8 +375,26 @@ fn move_forward(runner: &mut Runner<'_>, branches: &[&Forward]) -> Result<(), Gi
 
 /// With conflicts, it stops for the user to solve them.
 fn merge(runner: &mut Runner<'_>, how: &str, target: &str) -> Result<(), GitError> {
-    let merge = ["-c", "merge.autoStash=false", "merge", "-q", "--no-edit", how, target];
+    let mut merge = vec!["-c", "merge.autoStash=false", "merge", "-q", "--no-edit", how];
+    let message;
+    // Only going forward makes no commit.
+    if how != "--ff-only" {
+        message = format!("--message={}", message_for(runner.repository(), target)?);
+        merge.push(&message);
+    }
+    merge.push(target);
     runner.may_stop(|runner| runner.run(merge).map(|_| ()))
+}
+
+/// Git would tell the whole name, that it gets so that no other branch is taken for this one.
+fn message_for(repository: &Repository, target: &str) -> Result<String, GitError> {
+    let text = |output: Vec<u8>| String::from_utf8_lossy(&output).trim_end().to_owned();
+    let name = target.strip_prefix("refs/remotes/").unwrap_or(target);
+    let hash = text(repository.run(["rev-parse", "--verify", target])?);
+    let about = format!("{hash}\t\tremote-tracking branch '{name}' of .\n");
+    let mut command = repository.command();
+    command.arg("fmt-merge-msg");
+    Ok(text(repository.finish(command, about.as_bytes())?))
 }
 
 /// With conflicts, nothing changes: a commit at a time, they need a screen of their own.
