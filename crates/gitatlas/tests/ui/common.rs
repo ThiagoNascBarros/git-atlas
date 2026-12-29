@@ -186,6 +186,12 @@ impl Ui {
 
     /// Presses, moves and lets go, like someone dragging the edge of a panel.
     pub fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
+        self.take(from, to);
+        self.let_go(to);
+    }
+
+    /// Presses and moves, and does not let go.
+    pub fn take(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
         let button = MouseButton::Left;
         self.with(|window, cx| {
             window.pointer_move(from, None, cx);
@@ -201,7 +207,11 @@ impl Ui {
                 window.render_frame(cx);
             });
         }
+    }
+
+    pub fn let_go(&mut self, to: Point<Pixels>) {
         self.with(|window, cx| {
+            let button = MouseButton::Left;
             let up = MouseUpEvent { button, position: to, click_count: 1, ..Default::default() };
             window.dispatch_event(PlatformInput::MouseUp(up), cx);
         });

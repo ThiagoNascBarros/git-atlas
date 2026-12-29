@@ -10,12 +10,16 @@ use std::{
 
 use gitatlas_core::vcs::git::{Commit, GraphRow, HistoryPage, Person, References, SearchQuery};
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, ElementId, EventEmitter, FocusHandle, HighlightStyle,
+    AnyElement, App, ClickEvent, Context, ElementId, EventEmitter, FocusHandle, HighlightStyle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     ParentElement as _, Pixels, Render, Role, ScrollStrategy, StatefulInteractiveElement as _,
     Styled as _, StyledText, TestSupportExt as _, UniformListScrollHandle, Window,
-    component::{h_flex, menu::ContextMenuExt, scroll::ScrollableElement as _},
-    div,
+    component::{
+        h_flex,
+        menu::{ContextMenuExt, ShowContextMenu},
+        scroll::ScrollableElement as _,
+    },
+    div, point,
     prelude::FluentBuilder as _,
     px, uniform_list,
 };
@@ -25,10 +29,13 @@ use self::{
     graph::{LANE, drawing},
     labels::{Label, LabelKind, labels, render_label},
 };
-use super::menu::{self, Around, Request, Shortcut, Target};
+use super::{
+    drag::with_drag,
+    menu::{self, Around, Menu, Request, Shortcut, Target},
+};
 use crate::{
     text::ago,
-    theme::{colors, lane_color, ui},
+    theme::{colors, lane_color, ui, ui_px},
     views::{avatar::avatar, widgets::empty},
 };
 
@@ -320,6 +327,23 @@ impl HistoryView {
         self.ask(shortcut, &target, cx)
     }
 
+    /// The menu of the selected row, under it, as a right click would show.
+    fn open_menu(&mut self, cx: &mut Context<Self>) {
+        let Some((selection, at)) = self.selected.as_ref().zip(self.selected_row()) else { return };
+        let target = self.target(selection);
+        let groups = menu::items(&target, &self.around);
+        if groups.is_empty() {
+            return;
+        }
+        let list = self.scroll.0.borrow().base_handle.clone();
+        let bounds = list.bounds();
+        let below = self.row_height() * (at + 1) as f32 + list.offset().y;
+        let at = point(bounds.left() + ui_px(120., cx), bounds.top() + below);
+        let menu = Menu { title: None, groups, at, keys: matches!(target, Target::Commit(_)) };
+        self.has_menu = true;
+        cx.emit(HistoryEvent::Ask(Request::Open(menu)));
+    }
+
     fn ask(&self, shortcut: Shortcut, target: &Target, cx: &mut Context<Self>) -> bool {
         let request = menu::request_for(shortcut, target, &self.around, cx);
         let is_done = request.is_some();
@@ -342,11 +366,12 @@ impl HistoryView {
         }
         let keys = matches!(target, Target::Commit(_));
         let this = cx.weak_entity();
-        let menu = element.context_menu(move |it, _, _| {
+        let menu = element.context_menu(move |it, window, cx| {
             let this = this.clone();
-            menu::build(it, &groups, keys, move |request, cx| {
+            let ask = move |request, cx: &mut App| {
                 this.update(cx, |_, cx| cx.emit(HistoryEvent::Ask(request))).ok();
-            })
+            };
+            menu::build(it, &groups, keys, ask, window, cx)
         });
         menu.into_any_element()
     }
@@ -366,6 +391,18 @@ impl HistoryView {
                 this.ask(Shortcut::Switch, &target, cx);
             }
         }));
+        let this = cx.weak_entity();
+        let chip = match self.around.is_read_only {
+            true => chip,
+            false => with_drag(chip, &label.target, move |request, cx| {
+                this.update(cx, |this, cx| {
+                    // The tooltip of the label would be over the menu that comes.
+                    this.has_menu = true;
+                    cx.emit(HistoryEvent::Ask(request));
+                })
+                .ok();
+            }),
+        };
         self.with_menu(chip.test_support(), &label.target, cx)
     }
 
@@ -520,6 +557,7 @@ impl Render for HistoryView {
             .track_focus(&self.focus_handle)
             .tab_index(0)
             .on_key_down(cx.listener(Self::on_key))
+            .on_action(cx.listener(|this, _: &ShowContextMenu, _, cx| this.open_menu(cx)))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 this.has_menu = event.button == MouseButton::Right;
                 cx.notify();
