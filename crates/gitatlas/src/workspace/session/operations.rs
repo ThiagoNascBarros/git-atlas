@@ -325,11 +325,15 @@ impl RepositorySession {
                     return self.end_step(message, cx);
                 }
                 let send_to = status.branch.clone().filter(|_| *send);
-                self.operate_and(
+                self.perform(
                     move |engine| engine.commit(&message, amend),
                     move |this, done, cx| {
-                        commit_box.update(cx, |it, cx| it.finished(done.is_some(), cx));
-                        if let Some(branch) = send_to.filter(|_| done.is_some()) {
+                        cx.emit(match &done {
+                            Ok(_) => SessionEvent::CommitSolved,
+                            Err(error) => SessionEvent::CommitFailed(error.to_string().into()),
+                        });
+                        commit_box.update(cx, |it, cx| it.finished(done.is_ok(), cx));
+                        if let Some(branch) = send_to.filter(|_| done.is_ok()) {
                             this.push_when_free(branch, cx);
                         }
                     },

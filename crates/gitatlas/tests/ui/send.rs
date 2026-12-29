@@ -85,6 +85,11 @@ fn nothing_goes_when_there_is_no_commit() {
     ui.wait_until("o aviso aparecer", |ui| ui.shows("faltou o teste"));
     assert!(ui.shows("Enviar main, 1 commit"));
     assert_eq!(tip(&sandbox, "origin/main"), before);
+    // What went wrong leaves the screen once it is solved.
+    std::fs::remove_file(sandbox.path().join(".git/hooks/pre-commit")).unwrap();
+    ui.click(SEND);
+    ui.wait_until("ir", |ui| ui.shows("main foi enviada para origin."));
+    ui.wait_until("o aviso sair", |ui| !ui.shows("faltou o teste"));
 }
 
 #[test]

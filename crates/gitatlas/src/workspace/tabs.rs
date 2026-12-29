@@ -136,6 +136,12 @@ impl Workspace {
             let from = session.downgrade();
             this.notices.push(match event.clone() {
                 SessionEvent::Problem(problem) => Notice::Problem(problem),
+                SessionEvent::CommitFailed(problem) => {
+                    Notice::CommitFailed { problem, session: from.entity_id() }
+                }
+                SessionEvent::CommitSolved => {
+                    return Notice::take_back_commit(from.entity_id(), window, cx);
+                }
                 SessionEvent::Told(text) => Notice::Told(text),
                 SessionEvent::Attention(text) => Notice::Attention(text),
                 SessionEvent::Done { text, entry } => Notice::Done { text, entry, session: from },

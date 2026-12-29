@@ -59,6 +59,7 @@
   single go. The names are the ones of the `git-flow` tool and can be changed (Atlas-028)
 - Makes a commit and sends it in one go, with "Confirmar e enviar" or Ctrl+Shift+Enter. When the server refuses it, the
   commit stays and the way out is the same as with any other push (Atlas-079)
+- What kept a commit from being made leaves the screen when the commit is made (Atlas-079)
 
 ## 0.3.0 - 2026-12-28
 

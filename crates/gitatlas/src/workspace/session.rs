@@ -66,6 +66,10 @@ const MINUTE: Duration = Duration::from_secs(60);
 pub enum SessionEvent {
     /// Something the user should know went wrong.
     Problem(SharedString),
+    /// The commit was not made. It stays told until one is.
+    CommitFailed(SharedString),
+    /// What kept the last commit from being made is behind.
+    CommitSolved,
     /// Something was done that the user may want to take back, by its place in the journal.
     Done { text: SharedString, entry: u64 },
     /// Something was done, without a way back.
