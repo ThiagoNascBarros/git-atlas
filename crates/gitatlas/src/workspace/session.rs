@@ -4,6 +4,7 @@ mod branches;
 mod commits;
 mod compare;
 mod conflicts;
+mod flow;
 mod halfway;
 mod merge;
 mod operations;
@@ -29,7 +30,7 @@ use gitatlas_core::{
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, Window};
 
 use self::conflicts::Drafts;
-pub use self::{branches::Trip, tags::NewTag};
+pub use self::{branches::Trip, flow::Finish, tags::NewTag};
 use crate::views::repository::{
     RepositoryEvent, RepositoryView, Side,
     comparison::ComparisonView,

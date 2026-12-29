@@ -14,6 +14,7 @@ mod details;
 mod diff;
 mod discard;
 mod drag;
+mod flow;
 mod halfway;
 mod history;
 mod ignore;

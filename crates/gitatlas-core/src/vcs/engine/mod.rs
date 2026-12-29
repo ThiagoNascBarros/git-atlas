@@ -5,6 +5,7 @@ mod branches;
 mod commits;
 mod conflicts;
 mod copies;
+mod flow;
 mod ignore;
 mod journal;
 mod merge;
@@ -140,8 +141,12 @@ impl Engine {
             if result.is_ok() {
                 let states = (before, &after);
                 let missing = self.follow_operation(journal, copies, states, how, &mut entry)?;
-                if let Some(index) = missing {
-                    index.apply_index(Direction::Back, &mut runner)?;
+                match missing {
+                    Some(index) if index.is_only_index() => {
+                        index.apply_index(Direction::Back, &mut runner)?;
+                    }
+                    Some(all) => all.apply(Direction::Back, &mut runner, copies)?,
+                    None => {}
                 }
             }
             entry.commands = runner.into_commands();

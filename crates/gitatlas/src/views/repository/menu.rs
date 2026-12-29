@@ -3,7 +3,7 @@
 
 use gitatlas_core::vcs::{
     engine::{Joining, MergeWay, Place, Reset},
-    git::{MergePreview, References},
+    git::{Flow, MergePreview, References},
 };
 use gpui_kit::{
     Action, App, ClipboardItem, Context, InteractiveElement, Pixels, Point, Window,
@@ -52,6 +52,7 @@ pub struct Around {
     pub branches: Vec<String>,
     /// The servers. The one that people mean comes first.
     pub remotes: Vec<String>,
+    pub flow: Flow,
 }
 
 impl Around {
@@ -60,6 +61,7 @@ impl Around {
         self.current = current.map(|branch| branch.name.clone());
         self.head = current.map(|branch| branch.hash.clone());
         self.branches = references.local.iter().map(|branch| branch.name.clone()).collect();
+        self.flow.clone_from(&references.flow);
         let main = references.main_remote();
         self.remotes = references.remotes.clone();
         self.remotes.sort_by_key(|remote| Some(remote.as_str()) != main);
@@ -111,6 +113,10 @@ pub enum Request {
     },
     /// The same, with a commit that is still to be chosen.
     CompareWith(Origin),
+    /// Join what Git Flow started with the branches that it is for.
+    Finish(String),
+    /// Ask the names that Git Flow uses.
+    FlowNames,
     /// Show this menu.
     Open(Menu),
     Stash(StashAction, String),
@@ -290,9 +296,13 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             let go = switch("Mudar para esta branch", Place::Branch(name.clone()));
             let delete = item(AppIcon::Delete, "Excluir branch", Request::Delete(name.clone()));
             let rename = item(AppIcon::Rename, "Renomear", Request::Rename(name.clone()));
+            let finish = around.flow.of(name).map(|(kind, _)| {
+                let label = format!("Concluir {}", kind.name());
+                item(AppIcon::Flow, label, Request::Finish(name.clone()))
+            });
             let others = |items: Vec<Item>| if *is_current { Vec::new() } else { items };
             vec![
-                others(vec![go.on(Shortcut::Switch)]),
+                others(vec![go.on(Shortcut::Switch)]).into_iter().chain(finish).collect(),
                 merges(Place::Branch(name.clone()))
                     .chain(compare(Origin::of_branch(name)))
                     // Not with itself.

@@ -53,6 +53,7 @@ app_icons! {
     Error => "error-circle",
     Eye => "eye",
     Filter => "filter",
+    Flow => "branch-fork",
     Folder => "folder",
     FolderOpen => "folder-open",
     Globe => "globe",

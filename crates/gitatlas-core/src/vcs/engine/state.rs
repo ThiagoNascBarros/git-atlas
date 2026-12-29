@@ -112,7 +112,8 @@ pub struct State {
     index: BTreeMap<Name, Vec<String>>,
     /// The newest comes first.
     stashes: Vec<Stash>,
-    /// What the configuration says of each branch, such as the one of the server that it follows.
+    /// What the configuration says of each branch, such as the one of the server that it follows,
+    /// and the names of Git Flow.
     branches: BTreeMap<String, Vec<String>>,
     /// Only what was before an operation goes to the disk.
     #[serde(skip)]
@@ -188,10 +189,14 @@ impl State {
 
     /// This same state, with the references that others changed since then. `mine` is what the
     /// operation changed, besides the branch that it is about.
-    pub fn with_others(mut self, after: &Self, mine: &Delta) -> Self {
-        let is_mine = |name: &String| {
-            *name == self.head || mine.references.iter().any(|(changed, _)| changed == name)
-        };
+    pub fn with_others<'a>(
+        mut self,
+        after: &Self,
+        mine: impl IntoIterator<Item = &'a Delta>,
+    ) -> Self {
+        let changed = mine.into_iter().flat_map(|delta| &delta.references);
+        let changed: BTreeSet<_> = changed.map(|(name, _)| name).collect();
+        let is_mine = |name: &String| *name == self.head || changed.contains(name);
         let others = after.references.iter().filter(|(name, _)| !is_mine(name));
         let mut references: BTreeMap<_, _> =
             others.map(|(name, hash)| (name.clone(), hash.clone())).collect();
@@ -272,11 +277,12 @@ fn read_stashes(repository: &Repository) -> Result<Vec<Stash>, GitError> {
 }
 
 fn read_branches(repository: &Repository) -> Result<BTreeMap<String, Vec<String>>, GitError> {
-    let output = match repository.run(["config", "--local", "-z", "--get-regexp", r"^branch\."]) {
-        // Quiet: there is nothing about any branch.
-        Err(GitError::Failed(text)) if text.is_empty() => return Ok(BTreeMap::new()),
-        output => text(&output?),
-    };
+    let output =
+        match repository.run(["config", "--local", "-z", "--get-regexp", r"^(branch|gitflow)\."]) {
+            // Quiet: there is nothing about any branch.
+            Err(GitError::Failed(text)) if text.is_empty() => return Ok(BTreeMap::new()),
+            output => text(&output?),
+        };
     let mut branches = BTreeMap::<_, Vec<_>>::new();
     for (name, value) in output.split('\0').filter_map(|entry| entry.split_once('\n')) {
         branches.entry(name.to_owned()).or_default().push(value.to_owned());
@@ -327,6 +333,10 @@ fn is_inner(entry: &Option<Vec<String>>) -> bool {
 impl Delta {
     pub fn is_empty(&self) -> bool {
         Self { still: None, ..self.clone() } == Self::default()
+    }
+
+    pub fn has_references(&self) -> bool {
+        !self.references.is_empty()
     }
 
     /// Nothing changed besides what is ready for the next commit.

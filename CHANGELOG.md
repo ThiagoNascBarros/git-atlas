@@ -35,6 +35,9 @@
   deletes them here and there (Atlas-026)
 - Compares two branches, tags or commits, or a commit with the files as they are now: the commits that only one side has
   and the files that are different, one click away from the lines (Atlas-027)
+- Git Flow from the toolbar and from the menu of a branch: starts features, releases and hotfixes with the next number
+  already written, and finishes them with every step in sight, the tag of the version included. All of it is undone in a
+  single go. The names are the ones of the `git-flow` tool and can be changed (Atlas-028)
 
 ## 0.3.0 - 2026-12-28
 

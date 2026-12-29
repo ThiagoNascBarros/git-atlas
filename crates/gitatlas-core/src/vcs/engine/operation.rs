@@ -25,7 +25,8 @@ pub struct Started {
 
 impl Engine {
     /// Keeps what it takes to go back when an operation starts, and joins its entries when it ends.
-    /// Returns what is still missing for a cancelled one to be as it was, which is the index.
+    /// Returns what is still missing for a cancelled one to be as it was: the index or, when it did
+    /// more than what stopped, all of that.
     pub(super) fn follow_operation(
         &self,
         journal: &Journal,
@@ -51,11 +52,15 @@ impl Engine {
             (Some(_), None) => {
                 journal.end();
                 fs::remove_dir_all(self.merge_drafts()).ok();
-                entry.since = Some(started.as_ref().map_or(entry.id, |it| it.id));
+                let started_id = started.as_ref().map(|it| it.id);
+                entry.since = Some(started_id.unwrap_or(entry.id));
                 match started.and_then(|it| Some((it.before?, it.label))) {
                     Some((start, label)) => {
                         let after = State::read(&self.repository, &start.files(), copies)?;
-                        let start = start.with_others(&after, &entry.delta);
+                        // What it did before stopping is also of the operation.
+                        let first = started_id.and_then(|id| journal.entry(id));
+                        let mine = first.map(|it| &it.delta).into_iter().chain([&entry.delta]);
+                        let start = start.with_others(&after, mine);
                         let delta = start.delta(&after, true);
                         entry.delta = Default::default();
                         if how != How::Cancelling {
@@ -63,8 +68,11 @@ impl Engine {
                             entry.can_undo = true;
                             entry.label = label;
                             entry.delta = delta;
-                        } else if delta.is_only_index() && !delta.is_empty() {
-                            // A rebase puts the changes back, but not what was ready to commit.
+                        } else if delta.is_only_index() && !delta.is_empty()
+                            || delta.has_references()
+                        {
+                            // A rebase puts the changes back, but not what was ready to commit. And
+                            // finishing a release has already joined another branch.
                             entry.after = start.digest();
                             return Ok(Some(delta));
                         }

@@ -47,6 +47,7 @@ impl RepositoryView {
             )
             .child(self.render_branch(narrow, cx))
             .child(self.render_merge(narrow, cx))
+            .child(self.render_flow(narrow, cx))
             .child(
                 tool("tag", AppIcon::Tag, "Tag", !narrow)
                     .disabled(self.read_only.is_some() || !self.has_commits(cx))
@@ -136,6 +137,38 @@ impl RepositoryView {
                     .disabled(self.read_only.is_some()),
             )
             .when_some(self.branch_form.clone(), |popover, form| {
+                popover
+                    .track_focus(&form.read(cx).focus_handle(cx))
+                    .child(div().w(ui(320.)).p(ui(4.)).child(form))
+            })
+    }
+
+    /// The button and, while it is open, what Git Flow can start and finish.
+    fn render_flow(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.weak_entity();
+        Popover::new("git-flow")
+            .anchor(Anchor::TopLeft)
+            .open(self.flow_form.is_some())
+            .on_open_change(move |open, window, cx| {
+                this.update(cx, |this, cx| match open {
+                    true => {
+                        this.ask_flow(window, cx);
+                        if let Some(form) = &this.flow_form {
+                            form.read(cx).focus_handle(cx).focus(window, cx);
+                        }
+                    }
+                    false => {
+                        this.flow_form = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .trigger(
+                tool("flow", AppIcon::Flow, "Git Flow", !narrow)
+                    .disabled(self.read_only.is_some() || !self.has_commits(cx)),
+            )
+            .when_some(self.flow_form.clone(), |popover, form| {
                 popover
                     .track_focus(&form.read(cx).focus_handle(cx))
                     .child(div().w(ui(320.)).p(ui(4.)).child(form))

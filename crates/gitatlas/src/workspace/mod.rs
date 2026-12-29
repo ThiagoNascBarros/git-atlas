@@ -2,6 +2,7 @@
 
 mod branches;
 mod commits;
+mod flow;
 mod merge;
 mod notice;
 mod photos;
