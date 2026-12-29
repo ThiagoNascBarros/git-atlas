@@ -99,8 +99,13 @@ impl Changes {
         }
         let is_there = |file: &PathBuf| repository.root().join(file).symlink_metadata().is_ok();
         // Also the ones that Git ignores: it would write over them without a word.
-        let unknown_in_the_way: Vec<_> =
+        let mut unknown_in_the_way: Vec<_> =
             come.iter().filter(|it| !known.contains(*it) && is_there(it)).cloned().collect();
+        if !unknown_in_the_way.is_empty() {
+            // Both sides may have made the same file. Then it is not lost, and Git joins the two.
+            let clean: BTreeSet<_> = repository.paths(["ls-files", "-z"])?.into_iter().collect();
+            unknown_in_the_way.retain(|it| !clean.contains(it));
+        }
         let mut in_the_way: Vec<_> =
             differ.into_iter().chain(come).filter(|it| known.contains(it)).collect();
         in_the_way.extend(unknown_in_the_way.iter().cloned());
