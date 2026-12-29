@@ -112,10 +112,7 @@ impl AccountsView {
     }
 
     fn leave(&mut self, cx: &mut Context<Self>) {
-        if let Some(flow) = self.flow.take() {
-            // It was about the key there was.
-            self.answers.remove(&flow.place().host);
-        }
+        self.flow = None;
         cx.emit(AccountsEvent::Leave);
         cx.notify();
     }

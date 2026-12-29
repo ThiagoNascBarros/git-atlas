@@ -105,15 +105,17 @@ impl Place {
             Some((server, port)) => (server, Some(port.parse().ok().filter(|port| *port > 0)?)),
             None => (server.trim(), None),
         };
+        // Neither the servers nor the sites tell the capitals apart.
+        let server = &server.to_ascii_lowercase();
         // The one of the pages of Bitbucket does not answer SSH.
-        let server = Site::of_host(server).map_or(server, |site| site.host());
+        let server = Site::of_host(server).map_or(server.as_str(), |site| site.host());
         let host = if nickname.trim().is_empty() { server } else { nickname.trim() };
         let is_name = |text: &str| {
             text.starts_with(|c: char| c.is_ascii_alphanumeric())
                 && text.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
         };
         // It would take the addresses of another site.
-        let is_taken = host != server && Site::of_host(host).is_some();
+        let is_taken = host != server && Site::of_host(&host.to_ascii_lowercase()).is_some();
         let is_valid = is_name(server) && is_name(host) && !is_taken;
         is_valid.then(|| Self { host: host.to_owned(), server: server.to_owned(), port })
     }
@@ -181,11 +183,16 @@ mod tests {
         assert_eq!(bitbucket, Site::Bitbucket.into());
         assert_eq!(bitbucket.https().unwrap(), "https://bitbucket.org/");
 
+        let github = Place::new("GitHub.com", "").unwrap();
+        assert_eq!((github.site(), github.host.as_str()), (Some(Site::GitHub), "github.com"));
+        assert_eq!(Place::new("Git.Loja.com", "").unwrap().host, "git.loja.com");
+
         for bad in ["", "-oProxyCommand=x", "a b", "loja.com:x", "loja.com:0", "a\nHost *", "*"] {
             assert_eq!(Place::new(bad, ""), None, "{bad}");
         }
         assert_eq!(Place::new("github.com", "a b"), None);
         assert_eq!(Place::new("github.com", "gitlab.com"), None);
+        assert_eq!(Place::new("github.com", "GitLab.com"), None);
     }
 
     #[test]

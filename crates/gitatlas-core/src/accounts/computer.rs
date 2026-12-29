@@ -6,7 +6,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use super::{AccountError, Authorizer, Place, Site, Vault, ssh_config};
+use super::{Account, AccountError, AccountStore, Authorizer, Place, Site, Vault, ssh_config};
 use crate::{
     support::fs::write_atomic,
     vcs::git::{Askpass, Git, GitError, Network, Request, explain},
@@ -198,16 +198,33 @@ impl Computer {
         self.change_config(|text| ssh_config::without(text, place))
     }
 
+    /// The accounts, each with the key that SSH really uses there: the file may have changed.
+    pub fn accounts(&self, store: &AccountStore) -> Result<Vec<Account>, AccountError> {
+        let mut accounts = store.list().map_err(GitError::Io)?;
+        let text = self.read_config()?.unwrap_or_default();
+        for account in &mut accounts {
+            if let Some(key) = ssh_config::key_in(&text, &account.place, &self.home) {
+                account.key = key;
+            }
+        }
+        Ok(accounts)
+    }
+
+    fn read_config(&self) -> Result<Option<String>, AccountError> {
+        let file = self.config();
+        match fs::read_to_string(&file) {
+            Ok(text) => Ok(Some(text)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(AccountError::File(file, error)),
+        }
+    }
+
     fn change_config(
         &self,
         change: impl FnOnce(&str) -> String,
     ) -> Result<Option<PathBuf>, AccountError> {
         let file = self.config();
-        let old = match fs::read_to_string(&file) {
-            Ok(text) => Some(text),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(AccountError::File(file, error)),
-        };
+        let old = self.read_config()?;
         let new = change(old.as_deref().unwrap_or_default());
         if new == old.as_deref().unwrap_or_default() {
             return Ok(None);
@@ -264,7 +281,37 @@ impl Computer {
 
     /// Gets in the way Git would. Tells who the server says it is, if it says.
     pub fn test(&self, place: &Place, network: &Network) -> Result<Option<String>, AccountError> {
+        self.enter(place, network, None)
+    }
+
+    /// The same as after [`Self::configure`], that is only for a key that gets in: nothing changes,
+    /// so that whatever happens meanwhile SSH goes on with the key it has.
+    pub fn try_key(
+        &self,
+        place: &Place,
+        key: &Path,
+        network: &Network,
+    ) -> Result<Option<String>, AccountError> {
+        let text = self.read_config()?.unwrap_or_default();
+        let text = ssh_config::with(&text, place, &self.preview(place, key));
+        // SSH leaves out the file of the system when it gets one.
+        let text = format!("{text}\nMatch all\nInclude /etc/ssh/ssh_config\n");
+        // Only the user can read it, and it goes away with this.
+        let mut file = tempfile::NamedTempFile::new().map_err(GitError::Io)?;
+        io::Write::write_all(&mut file, text.as_bytes()).map_err(GitError::Io)?;
+        self.enter(place, network, Some(file.path()))
+    }
+
+    fn enter(
+        &self,
+        place: &Place,
+        network: &Network,
+        config: Option<&Path>,
+    ) -> Result<Option<String>, AccountError> {
         let mut ssh = Command::new(&self.ssh);
+        if let Some(config) = config {
+            ssh.arg("-F").arg(config);
+        }
         ssh.args(["-T", "-o", "ConnectTimeout=20"]).arg(format!("git@{}", place.host));
         let (status, said) = network.listen(&ssh, &[])?;
         match status.code() {
@@ -408,6 +455,43 @@ mod tests {
     }
 
     #[test]
+    fn a_key_is_tried_without_changing_the_configuration() {
+        let home = tempfile::tempdir().unwrap();
+        let computer = computer(home.path());
+        let (place, folder) = (Place::from(Site::GitHub), home.path().join(".ssh"));
+        let config = folder.join("config");
+        computer.configure(&place, &folder.join("velha")).unwrap();
+        let mine = fs::read_to_string(&config).unwrap() + "\nHost loja\n  User ana\n";
+        fs::write(&config, &mine).unwrap();
+        // It answers with what OpenSSH understands of the file it gets.
+        ssh(home.path(), "echo Hi $(/usr/bin/ssh -G \"$@\" | sed -n 's/^identityfile .*\\///p')!");
+        let answer = computer.try_key(&place, &folder.join("nova"), &Network::silent()).unwrap();
+        assert_eq!(answer.as_deref(), Some("nova"));
+        assert_eq!(fs::read_to_string(&config).unwrap(), mine);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        let refused = "echo 'Permission denied (publickey).' >&2; exit 255";
+        ssh(home.path(), refused);
+        let error = computer.try_key(&place, &folder.join("nova"), &Network::silent()).unwrap_err();
+        assert!(matches!(error, AccountError::KeyRefused));
+        assert_eq!(fs::read_to_string(&config).unwrap(), mine);
+    }
+
+    #[test]
+    fn the_key_of_an_account_is_the_one_in_the_file() {
+        let home = tempfile::tempdir().unwrap();
+        let computer = computer(home.path());
+        let store = AccountStore::new(home.path().join("accounts.json"));
+        let key = |name: &str| home.path().join(".ssh").join(name);
+        let place = Place::from(Site::GitHub);
+        let account =
+            Account { place: place.clone(), key: key("a"), person: None, swaps_https: false };
+        store.put(account.clone()).unwrap();
+        assert_eq!(computer.accounts(&store).unwrap(), [account]);
+        computer.configure(&place, &key("b")).unwrap();
+        assert_eq!(computer.accounts(&store).unwrap()[0].key, key("b"));
+    }
+
+    #[test]
     fn addresses_with_https_can_go_through_ssh() {
         let home = tempfile::tempdir().unwrap();
         let (computer, git) = (computer(home.path()), Git::default());
@@ -433,7 +517,7 @@ mod tests {
             ssh(home.path(), script);
             computer.test(&Site::GitHub.into(), &Network::silent())
         };
-        let github = "[ \"$4\" = git@github.com ] || exit 255\n\
+        let github = "for last; do :; done; [ \"$last\" = git@github.com ] || exit 255\n\
                       echo \"Hi ana! You've successfully authenticated, but\" >&2; exit 1";
         assert_eq!(test(github).unwrap().as_deref(), Some("ana"));
         let gitlab = "echo 'Welcome to GitLab, @bia!'";

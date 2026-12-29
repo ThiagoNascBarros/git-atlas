@@ -57,7 +57,7 @@
   user asks for and stops when the server refuses it, without stopping the other servers (Atlas-033)
 - Accounts of GitHub, GitLab and Bitbucket by SSH: creates the key, helps to send the public part, shows what changes in
   `~/.ssh/config` and keeps a copy of it, and tests the connection. The key can be changed and the account disconnected.
-  The private key never leaves the computer (Atlas-076)
+  The private key never leaves the computer, and a new one only goes to `~/.ssh/config` after it gets in (Atlas-076)
 - Compares two branches, tags or commits, or a commit with the files as they are now: the commits that only one side has
   and the files that are different, one click away from the lines (Atlas-027)
 - Git Flow from the toolbar and from the menu of a branch: starts features, releases and hotfixes with the next number

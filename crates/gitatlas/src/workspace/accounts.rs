@@ -57,8 +57,8 @@ async fn wait<T>(work: Receiver<Result<T, AccountError>>) -> Result<T, AccountEr
 
 impl Workspace {
     pub(super) fn read_accounts(&mut self, cx: &mut Context<Self>) {
-        let store = self.accounts.clone();
-        let accounts = cx.background_spawn(async move { store.list() });
+        let (computer, store) = (self.computer.clone(), self.accounts.clone());
+        let accounts = cx.background_spawn(async move { computer.accounts(&store) });
         cx.spawn(async move |this, cx| {
             let accounts = accounts.await;
             this.update(cx, |this, cx| this.show_accounts(accounts, cx)).ok();
@@ -66,7 +66,11 @@ impl Workspace {
         .detach();
     }
 
-    fn show_accounts(&mut self, accounts: io::Result<Vec<Account>>, cx: &mut Context<Self>) {
+    fn show_accounts(
+        &mut self,
+        accounts: Result<Vec<Account>, AccountError>,
+        cx: &mut Context<Self>,
+    ) {
         match (accounts, self.accounts_view(cx)) {
             (Ok(accounts), Some(view)) => {
                 view.update(cx, |view, cx| view.set_accounts(accounts, cx));
@@ -129,7 +133,7 @@ impl Workspace {
         let found = cx.background_spawn({
             let place = place.clone();
             async move {
-                let accounts = store.list().unwrap_or_default();
+                let accounts = computer.accounts(&store).unwrap_or_default();
                 // Neither the one being changed nor the one made for another account.
                 let is_other = |key: &PathBuf| {
                     let is_same = |it: &Account| it.place.host == place.host;
@@ -206,12 +210,15 @@ impl Workspace {
             went,
             cancel,
         };
+        let (view, host) = (view.downgrade(), connection.plan.place.host.clone());
         cx.spawn(async move |this, cx| {
             let connected = connection.run(cx).await;
             this.update(cx, |this, cx| match connected {
                 Ok(Some(accounts)) => {
                     this.show_accounts(Ok(accounts), cx);
                     this.trust_servers_again(cx);
+                    // It has just got in with this key.
+                    view.update(cx, |view, cx| view.answered(&host, None, cx)).ok();
                 }
                 Ok(None) => {}
                 Err(error) => this.report(error.to_string(), cx),
@@ -287,12 +294,13 @@ impl Workspace {
             if deletes_key {
                 computer.delete_key(&account.key)?;
             }
-            Ok(store.remove(&account.place.host))
+            store.remove(&account.place.host).map_err(GitError::Io)?;
+            computer.accounts(&store)
         });
         cx.spawn(async move |this, cx| {
             let done = wait(done).await;
             this.update(cx, |this, cx| match done {
-                Ok(accounts) => this.show_accounts(accounts, cx),
+                Ok(accounts) => this.show_accounts(Ok(accounts), cx),
                 Err(error) => this.report(error.to_string(), cx),
             })
             .ok();
@@ -329,6 +337,8 @@ struct Connection {
 struct Made {
     token: Option<Token>,
     key: Option<Key>,
+    /// Who the server says it is.
+    person: Option<String>,
     is_configured: bool,
     accounts: Vec<Account>,
 }
@@ -337,7 +347,7 @@ impl Connection {
     /// Goes through the steps, waiting for the user after each one that fails. Returns the accounts
     /// there are now, or nothing if the user left.
     async fn run(self, cx: &mut AsyncApp) -> Result<Option<Vec<Account>>, AccountError> {
-        let steps = [Step::Authorize, Step::Key, Step::Send, Step::Configure, Step::Test];
+        let steps = [Step::Authorize, Step::Key, Step::Send, Step::Test, Step::Configure];
         let mut made = Made::default();
         let mut at = usize::from(self.authorizer.is_none());
         while let Some(&step) = steps.get(at) {
@@ -398,17 +408,22 @@ impl Connection {
                     }
                 }
             }
+            Step::Test => {
+                let Some(key) = made.key.as_ref().map(|key| key.path.clone()) else {
+                    return Ok(());
+                };
+                let network = network(&self.asker, &self.home, &place, &self.cancel);
+                let tried = apart(move || computer.try_key(&place, &key, &network));
+                made.person = wait(tried).await?;
+            }
+            // Never before the key got in: the app may be closed at any time.
             Step::Configure => {
                 let Some(key) = made.key.as_ref().map(|key| key.path.clone()) else {
                     return Ok(());
                 };
                 made.is_configured = true;
                 wait(apart(move || computer.configure(&place, &key))).await?;
-            }
-            Step::Test => {
-                let network = network(&self.asker, &self.home, &place, &self.cancel);
-                let person = wait(apart(move || computer.test(&place, &network))).await?;
-                made.accounts = self.keep(made.key.as_ref(), person).await?;
+                made.accounts = self.keep(made.key.as_ref(), made.person.clone()).await?;
             }
         }
         Ok(())
@@ -471,7 +486,8 @@ impl Connection {
         let (computer, git, store) = (self.computer.clone(), self.git.clone(), self.store.clone());
         wait(apart(move || {
             computer.swap_https(&git, &account.place, account.swaps_https)?;
-            Ok(store.put(account).map_err(GitError::from)?)
+            store.put(account).map_err(GitError::from)?;
+            computer.accounts(&store)
         }))
         .await
     }

@@ -35,8 +35,9 @@ pub enum Step {
     Authorize,
     Key,
     Send,
-    Configure,
     Test,
+    /// Only with a key that got in.
+    Configure,
 }
 
 /// What the user chose. It has no `Debug`, so that no message ever shows the password.
@@ -113,9 +114,9 @@ impl Flow {
 
     fn steps(&self) -> &'static [Step] {
         match self.found.can_send {
-            true => &[Step::Authorize, Step::Key, Step::Send, Step::Configure, Step::Test],
+            true => &[Step::Authorize, Step::Key, Step::Send, Step::Test, Step::Configure],
             // The user enters in the same page where the key is pasted.
-            false => &[Step::Key, Step::Send, Step::Configure, Step::Test],
+            false => &[Step::Key, Step::Send, Step::Test, Step::Configure],
         }
     }
 
