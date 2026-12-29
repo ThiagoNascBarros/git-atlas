@@ -1,6 +1,7 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
 mod branches;
+mod commit;
 mod file;
 mod graph;
 mod operations;
@@ -16,10 +17,10 @@ use std::{
 use gitatlas_core::{
     config::{GraphFilter, Layout},
     vcs::{
-        engine::Engine,
+        engine::{Engine, NewCommit},
         git::{
             Change, ChangeKind, Changed, DiffSource, GitError, HistoryReader, References,
-            Repository, Stash, Status, Tips, Watcher,
+            Repository, SigningProblem, Stash, Status, Tips, Watcher,
         },
     },
 };
@@ -56,6 +57,8 @@ pub enum SessionEvent {
     Graph(GraphFilter),
     /// These changes would be lost on the way: someone has to choose.
     InTheWay { trip: Trip, files: Vec<PathBuf> },
+    /// Git could not sign the commit, and it was not made.
+    NotSigned { commit: NewCommit, problem: SigningProblem, output: String },
 }
 
 pub struct RepositorySession {
@@ -360,13 +363,32 @@ impl RepositorySession {
     fn show_commit(&mut self, hash: String, cx: &mut Context<Self>) {
         self.view.update(cx, |it, cx| it.show_side(SideTab::Commit, cx));
         let repository = self.repository.clone();
+        let checks = (repository.clone(), hash.clone());
         let details = cx.background_spawn(async move { repository.commit_details(&hash) });
         // The last one stays on screen until this one arrives.
         self.reading_details = cx.spawn(async move |this, cx| {
             let details = details.await;
-            this.update(cx, |this, cx| match details {
-                Ok(details) => this.details.update(cx, |it, cx| it.set(Some(details), cx)),
-                Err(error) => report(&error, cx),
+            let is_there = this.update(cx, |this, cx| match details {
+                Ok(details) => {
+                    this.details.update(cx, |it, cx| it.set(Some(details), cx));
+                    true
+                }
+                Err(error) => {
+                    report(&error, cx);
+                    false
+                }
+            });
+            if !is_there.unwrap_or_default() {
+                return;
+            }
+            let signature = cx.background_spawn(async move {
+                let (repository, hash) = checks;
+                // Without an answer there is no seal, and the rest of the commit is there.
+                repository.signature(&hash).ok().flatten()
+            });
+            let signature = signature.await;
+            this.update(cx, |this, cx| {
+                this.details.update(cx, |it, cx| it.set_signature(signature, cx));
             })
             .ok();
         });

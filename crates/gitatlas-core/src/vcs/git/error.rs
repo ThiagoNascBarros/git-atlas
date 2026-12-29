@@ -1,5 +1,7 @@
 use std::{io, path::PathBuf};
 
+use super::SigningProblem;
+
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
     #[error("O Git não foi encontrado. Instale o pacote git para usar o GitAtlas.")]
@@ -67,6 +69,9 @@ pub enum GitError {
         "Há uma operação pela metade neste repositório. Termine ou cancele antes de continuar."
     )]
     OperationLeft,
+    /// The configuration asks for a signature. `output` is what Git said.
+    #[error("O commit não foi assinado. {problem}\n{output}")]
+    NotSigned { problem: SigningProblem, output: String },
     /// What Git said.
     #[error("{0}")]
     Failed(String),
@@ -113,6 +118,7 @@ impl GitError {
             Self::BadBranchName(_) => "bad-branch-name",
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
+            Self::NotSigned { .. } => "not-signed",
             Self::Failed(_) => "git-failed",
         }
     }

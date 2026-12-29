@@ -158,6 +158,12 @@ impl CommitBox {
         }
     }
 
+    /// Someone asked for the commit, here or in the question about the last one that failed.
+    pub fn started(&mut self, cx: &mut Context<Self>) {
+        self.is_committing = true;
+        cx.notify();
+    }
+
     /// The commit was made, or it was not and the message is still needed.
     pub fn finished(&mut self, is_done: bool, cx: &mut Context<Self>) {
         self.is_committing = false;
@@ -200,10 +206,8 @@ impl CommitBox {
 
     fn commit(&mut self, cx: &mut Context<Self>) {
         if self.can_commit(cx) {
-            self.is_committing = true;
             let message = self.message(cx).with_coauthors(&self.coauthors);
             cx.emit(CommitEvent::Commit { message, amend: self.amend });
-            cx.notify();
         }
     }
 

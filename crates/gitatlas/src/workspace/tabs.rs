@@ -152,6 +152,9 @@ impl Workspace {
             SessionEvent::InTheWay { trip, files } => {
                 Self::ask_carry(session, trip.clone(), files.clone(), window, cx);
             }
+            SessionEvent::NotSigned { commit, problem, output } => {
+                Self::tell_not_signed(session, commit.clone(), problem, output.clone(), window, cx);
+            }
         })
         .detach();
         Content::Ready(session)

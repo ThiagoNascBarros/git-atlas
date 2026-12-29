@@ -16,6 +16,8 @@ mod refs;
 mod repository;
 mod search;
 mod show;
+mod signature;
+mod signing;
 mod stash;
 mod template;
 #[cfg(any(test, feature = "test-support"))]
@@ -38,6 +40,8 @@ pub use refs::{LocalBranch, References, RemoteBranch, Tag};
 pub use repository::Repository;
 pub use search::{Canceller, NotADate, SearchQuery, filters};
 pub use show::CommitDetails;
+pub use signature::{Signature, SignatureKind, Verdict};
+pub use signing::SigningProblem;
 pub use stash::Stash;
 pub use template::{Conventional, TYPES, with_breaking, with_type};
 pub use version::{GitVersion, MIN_SUPPORTED};
@@ -121,7 +125,7 @@ fn spawn_error(error: io::Error) -> GitError {
     }
 }
 
-fn check(output: io::Result<Output>) -> Result<Vec<u8>, GitError> {
+pub(super) fn check(output: io::Result<Output>) -> Result<Vec<u8>, GitError> {
     let output = output.map_err(spawn_error)?;
     match output.status.success() {
         true => Ok(output.stdout),

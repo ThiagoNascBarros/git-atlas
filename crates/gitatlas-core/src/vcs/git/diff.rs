@@ -172,7 +172,7 @@ impl Repository {
         arguments.extend(change.original.clone().map(Into::into));
         arguments.push(change.path.clone().into());
         if is_untracked {
-            let output = self.command().args(arguments).output().map_err(spawn_error)?;
+            let output = self.reader().args(arguments).output().map_err(spawn_error)?;
             // With `--no-index`, exiting with 1 only means that the files differ.
             return match output.status.code() {
                 Some(1) => Ok(output.stdout),

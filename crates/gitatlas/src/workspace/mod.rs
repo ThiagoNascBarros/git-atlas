@@ -3,6 +3,7 @@
 mod branches;
 mod notice;
 mod photos;
+mod refused;
 mod saver;
 mod session;
 mod settings;

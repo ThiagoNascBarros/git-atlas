@@ -8,6 +8,7 @@ pub mod files;
 pub mod history;
 pub mod menu;
 pub mod references;
+mod seal;
 pub mod search;
 pub mod seen;
 mod side;

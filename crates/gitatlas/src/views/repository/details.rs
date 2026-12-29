@@ -1,6 +1,6 @@
 //! What the selected commit is: its message, who made it, where it came from and its files.
 
-use gitatlas_core::vcs::git::CommitDetails;
+use gitatlas_core::vcs::git::{CommitDetails, Signature};
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
@@ -21,6 +21,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use super::{
     StashAction,
     files::{FilesView, Section, SectionKind},
+    seal::seal,
 };
 use crate::{
     assets::AppIcon,
@@ -42,6 +43,8 @@ pub enum DetailsEvent {
 
 pub struct DetailsView {
     details: Option<CommitDetails>,
+    /// Checking takes longer, so it comes later.
+    signature: Option<Signature>,
     files: Entity<FilesView>,
     is_read_only: bool,
 }
@@ -50,7 +53,12 @@ impl EventEmitter<DetailsEvent> for DetailsView {}
 
 impl DetailsView {
     pub fn new(as_tree: bool, cx: &mut Context<Self>) -> Self {
-        Self { details: None, files: cx.new(|cx| FilesView::new(as_tree, cx)), is_read_only: false }
+        Self {
+            details: None,
+            signature: None,
+            files: cx.new(|cx| FilesView::new(as_tree, cx)),
+            is_read_only: false,
+        }
     }
 
     pub fn set_read_only(&mut self, is_read_only: bool, cx: &mut Context<Self>) {
@@ -74,7 +82,17 @@ impl DetailsView {
             it.unselect(cx);
             it.set(files.into_iter().collect(), cx);
         });
+        let hash = |details: &CommitDetails| details.commit.hash.clone();
+        if self.details.as_ref().map(hash) != details.as_ref().map(hash) {
+            self.signature = None;
+        }
         self.details = details;
+        cx.notify();
+    }
+
+    /// The one of the commit on screen.
+    pub fn set_signature(&mut self, signature: Option<Signature>, cx: &mut Context<Self>) {
+        self.signature = signature;
         cx.notify();
     }
 
@@ -152,6 +170,7 @@ impl DetailsView {
                     .child(commit.subject.clone())
                     .test_support(),
             )
+            .children(self.signature.as_ref().map(|signature| seal(signature, cx)))
             .children(body)
             .children(self.render_stash_actions(details, cx))
             .child(

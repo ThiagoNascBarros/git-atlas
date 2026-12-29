@@ -209,7 +209,7 @@ impl Repository {
         cancelled: &Cancelled,
         mut tell: impl FnMut(Vec<String>),
     ) -> Result<(), GitError> {
-        let mut command = self.command();
+        let mut command = self.reader();
         // The names of files are patterns here, and not exact paths.
         command.env("GIT_LITERAL_PATHSPECS", "0");
         command.args(["log", "--date-order", "-z", "--format=%H%x1f%an <%ae>%x1f%at%x1f%B"]);

@@ -1,7 +1,7 @@
 //! A repository in a temporary folder, for the tests of this crate and of the interface.
 #![allow(clippy::unwrap_used, reason = "only the tests use it")]
 
-use std::{fs, path::Path};
+use std::{fs, os::unix::fs::PermissionsExt as _, path::Path, process::Command};
 
 use super::{Git, Repository};
 
@@ -63,13 +63,13 @@ impl Sandbox {
         self.git(&["commit", "-q", "-m", message]);
     }
 
-    /// A bare repository as `origin`, with `main` pushed.
     /// The same, and tells the hash.
     pub fn commit_hash(&self, name: &str, text: &str, message: &str) -> String {
         self.commit(name, text, message);
         self.git(&["rev-parse", "HEAD"]).trim().to_owned()
     }
 
+    /// A bare repository as `origin`, with `main` pushed.
     pub fn with_server(&self) -> tempfile::TempDir {
         let server = tempfile::tempdir().unwrap();
         self.git(&[
@@ -82,5 +82,58 @@ impl Sandbox {
         self.git(&["remote", "add", "origin", server.path().to_str().unwrap()]);
         self.git(&["push", "-q", "--set-upstream", "origin", "main"]);
         server
+    }
+}
+
+/// Writes a program for the shell.
+pub fn script(path: &Path, text: &str) {
+    fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A new key to sign with, that is gone with the test.
+pub struct SshKey {
+    dir: tempfile::TempDir,
+}
+
+impl Default for SshKey {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SshKey {
+    pub fn new() -> Self {
+        Self::with_password("")
+    }
+
+    pub fn with_password(password: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let made = Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-C", "ana", "-N", password, "-f"])
+            .arg(dir.path().join("key"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        Self { dir }
+    }
+
+    pub fn public(&self) -> String {
+        self.dir.path().join("key.pub").to_str().unwrap().to_owned()
+    }
+
+    /// Every commit from now on is signed.
+    pub fn sign_with(&self, sandbox: &Sandbox) {
+        sandbox.git(&["config", "gpg.format", "ssh"]);
+        sandbox.git(&["config", "user.signingkey", &self.public()]);
+        sandbox.git(&["config", "commit.gpgsign", "true"]);
+    }
+
+    /// Whoever has this address uses this key.
+    pub fn trust(&self, sandbox: &Sandbox, email: &str) {
+        let list = self.dir.path().join("allowed");
+        let key = fs::read_to_string(self.public()).unwrap();
+        fs::write(&list, format!("{email} {key}")).unwrap();
+        sandbox.git(&["config", "gpg.ssh.allowedSignersFile", list.to_str().unwrap()]);
     }
 }

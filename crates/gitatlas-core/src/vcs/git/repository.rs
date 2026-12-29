@@ -3,7 +3,7 @@ use std::{
     io::Write as _,
     os::unix::ffi::OsStrExt as _,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
     thread,
 };
 
@@ -59,16 +59,29 @@ impl Repository {
         self.git.command(&self.root)
     }
 
+    /// For what reads commits. With `log.showSignature`, each one would run the program that checks
+    /// signatures, which the repository may pick, and what it says would be in the answer.
+    pub(crate) fn reader(&self) -> Command {
+        let mut command = self.command();
+        command.args(["-c", "log.showSignature=false"]);
+        command
+    }
+
     pub(crate) fn run<I, S>(&self, arguments: I) -> Result<Vec<u8>, GitError>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        check(self.command().args(arguments).output())
+        check(self.reader().args(arguments).output())
     }
 
     /// Runs a command to the end with this in its input.
-    pub(crate) fn finish(&self, mut command: Command, input: &[u8]) -> Result<Vec<u8>, GitError> {
+    pub(crate) fn finish(&self, command: Command, input: &[u8]) -> Result<Vec<u8>, GitError> {
+        check(Ok(self.answer(command, input)?))
+    }
+
+    /// The same, also for who wants to know how it ended.
+    pub(crate) fn answer(&self, mut command: Command, input: &[u8]) -> Result<Output, GitError> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(spawn_error)?;
         let stdin = child.stdin.take();
@@ -78,7 +91,7 @@ impl Repository {
                 // If the command left without reading it all, its answer tells why.
                 stdin.map(|mut stdin| stdin.write_all(input));
             });
-            check(child.wait_with_output())
+            child.wait_with_output().map_err(spawn_error)
         })
     }
 

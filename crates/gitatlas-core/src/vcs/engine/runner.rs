@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 
 use serde::{Deserialize, Serialize};
 
-use super::super::git::{GitError, Repository};
+use super::super::git::{GitError, Repository, check};
 
 /// The journal keeps the start of what a command reads. The rest would only fill the disk.
 const MOST_INPUT: usize = 4_000;
@@ -20,15 +20,23 @@ pub struct Command {
 pub struct Runner<'a> {
     repository: &'a Repository,
     commands: Vec<Command>,
+    /// How the last one ended.
+    code: Option<i32>,
 }
 
 impl<'a> Runner<'a> {
     pub(super) fn new(repository: &'a Repository) -> Self {
-        Self { repository, commands: Vec::new() }
+        Self { repository, commands: Vec::new(), code: None }
     }
 
     pub(super) fn into_commands(self) -> Vec<Command> {
         self.commands
+    }
+
+    /// How the last command ended: Git uses 1 when it was told no, as by a hook, and 128 when it
+    /// could not go on.
+    pub(super) fn code(&self) -> Option<i32> {
+        self.code
     }
 
     /// To read from it. What writes goes through [`Self::run`].
@@ -78,8 +86,9 @@ impl<'a> Runner<'a> {
             line + " " + &quoted(&argument.to_string_lossy())
         });
         self.commands.push(Command { line, input: input.map(start_of) });
-        let result = self.repository.finish(command, input.unwrap_or_default());
-        result.map_err(|error| match error {
+        let output = self.repository.answer(command, input.unwrap_or_default())?;
+        self.code = output.status.code();
+        check(Ok(output)).map_err(|error| match error {
             // Such as `index.lock`. The name is the same in every language.
             GitError::Failed(text) if text.contains(".lock'") => GitError::Busy(text),
             error => error,

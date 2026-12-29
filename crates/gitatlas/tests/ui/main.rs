@@ -18,6 +18,7 @@ mod references;
 mod refresh;
 mod search;
 mod settings;
+mod signing;
 mod stage;
 mod start;
 mod stash;

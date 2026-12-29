@@ -34,6 +34,16 @@ pub use self::{
     state::Direction,
 };
 
+/// What is staged, about to be a commit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewCommit {
+    pub message: String,
+    /// In place of the last commit.
+    pub amend: bool,
+    /// Whatever the configuration says about signatures.
+    pub unsigned: bool,
+}
+
 /// Writes in a repository. Every method blocks.
 #[derive(Debug)]
 pub struct Engine {
@@ -308,6 +318,11 @@ impl Engine {
 
     /// Commits what is staged. `amend` replaces the last commit.
     pub fn commit(&self, message: &str, amend: bool) -> Result<Entry, GitError> {
+        self.commit_with(&NewCommit { message: message.to_owned(), amend, unsigned: false })
+    }
+
+    pub fn commit_with(&self, commit: &NewCommit) -> Result<Entry, GitError> {
+        let (message, amend) = (&commit.message, commit.amend);
         let title = message.lines().next().unwrap_or_default();
         let label = match amend {
             false => format!("Commit: {title}"),
@@ -322,6 +337,9 @@ impl Engine {
             if amend {
                 arguments.push("--amend");
             }
+            if commit.unsigned {
+                arguments.push("--no-gpg-sign");
+            }
             let error = match runner.run_with(arguments, message.as_bytes()) {
                 Ok(_) => return Ok(()),
                 Err(error) => error,
@@ -333,7 +351,16 @@ impl Engine {
             if !amend && repository.run(["diff", "--cached", "--quiet"]).is_ok() {
                 return Err(GitError::NothingToCommit);
             }
-            Err(error)
+            match error {
+                GitError::Failed(output)
+                    if runner.code() == Some(128)
+                        && !commit.unsigned
+                        && repository.signs_commits() =>
+                {
+                    Err(GitError::NotSigned { problem: repository.signing_problem(), output })
+                }
+                error => Err(error),
+            }
         })
     }
 }

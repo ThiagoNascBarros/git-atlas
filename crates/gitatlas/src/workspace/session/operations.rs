@@ -11,7 +11,6 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 use super::{RepositorySession, SessionEvent, paths, report};
 use crate::views::repository::{
     StashAction,
-    commit_box::{CommitBox, CommitEvent},
     files::{FilesEvent, FilesView},
 };
 
@@ -276,38 +275,6 @@ impl RepositorySession {
             let (undo, redo) = ways.await;
             view.update(cx, |view, cx| view.set_ways_back(undo, redo, cx));
         })
-    }
-
-    pub(super) fn on_commit_event(
-        &mut self,
-        commit_box: Entity<CommitBox>,
-        event: &CommitEvent,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            CommitEvent::Commit { message, amend } => {
-                let (message, amend) = (message.clone(), *amend);
-                self.operate_and(
-                    move |engine| engine.commit(&message, amend),
-                    move |_, done, cx| {
-                        commit_box.update(cx, |it, cx| it.finished(done.is_some(), cx));
-                    },
-                    cx,
-                );
-            }
-            // For who has the window.
-            CommitEvent::Templates => {}
-            CommitEvent::ReadLast => {
-                let repository = self.repository.clone();
-                let last = cx.background_spawn(async move { repository.last_message() });
-                cx.spawn(async move |_, cx| {
-                    if let Ok(last) = last.await {
-                        commit_box.update(cx, |it, cx| it.set_last(&last, cx));
-                    }
-                })
-                .detach();
-            }
-        }
     }
 
     /// The configuration may have changed since the last time.
