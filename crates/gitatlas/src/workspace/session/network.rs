@@ -4,7 +4,10 @@ use std::thread;
 
 use gitatlas_core::vcs::{
     engine::{Engine, Pulled, Sent},
-    git::{Askpass, Cancel, Changed, GitError, Network, OnlyThere, Progress, PullMode, Repository},
+    git::{
+        Askpass, Cancel, Changed, GitError, Network, OnlyThere, Progress, PullMode, Repository,
+        without_password,
+    },
 };
 use gpui_kit::{App, AppContext as _, Context, Task};
 
@@ -134,7 +137,7 @@ fn look_at_server(engine: &Engine, network: &Network, branch: &str) -> Result<Ou
     engine.fetch_from(network, &remote)?;
     match engine.repository().only_on_server(branch)?.count {
         0 => Err(GitError::PushRejected),
-        commits => Ok(Outcome::Rejected { remote, commits }),
+        commits => Ok(Outcome::Rejected { remote: without_password(&remote), commits }),
     }
 }
 

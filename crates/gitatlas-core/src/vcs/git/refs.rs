@@ -1,6 +1,6 @@
 //! Branches, remote branches and tags, each with the commit it points to.
 
-use super::{Flow, GitError, Repository, Stash};
+use super::{Flow, GitError, Repository, Stash, without_password};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct References {
@@ -156,7 +156,7 @@ fn parse(text: &str, remotes: &str) -> References {
             references.local.push(LocalBranch {
                 name: name.to_owned(),
                 hash,
-                sends_to: Some(push.to_owned())
+                sends_to: Some(without_password(push))
                     .filter(|push| !push.is_empty() && !is_of_another(upstream, push, name)),
                 is_current: head == "*",
                 upstream: Some(upstream.to_owned()).filter(|name| !name.is_empty()),

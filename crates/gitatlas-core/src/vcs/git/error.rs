@@ -194,9 +194,31 @@ pub enum GitError {
     UnstagedLeft,
     #[error("{0} não tem mais conflitos.")]
     NoConflict(PathBuf),
+    /// The ones that failed among several.
+    #[error("{}", each_server(.0))]
+    Servers(Vec<(String, GitError)>),
     /// What Git said.
     #[error("{0}")]
     Failed(String),
+}
+
+/// Says only once a reason that is the same for several.
+fn each_server(failures: &[(String, GitError)]) -> String {
+    let mut reasons = Vec::<(String, Vec<&str>)>::new();
+    for (name, error) in failures {
+        let reason = error.to_string();
+        match reasons.iter_mut().find(|(it, _)| *it == reason) {
+            Some((_, names)) => names.push(name),
+            None => reasons.push((reason, vec![name])),
+        }
+    }
+    let lines = reasons.iter().map(|(reason, names)| match names.split_last() {
+        Some((last, others)) if !others.is_empty() => {
+            format!("{} e {last}: {reason}", others.join(", "))
+        }
+        _ => format!("{}: {reason}", names.concat()),
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 fn files_of(files: &[PathBuf]) -> String {
@@ -226,6 +248,15 @@ impl GitError {
             _ => error.to_string(),
         };
         Self::FolderNotMade(folder.to_path_buf(), reason)
+    }
+
+    /// `failures` has the ones that did not work.
+    pub(crate) fn of_servers(mut failures: Vec<(String, Self)>) -> Result<(), Self> {
+        // The user stopped all of them.
+        if let Some(at) = failures.iter().position(|(_, error)| matches!(error, Self::Cancelled)) {
+            return Err(failures.swap_remove(at).1);
+        }
+        if failures.is_empty() { Ok(()) } else { Err(Self::Servers(failures)) }
     }
 
     /// Never changes, for the journal and for who asks for help.
@@ -298,6 +329,10 @@ impl GitError {
             Self::EmptyStep => "empty-step",
             Self::UnstagedLeft => "unstaged-left",
             Self::NoConflict(_) => "no-conflict",
+            Self::Servers(failures) => match failures.first() {
+                Some((_, error)) => error.code(),
+                None => "git-failed",
+            },
             Self::Failed(_) => "git-failed",
         }
     }

@@ -35,6 +35,7 @@ mod version;
 mod watch;
 mod words;
 
+pub(crate) use address::without_hidden;
 pub use address::{check_address, name_in, without_password};
 pub use askpass::{Askpass, Question, Reply, Request, SOCKET, ask};
 pub use compare::Comparison;
