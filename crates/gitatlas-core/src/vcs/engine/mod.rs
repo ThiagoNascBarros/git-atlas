@@ -226,6 +226,17 @@ impl Engine {
         })
     }
 
+    /// The folder of the user that went away when this was undone or done again.
+    pub fn folder_left(&self, entry: &Entry) -> Result<Option<PathBuf>, GitError> {
+        let (id, direction) = match entry.kind {
+            EntryKind::Do => return Ok(None),
+            EntryKind::Undo(id) => (id, Direction::Back),
+            EntryKind::Redo(id) => (id, Direction::Forward),
+        };
+        let entries = self.entries()?;
+        Ok(entries.iter().find(|it| it.id == id).and_then(|it| it.delta.folder_left(direction)))
+    }
+
     /// Everything that was done, from the oldest to the newest.
     pub fn entries(&self) -> Result<Vec<Entry>, GitError> {
         self.alone(|journal, _| Ok(journal.entries().to_vec()))

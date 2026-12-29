@@ -110,14 +110,17 @@ impl Engine {
 }
 
 impl Delta {
+    pub(super) fn folder_left(&self, direction: Direction) -> Option<PathBuf> {
+        self.worktree().filter(|_| direction == Direction::Back).map(|(folder, _)| folder)
+    }
+
     /// Before its branch leaves. The engine saw that nothing is lost.
     pub(super) fn leave_worktree(
         &self,
         direction: Direction,
         runner: &mut Runner<'_>,
     ) -> Result<(), GitError> {
-        let folder = self.worktree().filter(|_| direction == Direction::Back).map(|it| it.0);
-        let Some(folder) = folder else { return Ok(()) };
+        let Some(folder) = self.folder_left(direction) else { return Ok(()) };
         if runner.repository().worktrees()?.iter().any(|it| it.path == folder) {
             let remove = ["worktree", "remove", "--force"].map(OsStr::new).into_iter();
             runner.run(remove.chain([folder.as_os_str()]))?;

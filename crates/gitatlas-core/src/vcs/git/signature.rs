@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{GitError, Repository, check, spawn_error};
+use super::{GitError, Repository, check, output};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignatureKind {
@@ -61,7 +61,7 @@ impl Repository {
         let mut command = self.reader();
         command.args(options.iter().flat_map(|option| ["-c", option]));
         command.args(["show", "--no-patch", "--format=%G?%x1f%GS%x1f%GF%x1f%GK%x1f%GG"]);
-        let output = check(command.args(["--end-of-options", hash]).output())?;
+        let output = check(output(command.args(["--end-of-options", hash]))?)?;
         Ok(Some(parse(kind, &String::from_utf8_lossy(&output))))
     }
 
@@ -78,7 +78,7 @@ impl Repository {
         let mut command = self.reader();
         command.env("GIT_DIR", "/dev/null").args(["config", "--null", "--get-regexp", r"^gpg\."]);
         // It fails when there is nothing.
-        let output = command.output().map_err(spawn_error)?.stdout;
+        let output = output(&mut command)?.stdout;
         let text = String::from_utf8_lossy(&output);
         let pairs = text.split('\0').filter_map(|pair| pair.split_once('\n'));
         Ok(pairs.map(|(name, value)| (name.to_owned(), value.to_owned())).collect())

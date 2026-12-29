@@ -9,12 +9,13 @@ use gitatlas_core::{
     config::{GraphFilter, Session},
     vcs::{
         engine::Engine,
-        git::{Repository, Status},
+        git::{GitError, Repository, Status},
     },
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, Window,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window,
     component::{
         Icon,
         button::{Button, ButtonVariants as _},
@@ -147,6 +148,8 @@ impl Workspace {
             let from = session.downgrade();
             this.notices.push(match event.clone() {
                 SessionEvent::Problem(problem) => Notice::Problem(problem),
+                SessionEvent::FolderGone(folder) => return this.folder_gone(folder, cx),
+                SessionEvent::FolderLeft(folder) => return this.close_tab_of(&folder, window, cx),
                 SessionEvent::Told(text) => Notice::Told(text),
                 SessionEvent::Attention(text) => Notice::Attention(text),
                 SessionEvent::Done { text, entry } => Notice::Done { text, entry, session: from },
@@ -206,8 +209,12 @@ impl Workspace {
             Some(active) if active == index => {
                 self.tabs.len().checked_sub(1).map(|it| it.min(index))
             }
-            Some(active) if active > index => Some(active - 1),
-            active => active,
+            // What is on screen stays as it is, with the keyboard.
+            Some(active) => {
+                self.active = Some(if active > index { active - 1 } else { active });
+                return self.tabs_changed(cx);
+            }
+            None => None,
         };
         self.show(active, window, cx);
     }
@@ -216,6 +223,17 @@ impl Workspace {
     pub fn close_all(&mut self, cx: &mut Context<Self>) {
         self.tabs.clear();
         self.active = None;
+        cx.notify();
+    }
+
+    /// Its tab says so, in place of what was there.
+    fn folder_gone(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let tab = self.tabs.iter_mut().find(|tab| tab.path == folder);
+        let problem = GitError::FolderGone(folder).to_string();
+        match tab {
+            Some(tab) => tab.content = Content::Failed(problem.into()),
+            None => self.report(problem, cx),
+        }
         cx.notify();
     }
 
@@ -299,7 +317,16 @@ impl Workspace {
             .justify_center()
             .gap(ui(16.))
             .child(Icon::new(AppIcon::Warning).size(ui(32.)).text_color(colors(cx).warning))
-            .child(div().max_w(ui(560.)).text_center().child(problem))
+            .child(
+                div()
+                    .id("tab-problem")
+                    .role(Role::Label)
+                    .aria_label(problem.clone())
+                    .max_w(ui(560.))
+                    .text_center()
+                    .child(problem)
+                    .test_support(),
+            )
             .child(
                 h_flex()
                     .gap(ui(8.))

@@ -55,6 +55,10 @@ const MINUTE: Duration = Duration::from_secs(60);
 pub enum SessionEvent {
     /// Something the user should know went wrong.
     Problem(SharedString),
+    /// This folder is not there any more, and there is nothing to show of it.
+    FolderGone(PathBuf),
+    /// This folder went away with what the user took back.
+    FolderLeft(PathBuf),
     /// Something was done that the user may want to take back, by its place in the journal.
     Done { text: SharedString, entry: u64 },
     /// Something was done, without a way back.
@@ -513,5 +517,8 @@ fn paths(files: &[Change]) -> Vec<PathBuf> {
 }
 
 fn report(error: &GitError, cx: &mut Context<RepositorySession>) {
-    cx.emit(SessionEvent::Problem(error.to_string().into()));
+    cx.emit(match error {
+        GitError::FolderGone(folder) => SessionEvent::FolderGone(folder.clone()),
+        error => SessionEvent::Problem(error.to_string().into()),
+    });
 }

@@ -16,7 +16,7 @@ use rustix::{
 };
 use serde::Deserialize;
 
-use super::{Cancel, GitError, spawn_error};
+use super::{Cancel, GitError, spawn};
 
 /// How often to look for a hook that says nothing.
 const LOOK: Duration = Duration::from_millis(100);
@@ -74,7 +74,7 @@ impl Watcher {
             if running.stopped.is_some() {
                 return Err(GitError::Cancelled);
             }
-            let child = command.spawn().map_err(spawn_error)?;
+            let child = spawn(&mut command)?;
             running.group = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
             Ok(child)
         })?;

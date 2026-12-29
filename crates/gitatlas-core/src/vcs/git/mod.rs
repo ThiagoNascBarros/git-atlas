@@ -68,7 +68,7 @@ use std::{
     ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Child, Command, Output, Stdio},
 };
 
 /// The `git` program.
@@ -104,7 +104,7 @@ impl Git {
 
     /// Runs `git version`. Blocks: never call it on the interface's thread.
     pub fn version(&self) -> Result<GitVersion, GitError> {
-        let output = Command::new(&self.program).arg("version").output().map_err(spawn_error)?;
+        let output = output(Command::new(&self.program).arg("version"))?;
         let text = String::from_utf8_lossy(&output.stdout);
         GitVersion::parse(&text).ok_or_else(|| GitError::Unexpected(text.trim().to_owned()))
     }
@@ -133,15 +133,25 @@ impl Git {
     }
 }
 
-fn spawn_error(error: io::Error) -> GitError {
-    match error.kind() {
-        io::ErrorKind::NotFound => GitError::NotFound,
+fn spawn(command: &mut Command) -> Result<Child, GitError> {
+    command.spawn().map_err(|error| spawn_error(error, command))
+}
+
+fn output(command: &mut Command) -> Result<Output, GitError> {
+    command.output().map_err(|error| spawn_error(error, command))
+}
+
+fn spawn_error(error: io::Error, command: &Command) -> GitError {
+    // The system says the same when what is not there is the folder.
+    let gone = command.get_current_dir().filter(|folder| !folder.exists());
+    match (error.kind(), gone) {
+        (io::ErrorKind::NotFound, Some(folder)) => GitError::FolderGone(folder.to_owned()),
+        (io::ErrorKind::NotFound, None) => GitError::NotFound,
         _ => GitError::Io(error),
     }
 }
 
-pub(super) fn check(output: io::Result<Output>) -> Result<Vec<u8>, GitError> {
-    let output = output.map_err(spawn_error)?;
+fn check(output: Output) -> Result<Vec<u8>, GitError> {
     match output.status.success() {
         true => Ok(output.stdout),
         false => Err(GitError::Failed(message(&output))),

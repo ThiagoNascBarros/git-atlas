@@ -14,7 +14,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use super::{
     GitError,
     progress::{Lines, Progress},
-    spawn_error,
+    spawn,
 };
 
 /// How long the programs have to clean up after being asked to stop.
@@ -108,7 +108,7 @@ impl Network {
             if running.stopped.is_some() {
                 return Err(GitError::Cancelled);
             }
-            let child = detached.spawn().map_err(spawn_error)?;
+            let child = spawn(&mut detached)?;
             running.group = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
             Ok(child)
         })?;
