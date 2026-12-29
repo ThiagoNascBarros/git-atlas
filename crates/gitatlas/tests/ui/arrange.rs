@@ -93,6 +93,7 @@ fn the_keyboard_arranges_everything() {
 #[test]
 fn commits_are_dragged_and_reworded() {
     let (mut ui, sandbox, _server) = open(true);
+    let before = titles(&sandbox);
     sandbox.write("b.txt", "meu\n");
     ui.wait_until("ver a mudança", |ui| ui.shows("Alterações locais"));
     arrange(&mut ui, "main, 1 para enviar");
@@ -123,6 +124,9 @@ fn commits_are_dragged_and_reworded() {
     let message = sandbox.git(&["log", "-1", "--format=%B", "HEAD~2"]);
     assert_eq!(message.trim(), "Mostra jr na lista\n\nCom a descrição.");
     assert_eq!(sandbox.read("b.txt"), "meu\n");
+    // The title had the keyboard, and it is gone.
+    ui.press("ctrl-z");
+    ui.wait_until("desfazer", |_| titles(&sandbox) == before);
 }
 
 #[test]
