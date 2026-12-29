@@ -106,6 +106,19 @@ pub enum GitError {
     Diverged(String),
     #[error("\"{0}\" está aberta em outra pasta: {1}. Puxe por lá.")]
     BranchElsewhere(String, PathBuf),
+    #[error("\"{0}\" está aberta em outra pasta: {1}. Uma branch só pode estar aberta em uma.")]
+    BranchOpen(String, PathBuf),
+    #[error("A pasta {0} já existe e não está vazia. Escolha outra.")]
+    FolderTaken(PathBuf),
+    #[error("Esta pasta não pode ser removida por aqui: é a aberta agora ou a principal.")]
+    WorktreeStays,
+    #[error("{0} não é mais uma worktree deste repositório.")]
+    WorktreeGone(PathBuf),
+    #[error("A worktree está travada{}. Destrave com git worktree unlock antes.", reason(.0))]
+    WorktreeLocked(String),
+    /// Since the user saw what would be lost.
+    #[error("A worktree mudou enquanto você olhava. Confira de novo o que vai se perder.")]
+    WorktreeChanged,
     #[error("Há arquivos preparados. Faça o commit ou retire-os antes de juntar os dois lados.")]
     StagedLeft,
     /// Nothing was changed.
@@ -141,6 +154,10 @@ fn files_of(files: &[PathBuf]) -> String {
 fn names(files: &[PathBuf]) -> String {
     let names: Vec<_> = files.iter().take(3).map(|file| file.display().to_string()).collect();
     names.join(", ") + if files.len() > 3 { "..." } else { "." }
+}
+
+fn reason(reason: &str) -> String {
+    if reason.is_empty() { String::new() } else { format!(" ({reason})") }
 }
 
 impl GitError {
@@ -184,6 +201,12 @@ impl GitError {
             Self::NoUpstream(_) => "no-upstream",
             Self::Diverged(_) => "diverged",
             Self::BranchElsewhere(..) => "branch-elsewhere",
+            Self::BranchOpen(..) => "branch-open",
+            Self::FolderTaken(_) => "folder-taken",
+            Self::WorktreeStays => "worktree-stays",
+            Self::WorktreeGone(_) => "worktree-gone",
+            Self::WorktreeLocked(_) => "worktree-locked",
+            Self::WorktreeChanged => "worktree-changed",
             Self::StagedLeft => "staged-left",
             Self::RebaseConflicts(_) => "rebase-conflicts",
             Self::PushRejected => "push-rejected",

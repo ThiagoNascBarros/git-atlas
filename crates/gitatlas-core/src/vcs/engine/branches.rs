@@ -106,7 +106,10 @@ impl Engine {
             Place::Remote { name, .. } if exists(repository, name) => {
                 return self.switch(&Place::Branch(name.clone()), carry);
             }
-            Place::Branch(name) => (format!("refs/heads/{name}"), vec![name.clone()]),
+            Place::Branch(name) => {
+                self.check_not_open(name)?;
+                (format!("refs/heads/{name}"), vec![name.clone()])
+            }
             Place::Remote { remote, name } => {
                 let (new, from) = ("-b".to_owned(), format!("{remote}/{name}"));
                 (format!("refs/remotes/{from}"), vec![new, name.clone(), "--track".into(), from])
@@ -154,6 +157,7 @@ impl Engine {
         if self.repository().status()?.branch.as_deref() == Some(name) {
             return Err(GitError::BranchInUse(name.to_owned()));
         }
+        self.check_not_open(name)?;
         self.perform(format!("Excluir branch {name}"), &[], |runner| {
             runner.run(["branch", "-q", "-D", name]).map(|_| ())
         })
@@ -167,7 +171,7 @@ impl Engine {
         })
     }
 
-    fn check_new(&self, name: &str) -> Result<(), GitError> {
+    pub(super) fn check_new(&self, name: &str) -> Result<(), GitError> {
         if self.repository().run(["check-ref-format", "--branch", name]).is_err() {
             return Err(GitError::BadBranchName(name.to_owned()));
         }

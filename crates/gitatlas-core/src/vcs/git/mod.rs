@@ -31,6 +31,7 @@ pub mod testing;
 mod version;
 mod watch;
 mod words;
+mod worktrees;
 
 pub use bisect::{Bisect, BisectStage, Mark};
 pub use blame::{Blame, BlamedCommit, BlamedLine, FileVersion};
@@ -60,6 +61,7 @@ pub use template::{Conventional, TYPES, with_breaking, with_type};
 pub use version::{GitVersion, MIN_SUPPORTED};
 pub use watch::{Changed, Watcher};
 pub use words::{ChangedWords, changed_words};
+pub use worktrees::{Leaving, Worktree};
 
 use std::{
     env,

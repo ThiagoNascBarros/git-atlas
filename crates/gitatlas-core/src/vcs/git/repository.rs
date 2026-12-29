@@ -41,6 +41,11 @@ impl Repository {
         }
     }
 
+    /// The same repository, in another of its folders.
+    pub(crate) fn at(&self, root: &Path) -> Self {
+        Self { git: self.git.clone(), root: root.to_path_buf() }
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

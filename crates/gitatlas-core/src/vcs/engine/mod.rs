@@ -13,6 +13,7 @@ mod stash;
 mod state;
 #[cfg(test)]
 mod tests;
+mod worktrees;
 
 use std::{
     fs::{self, File},
@@ -39,6 +40,7 @@ pub use self::{
     remote::{Pulled, Sent},
     runner::{Command, Runner},
     state::Direction,
+    worktrees::NewWorktree,
 };
 
 /// Writes in a repository. Every method blocks.
@@ -196,6 +198,9 @@ impl Engine {
                 || !target.delta.is_as_left(direction, &self.repository)?
             {
                 return Err(GitError::ChangedOutside(target.label));
+            }
+            for branch in target.delta.branches(direction) {
+                self.check_not_open(branch)?;
             }
             let mut runner = Runner::new(&self.repository);
             let result = target.delta.apply(direction, &mut runner, copies);

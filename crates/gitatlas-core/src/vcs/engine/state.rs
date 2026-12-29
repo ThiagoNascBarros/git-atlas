@@ -280,6 +280,13 @@ impl Delta {
         Self { still: None, ..self.clone() } == Self::default()
     }
 
+    /// The names of the branches that it would move, or go to.
+    pub fn branches(&self, direction: Direction) -> impl Iterator<Item = &str> {
+        let moved = self.references.iter().map(|(name, _)| name);
+        let head = self.head.iter().map(move |pair| pair.along(direction).1);
+        moved.chain(head).filter_map(|name| name.strip_prefix("refs/heads/"))
+    }
+
     /// The files that go along with the index, and whether there is one before and after.
     fn moved(&self, direction: Direction) -> impl Iterator<Item = (&Name, bool, bool)> {
         let copied: BTreeSet<_> = self.files.iter().map(|(name, _)| name).collect();

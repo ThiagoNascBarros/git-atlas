@@ -8,6 +8,7 @@ mod branches;
 mod hooks;
 mod remote;
 mod signing;
+mod worktrees;
 
 struct Bench {
     sandbox: Sandbox,
