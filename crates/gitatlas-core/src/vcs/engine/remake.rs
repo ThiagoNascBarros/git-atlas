@@ -7,7 +7,7 @@ use std::{collections::HashMap, os::unix::ffi::OsStrExt as _};
 use super::{
     super::git::{Change, ChangeKind, DiffSource, GitError, Lines, Message},
     Engine, Entry,
-    rewrite::Rewritten,
+    rewrite::{Rewritten, follow},
     runner::Runner,
 };
 
@@ -19,31 +19,44 @@ pub struct Part {
     pub lines: Option<(String, Lines)>,
 }
 
+/// What was done, and the commits that took the place of others.
+#[derive(Debug, Clone)]
+pub struct Remade {
+    pub entry: Entry,
+    /// By the hash of the old one.
+    pub commits: HashMap<String, String>,
+}
+
 fn title(message: &str) -> &str {
     message.trim().lines().next().unwrap_or_default()
 }
 
 impl Engine {
     /// Gives a commit another message. `tip` is what was checked out when the user looked.
-    pub fn reword(&self, tip: &str, commit: &str, message: &str) -> Result<Entry, GitError> {
+    pub fn reword(&self, tip: &str, commit: &str, message: &str) -> Result<Remade, GitError> {
         let label = format!("Editar mensagem: {}", title(message));
         self.remake(label, tip, commit, |runner| {
-            Rewritten::read(runner.repository(), commit)?.with_message(message)?.write(runner)
+            let commit = Rewritten::read(runner.repository(), commit)?;
+            commit.with_message(runner, message)?.write(runner)
         })
     }
 
     /// Makes a single commit of these, that come one right after the other with the newest first.
     /// It has the author and the date of the oldest.
-    pub fn join(&self, tip: &str, commits: &[String], message: &str) -> Result<Entry, GitError> {
+    pub fn join(&self, tip: &str, commits: &[String], message: &str) -> Result<Remade, GitError> {
         let (Some(newest), Some(oldest)) = (commits.first(), commits.last()) else {
             return Err(GitError::NotTogether);
         };
         let label = format!("Juntar {} commits", commits.len());
-        self.remake(label, tip, newest, |runner| {
+        let mut remade = self.remake(label, tip, newest, |runner| {
             let tree = Rewritten::read(runner.repository(), newest)?.tree;
-            let oldest = Rewritten::read(runner.repository(), oldest)?.with_message(message)?;
-            Rewritten { tree, ..oldest }.write(runner)
-        })
+            let oldest = Rewritten::read(runner.repository(), oldest)?;
+            Rewritten { tree, ..oldest }.with_message(runner, message)?.write(runner)
+        })?;
+        if let Some(new) = remade.commits.get(newest).cloned() {
+            remade.commits.extend(commits.iter().map(|old| (old.clone(), new.clone())));
+        }
+        Ok(remade)
     }
 
     /// Divides a commit in two: the first one with these parts, and the second one with the rest.
@@ -53,7 +66,7 @@ impl Engine {
         commit: &str,
         first: &[Part],
         messages: [&Message; 2],
-    ) -> Result<Entry, GitError> {
+    ) -> Result<Remade, GitError> {
         let [one, two] = messages.map(Message::text);
         let label = format!("Dividir commit: {}", title(&two));
         self.remake(label, tip, commit, |runner| {
@@ -69,8 +82,10 @@ impl Engine {
             if is_empty || tree == whole.tree {
                 return Err(GitError::EmptyPart);
             }
-            let before = Rewritten { tree, ..whole.clone() }.with_message(&one)?.write(runner)?;
-            Rewritten { parents: vec![before], ..whole }.with_message(&two)?.write(runner)
+            let first = Rewritten { tree, ..whole.clone() }.with_message(runner, &one)?;
+            let second = whole.with_message(runner, &two)?;
+            let parents = vec![first.write(runner)?];
+            Rewritten { parents, ..second }.write(runner)
         })
     }
 
@@ -81,8 +96,9 @@ impl Engine {
         tip: &str,
         commit: &str,
         make: impl FnOnce(&mut Runner<'_>) -> Result<String, GitError>,
-    ) -> Result<Entry, GitError> {
-        self.perform(label, &[], |runner| {
+    ) -> Result<Remade, GitError> {
+        let mut made = HashMap::new();
+        let entry = self.perform(label, &[], |runner| {
             let repository = runner.repository();
             if repository.operation()?.is_some() {
                 return Err(GitError::OperationLeft);
@@ -94,21 +110,14 @@ impl Engine {
             // The oldest first, so that the parents of each one are already made.
             let after = format!("{commit}..{tip}");
             let after = ["rev-list", "--topo-order", "--reverse", "--ancestry-path", &after, "--"];
-            let after = String::from_utf8_lossy(&repository.run(after)?).into_owned();
-            let mut made = HashMap::from([(commit.to_owned(), make(runner)?)]);
-            for hash in after.lines() {
-                let mut again = Rewritten::read(repository, hash)?;
-                for parent in &mut again.parents {
-                    if let Some(new) = made.get(parent) {
-                        parent.clone_from(new);
-                    }
-                }
-                made.insert(hash.to_owned(), again.write(runner)?);
-            }
+            let after = repository.run(after)?;
+            made.insert(commit.to_owned(), make(runner)?);
+            follow(runner, &after, &mut made)?;
             let new = made.get(tip).ok_or_else(|| GitError::NotInBranch(short(commit)))?;
             let reason = "gitatlas: commits made again";
             runner.run(["update-ref", "-m", reason, "HEAD", new, tip]).map(|_| ())
-        })
+        })?;
+        Ok(Remade { entry, commits: made })
     }
 }
 

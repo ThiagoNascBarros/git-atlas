@@ -1,12 +1,15 @@
-use std::{ffi::OsStr, path::Path};
+use std::{ffi::OsStr, os::unix::fs::PermissionsExt as _, path::Path};
 
 use serde::{Deserialize, Serialize};
 
 use super::{
-    super::git::{GitError, Repository},
+    super::git::{GitError, GitVersion, Repository},
     rebase::newest_stash,
     rewrite::Author,
 };
+
+/// The first one that runs a hook when asked.
+const CAN_RUN_HOOKS: GitVersion = GitVersion::new(2, 36, 0);
 
 /// The journal keeps the start of what a command reads. The rest would only fill the disk.
 const MOST_INPUT: usize = 4_000;
@@ -92,7 +95,7 @@ impl<'a> Runner<'a> {
         self.start(self.repository.command(), arguments, None)
     }
 
-    /// Tells what was written without Git.
+    /// Tells what was written without Git, or by a Git that did not go through here.
     pub(super) fn note(&mut self, line: &str, input: &[u8]) {
         self.commands.push(Command { line: line.to_owned(), input: Some(start_of(input)) });
     }
@@ -118,6 +121,38 @@ impl<'a> Runner<'a> {
         // A line of the user may start with `#`.
         command.args(["-c", "commit.cleanup=whitespace"]);
         self.start_editing(command, "GIT_EDITOR", arguments, message)
+    }
+
+    /// Asks the `commit-msg` hook of the user about a message, for a commit made in a way that does
+    /// not. Returns the message as the hook left it.
+    pub(super) fn check_message(&mut self, message: &str) -> Result<String, GitError> {
+        let has_command = self.repository.git().version()? >= CAN_RUN_HOOKS;
+        self.check_message_with(message, has_command)
+    }
+
+    fn check_message_with(&mut self, message: &str, has_command: bool) -> Result<String, GitError> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("COMMIT_EDITMSG");
+        std::fs::write(&file, format!("{message}\n"))?;
+        if has_command {
+            let hook = ["hook", "run", "--ignore-missing", "commit-msg", "--"].map(OsStr::new);
+            self.run(hook.into_iter().chain([file.as_os_str()]))?;
+        } else {
+            let hook = self.repository.run(["rev-parse", "--git-path", "hooks/commit-msg"])?;
+            let hook = String::from_utf8_lossy(&hook);
+            let hook = self.repository.root().join(hook.trim_end_matches('\n'));
+            let is_there = hook
+                .metadata()
+                .is_ok_and(|it| it.is_file() && it.permissions().mode() & 0o111 != 0);
+            if !is_there {
+                return Ok(message.to_owned());
+            }
+            // As an alias, it runs where Git runs the hooks, and with the same variables.
+            let hook = format!("alias.commit-msg=!{} >&2", quoted(&hook.to_string_lossy()));
+            let arguments = ["-c", &hook, "commit-msg"].map(OsStr::new);
+            self.run(arguments.into_iter().chain([file.as_os_str()]))?;
+        }
+        Ok(String::from_utf8_lossy(&std::fs::read(&file)?).into_owned())
     }
 
     /// Runs a rebase that does these steps.
@@ -234,7 +269,29 @@ fn quoted(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::quoted;
+    use super::{Runner, quoted};
+    use crate::vcs::git::testing::Sandbox;
+
+    #[test]
+    fn a_message_goes_through_the_hook_with_any_git() {
+        for (has_command, folder) in [(true, ".git/hooks"), (false, ".git/hooks"), (false, "meus")]
+        {
+            let sandbox = Sandbox::new();
+            if folder == "meus" {
+                sandbox.git(&["config", "core.hooksPath", folder]);
+            }
+            let ask = |message: &str| {
+                Runner::new(&sandbox.repository).check_message_with(message, has_command)
+            };
+            assert_eq!(ask("Um").unwrap().trim(), "Um");
+            sandbox.hook(
+                &format!("{folder}/commit-msg"),
+                "grep -q Atlas- \"$1\" || { echo falta o ticket; exit 1; }\necho Visto >> \"$1\"",
+            );
+            assert!(ask("Um").unwrap_err().to_string().contains("falta o ticket"));
+            assert_eq!(ask("Atlas-1: um").unwrap(), "Atlas-1: um\nVisto\n");
+        }
+    }
 
     #[test]
     fn quotes_only_what_needs_it() {

@@ -1,5 +1,6 @@
 //! Writing the message of a commit again, joining several and dividing one (Atlas-039).
 
+use gitatlas::views::repository::history::Selection;
 use gitatlas_core::vcs::git::testing::Sandbox;
 use gpui_kit::Modifiers;
 
@@ -59,6 +60,12 @@ fn an_old_message_is_written_again_and_comes_back() {
     let body = sandbox.git(&["log", "-1", "--format=%b", "HEAD~2"]);
     assert_eq!(body.trim(), "Na barra de baixo.");
     assert_eq!(sandbox.read("a.txt"), "meu\n");
+    // The same commit goes on open, with its new hash.
+    let new = Selection::Commit(sandbox.git(&["rev-parse", "HEAD~2"]).trim().to_owned());
+    ui.wait_until("ler o histórico", |ui| ui.shows("Commit: Mostra onde o jr trabalha"));
+    ui.settle();
+    let history = ui.history();
+    assert_eq!(ui.with(|_, cx| history.read(cx).selected().cloned()), Some(new));
     ui.click("Desfazer isto");
     ui.wait_until("voltar", |_| titles(&sandbox) == START);
 }
@@ -114,7 +121,8 @@ fn a_commit_is_divided_by_file_and_by_part() {
     assert!(second.contains("Com a contagem.") && second.contains("-let linha_25 = 25;"));
     assert!(!second.contains("outra") && !second.contains("novo"));
     ui.wait_until("sair", |ui| !ui.shows("Dividir em 2"));
-    ui.click("Desfazer isto");
+    // The shortcuts go on without a click.
+    ui.press("ctrl-z");
     ui.wait_until("voltar", |_| titles(&sandbox) == START);
 }
 
@@ -132,4 +140,12 @@ fn the_keyboard_chooses_files_and_leaves() {
     ui.press("escape");
     ui.wait_until("sair", |ui| !ui.shows("Dividir em 2"));
     assert_eq!(titles(&sandbox), START);
+    ui.right_click("Commit: Separa locais e remotas");
+    ui.click("Dividir commit");
+    ui.wait_until("abrir", |ui| ui.shows("Novo novo.rs no commit 2"));
+    ui.fill("split-title-1", "Separa as locais");
+    ui.click("Cancelar");
+    ui.wait_until("sair", |ui| !ui.shows("Dividir em 2"));
+    ui.press("ctrl-b");
+    ui.wait_until("o atalho", |ui| ui.shows("Nome da branch"));
 }

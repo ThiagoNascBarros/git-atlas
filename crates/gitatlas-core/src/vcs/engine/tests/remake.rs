@@ -44,7 +44,7 @@ fn the_message_of_an_old_commit_changes_and_nothing_else() {
     let (before, content) = (graph(&bench), tree(&bench, "HEAD"));
     let status = sandbox.git(&["status", "--porcelain"]);
     bench.goes_back_and_forth(|engine| {
-        let entry = engine.reword(&hashes[0], &hashes[2], "Segundo\n\nCom corpo").unwrap();
+        let entry = engine.reword(&hashes[0], &hashes[2], "Segundo\n\nCom corpo").unwrap().entry;
         assert_eq!((entry.label.as_str(), entry.can_undo), ("Editar mensagem: Segundo", true));
     });
     assert_eq!(graph(&bench), before.replace("Dois", "Segundo"));
@@ -88,8 +88,13 @@ fn neighbours_become_one_with_the_oldest_author() {
     let date = sandbox.git(&["log", "-1", "--format=%ad", &hashes[3]]);
     let content = tree(&bench, "HEAD");
     bench.goes_back_and_forth(|engine| {
-        let entry = engine.join(&hashes[0], &hashes[2..], "Um e dois").unwrap();
-        assert_eq!(entry.label, "Juntar 2 commits");
+        let remade = engine.join(&hashes[0], &hashes[2..], "Um e dois").unwrap();
+        assert_eq!(remade.entry.label, "Juntar 2 commits");
+        let new = |revision: &str| sandbox.git(&["rev-parse", revision]).trim().to_owned();
+        assert_eq!(remade.commits[&hashes[0]], new("HEAD"));
+        assert_eq!(remade.commits[&hashes[1]], new("HEAD~1"));
+        assert_eq!(remade.commits[&hashes[2]], new("HEAD~2"));
+        assert_eq!(remade.commits[&hashes[3]], new("HEAD~2"));
     });
     assert_eq!(tree(&bench, "HEAD"), content);
     assert_eq!(sandbox.git(&["log", "--format=%s", "HEAD~2"]).trim(), "Um e dois");
@@ -189,4 +194,90 @@ fn neither_part_may_be_empty_and_the_first_commit_can_be_divided() {
     bench.engine.split(commit, commit, &[part(1)], messages).unwrap();
     assert_eq!(sandbox.git(&["ls-tree", "--name-only", "HEAD~1"]), "b.txt\n");
     assert_eq!(sandbox.git(&["log", "--format=%s"]), "Dois\nUm\n");
+}
+
+#[test]
+fn the_ones_after_it_stay_as_they_were() {
+    let bench = bench();
+    let sandbox = &bench.sandbox;
+    let base = sandbox.commit_hash("a.txt", "um\n", "Um");
+    // Its text is in another encoding.
+    fs::write(sandbox.path().join("mensagem"), b"A\xe7\xe3o\n").unwrap();
+    let old = "i18n.commitEncoding=ISO-8859-1";
+    sandbox.git(&["-c", old, "commit", "-q", "--allow-empty", "-F", "mensagem"]);
+    sandbox.write("mensagem", "\n\n  Título com espaços  \n\n# Não é um comentário\n\n\n");
+    let author = ["--author=Zé d'Água <ze@exemplo.com>", "--date=1000000000 -0330"];
+    let [name, date] = author;
+    let as_it_is = "--cleanup=verbatim";
+    sandbox.git(&["commit", "-q", "--allow-empty", as_it_is, name, date, "-F", "mensagem"]);
+    fs::remove_file(sandbox.path().join("mensagem")).unwrap();
+    let look = || sandbox.git(&["log", "-2", "--format=%an|%ae|%ad|%T|%B|"]);
+    let (before, tip) = (look(), sandbox.git(&["rev-parse", "HEAD"]).trim().to_owned());
+    assert!(before.contains("Ação") && before.contains("# Não é"));
+    bench.engine.reword(&tip, &base, "Outro").unwrap();
+    assert_eq!(look(), before);
+    assert_eq!(sandbox.git(&["log", "-1", "--format=%s", "HEAD~2"]).trim(), "Outro");
+    sandbox.git(&["fsck", "--strict"]);
+}
+
+#[test]
+fn a_commit_with_many_after_it_takes_a_moment() {
+    let bench = bench();
+    let sandbox = &bench.sandbox;
+    let base = sandbox.commit_hash("a.txt", "um\n", "Um");
+    let mut history = String::new();
+    for at in 1..=500 {
+        let parent = if at == 1 { format!("from {base}\n") } else { String::new() };
+        let who = "Ana <ana@exemplo.com> 1700000000 +0000";
+        let title = format!("Commit {at}");
+        history += &format!(
+            "commit refs/heads/longa\ncommitter {who}\ndata {}\n{title}\n{parent}M 100644 inline b.txt\ndata {}\n{at}\n",
+            title.len(),
+            at.to_string().len()
+        );
+    }
+    let mut command = sandbox.repository.command();
+    command.args(["fast-import", "--quiet"]);
+    sandbox.repository.finish(command, history.as_bytes()).unwrap();
+    sandbox.git(&["switch", "-q", "longa"]);
+    let tip = sandbox.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    let entry = bench.engine.reword(&tip, &base, "Outro").unwrap().entry;
+    assert_eq!(sandbox.git(&["rev-list", "--count", "HEAD"]).trim(), "501");
+    assert_eq!(sandbox.git(&["log", "-1", "--format=%s", "HEAD~500"]).trim(), "Outro");
+    // One for each would take several seconds.
+    assert!(entry.commands.len() < 10, "{}", entry.commands.len());
+}
+
+#[test]
+fn a_new_message_goes_through_the_hook_of_the_user() {
+    let (bench, hashes) = history();
+    let sandbox = &bench.sandbox;
+    sandbox.write("b.txt", "um\n");
+    sandbox.git(&["add", "b.txt"]);
+    let tip = &sandbox.commit_hash("a.txt", "quatro\n", "Quatro");
+    sandbox.hook(
+        ".git/hooks/commit-msg",
+        "grep -q Atlas- \"$1\" || { echo falta o ticket >&2; exit 1; }\necho Visto >> \"$1\"",
+    );
+    let before = bench.everything();
+    let part = Part {
+        change: Change { path: "a.txt".into(), original: None, kind: ChangeKind::Modified },
+        lines: None,
+    };
+    let (good, bad) = (message("Atlas-1: um"), message("Um"));
+    let refused = [
+        bench.engine.reword(tip, &hashes[2], "Um"),
+        bench.engine.join(tip, &hashes[2..], "Um"),
+        bench.engine.split(tip, tip, &[part], [&good, &bad]),
+    ];
+    for refused in refused {
+        let error = refused.unwrap_err();
+        assert!(error.to_string().contains("falta o ticket"), "{error}");
+    }
+    assert_eq!(bench.everything(), before);
+    bench.engine.reword(tip, &hashes[2], "Atlas-1: um").unwrap();
+    let body = sandbox.git(&["log", "-1", "--format=%B", "HEAD~3"]);
+    assert_eq!(body.trim(), "Atlas-1: um\nVisto");
+    // The ones after it were not written now.
+    assert_eq!(sandbox.git(&["log", "-1", "--format=%B"]).trim(), "Quatro");
 }

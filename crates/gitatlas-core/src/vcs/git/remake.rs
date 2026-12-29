@@ -121,6 +121,35 @@ fn pieces(patch: &str) -> Vec<Piece> {
 }
 
 impl Repository {
+    /// The hash of each of these commits, one per line, and what Git keeps of it.
+    pub(crate) fn commit_contents(
+        &self,
+        commits: &[u8],
+    ) -> Result<Vec<(String, Vec<u8>)>, GitError> {
+        let mut command = self.command();
+        command.args(["cat-file", "--batch"]);
+        let output = self.finish(command, commits)?;
+        let mut rest = output.as_slice();
+        let mut contents = Vec::new();
+        while let Some(end) = rest.iter().position(|byte| *byte == b'\n') {
+            // `hash SP type SP size`, or the reason for not having it.
+            let about = String::from_utf8_lossy(&rest[..end]);
+            let fields: Vec<_> = about.split(' ').collect();
+            let size = match fields[..] {
+                [_, "commit", size] => size.parse::<usize>().ok(),
+                _ => None,
+            };
+            let content = size.and_then(|size| rest.get(end + 1..end + 1 + size));
+            let Some(content) = content else {
+                return Err(GitError::Unexpected(about.into_owned()));
+            };
+            contents.push((fields[0].to_owned(), content.to_vec()));
+            // There is one more line break after it.
+            rest = rest.get(end + 2 + content.len()..).unwrap_or_default();
+        }
+        Ok(contents)
+    }
+
     /// These commits, in any order. They have to be in what is checked out, one right after the
     /// other.
     pub fn remake_plan(&self, commits: &[String]) -> Result<RemakePlan, GitError> {

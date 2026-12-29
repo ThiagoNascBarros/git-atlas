@@ -1,6 +1,9 @@
 //! Making commits again where they are: with another message, joined or divided.
 
-use gitatlas_core::vcs::git::{GitError, Message, RemakePlan, SplitDraft};
+use gitatlas_core::vcs::{
+    engine::Remade,
+    git::{GitError, Message, RemakePlan, SplitDraft},
+};
 use gpui_kit::{App, AppContext as _, Context, Entity, Task, Window};
 
 use super::{RepositorySession, merge::told, report};
@@ -41,8 +44,9 @@ impl RepositorySession {
                 [commit] => engine.reword(&tip, commit, &message),
                 _ => engine.join(&tip, &commits, &message),
             },
-            move |_, done, cx| match done {
-                Ok(entry) => {
+            move |this, done, cx| match done {
+                Ok(Remade { entry, commits }) => {
+                    this.history.update(cx, |it, cx| it.follow(&commits, cx));
                     told(entry, text, cx);
                     then(None, cx);
                 }
@@ -88,8 +92,9 @@ impl RepositorySession {
             SplitEvent::Split { first, messages } => self.perform(
                 move |engine| engine.split(&tip, &commit, &first, messages.each_ref()),
                 move |this, done, cx| match done {
-                    Ok(entry) => {
+                    Ok(Remade { entry, commits }) => {
                         this.view.update(cx, |it, cx| it.show_over(None, cx));
+                        this.history.update(cx, |it, cx| it.follow(&commits, cx));
                         told(entry, "Commit dividido em 2.".to_owned(), cx);
                     }
                     Err(error) => {

@@ -265,3 +265,24 @@ fn what_makes_no_sense_changes_nothing() {
     assert_eq!(run(two, &[(one, Keep)]), "branch-moved");
     assert_eq!(run(tip, &[(one, Reword("  \n".into()))]), "no-title");
 }
+
+#[test]
+fn a_new_message_goes_through_the_hook_of_the_user() {
+    use StepAction::*;
+    let (bench, hashes) = four();
+    bench.sandbox.hook(
+        ".git/hooks/commit-msg",
+        "grep -q Atlas- \"$1\" || { echo falta o ticket >&2; exit 1; }",
+    );
+    let tip = &hashes[3];
+    let list = |message: &str| {
+        let reworded = (tip, Reword(message.to_owned()));
+        steps(&[(&hashes[0], Keep), (&hashes[1], Keep), (&hashes[2], Keep), reworded])
+    };
+    let before = bench.everything();
+    let error = bench.engine.rebase_steps("main", "main", tip, &list("Outra")).unwrap_err();
+    assert!(error.to_string().contains("falta o ticket"), "{error}");
+    assert_eq!(bench.everything(), before);
+    bench.engine.rebase_steps("main", "main", tip, &list("Atlas-1: outra")).unwrap();
+    assert_eq!(titles(&bench)[0], "Atlas-1: outra");
+}

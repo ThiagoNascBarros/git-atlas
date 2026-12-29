@@ -42,7 +42,7 @@ pub use self::{
     journal::{Entry, EntryKind, Failure},
     merge::{Joining, MergeWay},
     rebase::{Step, StepAction},
-    remake::Part,
+    remake::{Part, Remade},
     runner::{Command, Runner},
     state::Direction,
 };

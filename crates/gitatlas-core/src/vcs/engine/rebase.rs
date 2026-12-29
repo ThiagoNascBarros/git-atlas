@@ -90,7 +90,7 @@ impl Engine {
                     // the message, also when someone goes on from the terminal.
                     StepAction::Reword(message) => {
                         let found = Rewritten::read(runner.repository(), commit)?;
-                        format!("pick {}\n", found.with_message(message)?.write(runner)?)
+                        format!("pick {}\n", found.with_message(runner, message)?.write(runner)?)
                     }
                     StepAction::Join => format!("fixup {commit}\n"),
                     StepAction::Drop => format!("drop {commit}\n"),
