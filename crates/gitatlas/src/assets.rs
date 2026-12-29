@@ -35,6 +35,7 @@ app_icons! {
     ArchiveBack => "archive-arrow-back",
     ArrowDown => "arrow-down",
     ArrowLeft => "arrow-left",
+    ArrowNext => "arrow-next",
     ArrowRight => "arrow-right",
     ArrowSwap => "arrow-swap",
     ArrowSync => "arrow-sync",
@@ -79,6 +80,7 @@ app_icons! {
     Undo => "arrow-undo",
     Warning => "warning",
     Whitespace => "text-paragraph",
+    WindowNew => "window-new",
     Wrench => "wrench",
 }
 

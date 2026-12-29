@@ -26,5 +26,6 @@ mod start;
 mod stash;
 mod tabs;
 mod templates;
+mod tools;
 mod undo;
 mod window;

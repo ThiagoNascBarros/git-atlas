@@ -6,6 +6,7 @@ mod halfway;
 mod merge;
 mod operations;
 mod rebase;
+mod tools;
 
 use std::{
     collections::BTreeSet,
@@ -16,6 +17,7 @@ use std::{
 
 use gitatlas_core::{
     config::Layout,
+    tools::Toolbox,
     vcs::{
         engine::Engine,
         git::{
@@ -90,6 +92,9 @@ pub struct RepositorySession {
     reading_conflict: Task<()>,
     reading_notes: Task<()>,
     reading_ways_back: Task<()>,
+    /// The other programs of the user.
+    tools: Toolbox,
+    reading_tools: Task<()>,
     /// Dropping it stops the search.
     searching: Task<()>,
     is_searching: bool,
@@ -216,6 +221,8 @@ impl RepositorySession {
             reading_conflict: Task::ready(()),
             reading_notes: Task::ready(()),
             reading_ways_back: Task::ready(()),
+            tools: Toolbox::default(),
+            reading_tools: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,
         };
@@ -254,12 +261,18 @@ impl RepositorySession {
         for other in Self::file_lists(&self.view, cx).iter().filter(|it| *it != list) {
             other.update(cx, |it, cx| it.unselect(cx));
         }
-        let change = change.clone();
-        let source = match kind {
+        if let Some(source) = self.source_of(kind, change.clone(), cx) {
+            self.read_diff(source, cx);
+        }
+    }
+
+    /// Where the versions of a file of these are.
+    fn source_of(&self, kind: SectionKind, change: Change, cx: &App) -> Option<DiffSource> {
+        Some(match kind {
             SectionKind::Staged => DiffSource::Staged(change),
             SectionKind::Unstaged | SectionKind::Conflicts => DiffSource::Unstaged(change),
             SectionKind::Commit => {
-                let Some(details) = self.details.read(cx).details() else { return };
+                let details = self.details.read(cx).details()?;
                 match &details.new_files {
                     // In the commit that has them, they came as any other.
                     Some(hash) if change.kind == ChangeKind::Untracked => DiffSource::Commit {
@@ -269,8 +282,7 @@ impl RepositorySession {
                     _ => DiffSource::Commit { hash: details.commit.hash.clone(), change },
                 }
             }
-        };
-        self.read_diff(source, cx);
+        })
     }
 
     fn read_diff(&mut self, source: DiffSource, cx: &mut Context<Self>) {

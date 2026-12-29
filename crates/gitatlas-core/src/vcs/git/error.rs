@@ -99,6 +99,13 @@ pub enum GitError {
     NoTitle,
     #[error("{0} não tem mais conflitos.")]
     NoConflict(PathBuf),
+    #[error("{0} não tem linhas para juntar em outro programa. Escolha uma das versões.")]
+    NotLines(PathBuf),
+    #[error("{0} não é um arquivo que outro programa possa abrir.")]
+    NotForTools(PathBuf),
+    /// Where it would open, as in `no Meld`, and what it said.
+    #[error("Não foi possível abrir {place}. {said}")]
+    ToolFailed { place: String, said: String },
     /// What Git said.
     #[error("{0}")]
     Failed(String),
@@ -158,6 +165,9 @@ impl GitError {
             Self::NothingToJoin => "nothing-to-join",
             Self::NoTitle => "no-title",
             Self::NoConflict(_) => "no-conflict",
+            Self::NotLines(_) => "not-lines",
+            Self::NotForTools(_) => "not-for-tools",
+            Self::ToolFailed { .. } => "tool-failed",
             Self::Failed(_) => "git-failed",
         }
     }

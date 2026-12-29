@@ -5,7 +5,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::support::fs::{read_json, write_json};
+use crate::{
+    support::fs::{read_json, write_json},
+    tools::ToolSettings,
+};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,6 +31,8 @@ pub struct Settings {
     pub author_photos: bool,
     /// `None` is the one the system finds.
     pub git_program: Option<PathBuf>,
+    /// The programs that solve conflicts and compare files.
+    pub tools: ToolSettings,
 }
 
 impl Settings {
@@ -42,7 +47,8 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, ThemeChoice};
+    use super::{Settings, ThemeChoice, ToolSettings};
+    use crate::tools::{ToolChoice, ToolSetting};
 
     #[test]
     fn a_choice_is_kept_and_unknown_fields_are_ignored() {
@@ -54,6 +60,10 @@ mod tests {
             reduce_motion: true,
             author_photos: true,
             git_program: Some("/opt/git".into()),
+            tools: ToolSettings {
+                merge: ToolSetting { choice: ToolChoice::KDiff3, command: "x \"$MERGED\"".into() },
+                ..ToolSettings::default()
+            },
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file).unwrap(), settings);

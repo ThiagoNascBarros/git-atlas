@@ -64,7 +64,7 @@ pub enum OnlyChange {
 }
 
 /// One side of a comparison.
-enum Side {
+pub(super) enum Side {
     None,
     /// In the repository: `commit:path` or `:path`.
     Object(OsString),
@@ -182,7 +182,7 @@ impl Repository {
         self.run(arguments)
     }
 
-    fn sides(&self, source: &DiffSource) -> Result<(Side, Side), GitError> {
+    pub(super) fn sides(&self, source: &DiffSource) -> Result<(Side, Side), GitError> {
         let change = source.change();
         let old_path = change.original.as_ref().unwrap_or(&change.path);
         let object = |version: &str, path: &Path| {

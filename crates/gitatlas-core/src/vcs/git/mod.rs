@@ -22,6 +22,7 @@ mod stash;
 mod template;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
+mod tools;
 mod version;
 mod watch;
 mod words;
@@ -45,17 +46,19 @@ pub use search::{Canceller, NotADate, SearchQuery, filters};
 pub use show::CommitDetails;
 pub use stash::Stash;
 pub use template::{Conventional, TYPES, split_type, with_breaking, with_type, without_type};
+pub(crate) use tools::Compared;
 pub use version::{GitVersion, MIN_SUPPORTED};
 pub use watch::{Changed, Watcher};
 pub use words::{ChangedWords, changed_words};
 
 use std::{
-    env,
     ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
+
+use crate::support::program;
 
 /// The `git` program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,12 +83,7 @@ impl Git {
 
     /// Where the program is. `None` when the system does not find it.
     pub fn path(&self) -> Option<PathBuf> {
-        let program = Path::new(&self.program);
-        if program.components().count() > 1 {
-            return Some(program.to_path_buf());
-        }
-        let folders = env::var_os("PATH")?;
-        env::split_paths(&folders).map(|folder| folder.join(program)).find(|path| path.is_file())
+        program::find(&self.program)
     }
 
     /// Runs `git version`. Blocks: never call it on the interface's thread.
@@ -93,6 +91,13 @@ impl Git {
         let output = Command::new(&self.program).arg("version").output().map_err(spawn_error)?;
         let text = String::from_utf8_lossy(&output.stdout);
         GitVersion::parse(&text).ok_or_else(|| GitError::Unexpected(text.trim().to_owned()))
+    }
+
+    /// What is configured for a folder, or for all of them when it is in no repository.
+    pub(crate) fn config(&self, folder: &Path, name: &str) -> Option<String> {
+        let output = self.command(folder).args(["config", "--get", name]).output().ok()?;
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        (output.status.success() && !text.is_empty()).then_some(text)
     }
 
     /// A command that asks nothing, runs no program the repository picked and takes paths as they

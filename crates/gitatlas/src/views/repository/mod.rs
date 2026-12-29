@@ -17,6 +17,7 @@ mod toolbar;
 
 use gitatlas_core::{
     config::{Layout, ThemeChoice},
+    tools::Toolbox,
     vcs::git::{GitVersion, Status},
 };
 use gpui_kit::{
@@ -35,7 +36,7 @@ pub use self::side::Side;
 use self::{
     arrange::ArrangeView,
     commit_box::{CommitBox, CommitEvent},
-    conflicts::ConflictsView,
+    conflicts::{ConflictsEvent, ConflictsView},
     details::DetailsView,
     diff::DiffView,
     files::{FilesEvent, FilesView, Section, SectionKind},
@@ -89,6 +90,8 @@ pub enum RepositoryEvent {
     /// Show what was done.
     Journal,
     EditIgnore,
+    /// Choose the other programs that GitAtlas opens.
+    Tools,
     /// Show the templates of messages.
     Templates,
     /// Something asked from a menu, for who has the window and the repository.
@@ -192,6 +195,13 @@ impl RepositoryView {
             }
         })
         .detach();
+        let conflicts = cx.new(ConflictsView::new);
+        cx.subscribe(&conflicts, |_, _, event, cx| {
+            if *event == ConflictsEvent::Tools {
+                cx.emit(RepositoryEvent::Tools);
+            }
+        })
+        .detach();
         let mut this = Self {
             name,
             status: Status::default(),
@@ -205,7 +215,7 @@ impl RepositoryView {
             diff,
             shows_diff: false,
             branch_form: None,
-            conflicts: cx.new(ConflictsView::new),
+            conflicts,
             shows_conflicts: false,
             arrange: None,
             is_working: false,
@@ -246,6 +256,14 @@ impl RepositoryView {
     /// Whether there is something to put away.
     pub fn can_put_away(&self) -> bool {
         self.status.has_commits && self.status.changed_files() > 0 && self.read_only.is_none()
+    }
+
+    /// The other programs of the user.
+    pub fn set_tools(&mut self, tools: &Toolbox, cx: &mut Context<Self>) {
+        for files in [self.files.clone(), self.details.read(cx).files().clone()] {
+            files.update(cx, |it, cx| it.set_tools(tools.clone(), cx));
+        }
+        self.conflicts.update(cx, |it, cx| it.set_tools(tools.mergers.clone(), cx));
     }
 
     pub fn files(&self) -> &Entity<FilesView> {

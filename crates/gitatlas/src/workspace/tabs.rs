@@ -123,6 +123,8 @@ impl Workspace {
         let layout = self.layout;
         let engine = Engine::new(repository.clone(), self.dirs.journal_folder(repository.root()));
         let session = cx.new(|cx| RepositorySession::new(engine, status, layout, window, cx));
+        let tools = self.settings.tools.clone();
+        session.update(cx, |it, cx| it.read_tools(tools, cx));
         let view = session.read(cx).view().clone();
         cx.subscribe_in(&view, window, Self::on_repository).detach();
         self.read_templates(&view, repository.root(), cx);

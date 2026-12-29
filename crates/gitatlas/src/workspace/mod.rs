@@ -45,7 +45,7 @@ use crate::{
         ignore_form::{IgnoreForm, IgnoreFormEvent},
         journal::JournalView,
         repository::{RepositoryEvent, RepositoryView, menu::Request},
-        settings::SettingsView,
+        settings::{Section, SettingsView},
         start::StartView,
         stash_form::{StashForm, StashFormEvent},
         tabs::TabsView,
@@ -68,6 +68,7 @@ pub struct Workspace {
     start: Entity<StartView>,
     /// Over the tabs while it is open.
     settings_view: Option<Entity<SettingsView>>,
+    reading_tools: Task<()>,
     focus_handle: FocusHandle,
     opening: Task<()>,
     reading_recents: Task<()>,
@@ -108,6 +109,7 @@ impl Workspace {
             strip,
             start,
             settings_view: None,
+            reading_tools: Task::ready(()),
             focus_handle: cx.focus_handle(),
             opening: Task::ready(()),
             reading_recents: Task::ready(()),
@@ -209,6 +211,12 @@ impl Workspace {
                 self.save(move || layout.save(&file), cx);
             }
             RepositoryEvent::Settings => self.open_settings(window, cx),
+            RepositoryEvent::Tools => {
+                self.open_settings(window, cx);
+                if let Some(view) = &self.settings_view {
+                    view.update(cx, |view, cx| view.show(Section::Tools, cx));
+                }
+            }
             RepositoryEvent::Undo => self.go(Direction::Back, cx),
             RepositoryEvent::Redo => self.go(Direction::Forward, cx),
             RepositoryEvent::Stash => self.ask_stash(window, cx),

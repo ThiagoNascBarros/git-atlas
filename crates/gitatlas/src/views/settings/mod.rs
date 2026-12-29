@@ -1,6 +1,11 @@
 //! Settings: how the app looks, which Git it uses and what it is.
 
-use gitatlas_core::config::{Settings, ThemeChoice};
+mod tools;
+
+use gitatlas_core::{
+    config::{Settings, ThemeChoice},
+    tools::{Purpose, ToolSetting, Toolbox},
+};
 use gpui_kit::{
     AnyElement, App, Context, Div, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -14,6 +19,7 @@ use gpui_kit::{
     px,
 };
 
+use self::tools::Commands;
 use super::widgets::choice;
 use crate::{
     assets::{AppIcon, SYMBOL},
@@ -25,6 +31,7 @@ pub enum SettingsEvent {
     Theme(ThemeChoice),
     ReduceMotion(bool),
     AuthorPhotos(bool),
+    Tool(Purpose, ToolSetting),
     /// The user wants to pick another `git` program.
     ChooseGit,
     /// Copy what a problem report needs.
@@ -32,19 +39,21 @@ pub enum SettingsEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Section {
+pub enum Section {
     Appearance,
     Git,
+    Tools,
     About,
 }
 
 impl Section {
-    const ALL: [Self; 3] = [Self::Appearance, Self::Git, Self::About];
+    const ALL: [Self; 4] = [Self::Appearance, Self::Git, Self::Tools, Self::About];
 
     fn name(self) -> &'static str {
         match self {
             Self::Appearance => "Aparência",
             Self::Git => "Git",
+            Self::Tools => "Ferramentas externas",
             Self::About => "Sobre",
         }
     }
@@ -53,8 +62,15 @@ impl Section {
         match self {
             Self::Appearance => AppIcon::Moon,
             Self::Git => AppIcon::Branch,
+            Self::Tools => AppIcon::Wrench,
             Self::About => AppIcon::Info,
         }
+    }
+
+    /// Where what is here is used, when it is not plain.
+    fn about(self) -> Option<&'static str> {
+        (self == Self::Tools)
+            .then_some("Usadas em Abrir em…, no editor de conflitos e no menu de cada arquivo.")
     }
 }
 
@@ -63,18 +79,27 @@ pub struct SettingsView {
     settings: Settings,
     /// The Git in use, such as `Git 2.43.0, em /usr/bin/git`.
     git: SharedString,
+    /// The other programs. `None` until they are found.
+    tools: Option<Toolbox>,
+    /// Made when they are first drawn, because they need the window.
+    commands: Option<Commands>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
     pub fn new(settings: Settings, git: SharedString) -> Self {
-        Self { section: Section::Appearance, settings, git }
+        Self { section: Section::Appearance, settings, git, tools: None, commands: None }
     }
 
     pub fn update(&mut self, settings: Settings, git: SharedString, cx: &mut Context<Self>) {
         self.settings = settings;
         self.git = git;
+        cx.notify();
+    }
+
+    pub fn show(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.section = section;
         cx.notify();
     }
 
@@ -100,8 +125,7 @@ impl SettingsView {
             })
             .focus_visible(|row| row.border_color(colors.focus))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.section = section;
-                cx.notify();
+                this.show(section, cx);
             }))
             .child(Icon::new(section.icon()).size(ui(16.)).text_color(colors.secondary))
             .child(section.name())
@@ -215,11 +239,12 @@ fn row(
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sections = Section::ALL.map(|section| self.render_section(section, cx));
         let content = match self.section {
             Section::Appearance => self.render_appearance(cx),
             Section::Git => self.render_git(cx),
+            Section::Tools => self.render_tools(window, cx),
             Section::About => self.render_about(cx),
         };
         let border = cx.theme().border;
@@ -253,11 +278,19 @@ impl Render for SettingsView {
                     .gap(ui(20.))
                     .overflow_y_scrollbar()
                     .child(
-                        div()
-                            .text_size(ui(28.))
-                            .line_height(ui(36.))
-                            .font_semibold()
-                            .child(self.section.name()),
+                        v_flex()
+                            .child(
+                                div()
+                                    .text_size(ui(28.))
+                                    .line_height(ui(36.))
+                                    .font_semibold()
+                                    .child(self.section.name()),
+                            )
+                            .children(
+                                self.section.about().map(|about| {
+                                    div().text_color(colors(cx).secondary).child(about)
+                                }),
+                            ),
                     )
                     .child(content),
             )
