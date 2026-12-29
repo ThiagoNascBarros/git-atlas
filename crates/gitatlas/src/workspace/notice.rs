@@ -15,7 +15,7 @@ use crate::views::widgets::toast;
 /// A message over the window.
 pub enum Notice {
     Problem(SharedString),
-    /// Something small that worked, with nothing to take back.
+    /// Something that was done, and has no way back.
     Told(SharedString),
     /// Something that was done, with a button to take it back.
     Done {

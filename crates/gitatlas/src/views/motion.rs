@@ -8,7 +8,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
     StatefulInteractiveElement as _, Styled as _, Transformation, Window,
     base::animation::cubic_bezier,
-    component::{Disableable, Icon, button::Button, h_flex},
+    component::{Disableable, Icon, Selectable, button::Button, h_flex},
     div, point,
     prelude::FluentBuilder as _,
     px, radians, size,
@@ -271,6 +271,16 @@ impl Disableable for IconButton {
     fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
+    }
+}
+
+impl Selectable for IconButton {
+    fn selected(self, selected: bool) -> Self {
+        self.style(|button| button.selected(selected))
+    }
+
+    fn is_selected(&self) -> bool {
+        self.button.is_selected()
     }
 }
 

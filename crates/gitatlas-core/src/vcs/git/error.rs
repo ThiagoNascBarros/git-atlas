@@ -54,9 +54,35 @@ pub enum GitError {
     NotText(PathBuf),
     #[error("{0} mudou enquanto você editava. Copie o que escreveu e abra outra vez.")]
     EditedElsewhere(PathBuf),
+    /// Going to another commit would write over them.
+    #[error("{} com alterações que seriam perdidas: {}", files_of(.0), names(.0))]
+    ChangesInTheWay(Vec<PathBuf>),
+    #[error("Já existe uma branch chamada \"{0}\".")]
+    BranchExists(String),
+    #[error("\"{0}\" não serve como nome de branch. Use letras, números, - _ . e / sem espaços.")]
+    BadBranchName(String),
+    #[error("\"{0}\" é a branch atual. Mude para outra antes de excluir.")]
+    BranchInUse(String),
+    #[error(
+        "Há uma operação pela metade neste repositório. Termine ou cancele antes de continuar."
+    )]
+    OperationLeft,
     /// What Git said.
     #[error("{0}")]
     Failed(String),
+}
+
+fn files_of(files: &[PathBuf]) -> String {
+    match files.len() {
+        1 => "1 arquivo".to_owned(),
+        number => format!("{number} arquivos"),
+    }
+}
+
+/// The first ones, as there may be thousands.
+fn names(files: &[PathBuf]) -> String {
+    let names: Vec<_> = files.iter().take(3).map(|file| file.display().to_string()).collect();
+    names.join(", ") + if files.len() > 3 { "..." } else { "." }
 }
 
 impl GitError {
@@ -82,6 +108,11 @@ impl GitError {
             Self::FileChanged(_) => "file-changed",
             Self::EditedElsewhere(_) => "edited-elsewhere",
             Self::NotText(_) => "not-text",
+            Self::ChangesInTheWay(_) => "changes-in-the-way",
+            Self::BranchExists(_) => "branch-exists",
+            Self::BadBranchName(_) => "bad-branch-name",
+            Self::BranchInUse(_) => "branch-in-use",
+            Self::OperationLeft => "operation-left",
             Self::Failed(_) => "git-failed",
         }
     }

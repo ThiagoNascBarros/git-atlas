@@ -1,0 +1,380 @@
+//! What the panel lists: the groups, and what each one has.
+
+use std::collections::BTreeSet;
+
+use gitatlas_core::{
+    config::ClosedGroups,
+    vcs::git::{LocalBranch, References, Stash},
+};
+
+use super::super::menu::Target;
+use crate::assets::AppIcon;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Local,
+    /// One for each server. They open and close together.
+    Remote,
+    Tags,
+    Stashes,
+}
+
+impl Group {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Local => "Locais",
+            Self::Remote => "Remotos",
+            Self::Tags => "Tags",
+            Self::Stashes => "Stashes",
+        }
+    }
+
+    pub fn icon(self) -> AppIcon {
+        match self {
+            Self::Local => AppIcon::Desktop,
+            Self::Remote => AppIcon::Globe,
+            Self::Tags => AppIcon::Tag,
+            Self::Stashes => AppIcon::Archive,
+        }
+    }
+
+    fn is_closed(self, closed: ClosedGroups) -> bool {
+        match self {
+            Self::Local => closed.local,
+            Self::Remote => closed.remote,
+            Self::Tags => closed.tags,
+            Self::Stashes => closed.stashes,
+        }
+    }
+
+    pub fn toggle(self, closed: &mut ClosedGroups) {
+        let group = match self {
+            Self::Local => &mut closed.local,
+            Self::Remote => &mut closed.remote,
+            Self::Tags => &mut closed.tags,
+            Self::Stashes => &mut closed.stashes,
+        };
+        *group = !*group;
+    }
+}
+
+/// How a branch is on the other side, in few signs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Sign {
+    #[default]
+    None,
+    /// The same here and on the server.
+    Same,
+    Apart {
+        ahead: usize,
+        behind: usize,
+    },
+    Note(&'static str),
+}
+
+impl Sign {
+    fn local(branch: &LocalBranch, references: &References) -> Self {
+        match (branch.ahead, branch.behind) {
+            // Without a server, every branch is only here.
+            _ if references.remotes.is_empty() => Self::None,
+            _ if branch.upstream_gone => Self::Note("remoto apagado"),
+            _ if branch.upstream.is_none() => {
+                match references.remote.iter().any(|it| it.name == branch.name) {
+                    true => Self::Note("sem ligação"),
+                    false => Self::Note("só aqui"),
+                }
+            }
+            (0, 0) => Self::Same,
+            (ahead, behind) => Self::Apart { ahead, behind },
+        }
+    }
+
+    /// The same, in words.
+    fn words(self) -> Option<String> {
+        let part =
+            |number: usize, what: &str| (number > 0).then(|| format!("{number} para {what}"));
+        match self {
+            Self::None => None,
+            Self::Same => Some("igual ao remoto".into()),
+            Self::Note(note) => Some(note.into()),
+            Self::Apart { ahead, behind } => {
+                let parts = [part(ahead, "enviar"), part(behind, "puxar")];
+                Some(parts.into_iter().flatten().collect::<Vec<_>>().join(", "))
+            }
+        }
+    }
+}
+
+/// A branch, a tag or a stash, as the panel shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    /// What tells it from the others of its group: two stashes may have the same message.
+    pub key: String,
+    pub name: String,
+    pub hash: String,
+    pub is_current: bool,
+    pub sign: Sign,
+    /// More about it, for when the mouse stops over it.
+    pub note: Option<String>,
+    pub target: Target,
+}
+
+impl Item {
+    fn new(key: impl Into<String>, hash: &str, target: Target) -> Self {
+        let key = key.into();
+        Self {
+            name: key.clone(),
+            key,
+            hash: hash.to_owned(),
+            is_current: false,
+            sign: Sign::None,
+            note: None,
+            target,
+        }
+    }
+
+    /// The folders, with the last slash, and what comes after them.
+    pub fn parts(&self) -> (&str, &str) {
+        match self.target {
+            Target::Stash(_) => ("", &self.name),
+            _ => self.name.split_at(self.name.rfind('/').map_or(0, |slash| slash + 1)),
+        }
+    }
+
+    pub fn label(&self) -> String {
+        if let Target::Stash(_) = self.target {
+            return format!("{}, stash", self.name);
+        }
+        let current = self.is_current.then(|| "atual".to_owned());
+        let parts = [Some(self.key.clone()), current, self.sign.words()];
+        parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn about(&self) -> String {
+        match &self.note {
+            Some(note) => format!("{}\n{note}", self.key),
+            None => self.key.clone(),
+        }
+    }
+}
+
+fn local(references: &References) -> Vec<Item> {
+    let detached = references.head.as_ref().filter(|_| references.current().is_none());
+    let detached = detached.map(|hash| Item {
+        is_current: true,
+        note: Some("Fora de uma branch".into()),
+        ..Item::new(
+            format!("HEAD em {}", hash.get(..7).unwrap_or(hash)),
+            hash,
+            Target::Commit(hash.clone()),
+        )
+    });
+    let branches = references.local.iter().map(|branch| {
+        let sign = Sign::local(branch, references);
+        let (name, is_current) = (branch.name.clone(), branch.is_current);
+        let note = match (&branch.upstream, sign) {
+            (Some(upstream), _) if branch.upstream_gone => {
+                Some(format!("{upstream} foi apagada no servidor"))
+            }
+            (Some(upstream), Sign::Same) => Some(format!("Igual a {upstream}")),
+            (Some(upstream), _) => {
+                let words = sign.words().unwrap_or_default();
+                Some(format!("Acompanha {upstream}: {words}"))
+            }
+            (None, Sign::Note("só aqui")) => Some("Nunca foi enviada".into()),
+            (None, Sign::Note(_)) => {
+                Some("Há uma com o mesmo nome no servidor, mas esta não a acompanha".into())
+            }
+            (None, _) => None,
+        };
+        let target = Target::Branch { name: name.clone(), is_current };
+        Item { is_current, sign, note, ..Item::new(name, &branch.hash, target) }
+    });
+    detached.into_iter().chain(branches).collect()
+}
+
+fn remote(references: &References, remote: &str) -> Vec<Item> {
+    let branches = references.remote.iter().filter(|it| it.remote == remote);
+    let item = |name: &String, hash: &str| {
+        let full = format!("{remote}/{name}");
+        let is_here = references
+            .local
+            .iter()
+            .any(|it| it.name == *name || it.upstream.as_ref() == Some(&full));
+        let target = Target::Remote { remote: remote.to_owned(), name: name.clone() };
+        let sign = if is_here { Sign::None } else { Sign::Note("só no remoto") };
+        let note = (!is_here).then(|| "Mudar para ela cria a branch neste computador".into());
+        Item { name: name.clone(), sign, note, ..Item::new(full, hash, target) }
+    };
+    branches.map(|it| item(&it.name, &it.hash)).collect()
+}
+
+fn tags(references: &References) -> Vec<Item> {
+    let item = |name: &String, hash: &String| {
+        let target = Target::Tag { name: name.clone(), hash: hash.clone() };
+        Item::new(name, hash, target)
+    };
+    references.tags.iter().map(|it| item(&it.name, &it.hash)).collect()
+}
+
+fn stashes(references: &References) -> Vec<Item> {
+    let item = |stash: &Stash| Item {
+        name: stash.message.clone(),
+        ..Item::new(&stash.hash, &stash.hash, Target::Stash(stash.hash.clone()))
+    };
+    references.stashes.iter().map(item).collect()
+}
+
+/// The groups in order, each with its title.
+fn groups(references: &References) -> Vec<(Group, String, Vec<Item>)> {
+    let title = |group: Group, items| (group, group.title().to_owned(), items);
+    let mut groups = vec![title(Group::Local, local(references))];
+    let read = references.remote.iter().map(|branch| &branch.remote);
+    let remotes: BTreeSet<_> = references.remotes.iter().chain(read).collect();
+    let of_server = |name: &String| (Group::Remote, name.clone(), remote(references, name));
+    groups.extend(remotes.into_iter().map(of_server));
+    groups.push(title(Group::Tags, tags(references)));
+    groups.push(title(Group::Stashes, stashes(references)));
+    groups
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Row {
+    Title { group: Group, name: String, count: usize, is_open: bool },
+    Item(Group, Item),
+}
+
+/// Tells a row from the others, whatever comes before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Key {
+    Title(Group, String),
+    Item(Group, String),
+}
+
+impl Row {
+    pub fn key(&self) -> Key {
+        match self {
+            Self::Title { group, name, .. } => Key::Title(*group, name.clone()),
+            Self::Item(group, item) => Key::Item(*group, item.key.clone()),
+        }
+    }
+}
+
+pub fn rows(references: &References, closed: ClosedGroups, query: &str) -> Vec<Row> {
+    let query = query.trim().to_lowercase();
+    let mut rows = Vec::new();
+    for (group, name, mut items) in groups(references) {
+        items.retain(|item| {
+            let text = if group == Group::Stashes { &item.name } else { &item.key };
+            text.to_lowercase().contains(&query)
+        });
+        // A search is for what is there, wherever it is.
+        let is_open = !query.is_empty() || !group.is_closed(closed);
+        if items.is_empty() && !query.is_empty() {
+            continue;
+        }
+        rows.push(Row::Title { group, name, count: items.len(), is_open });
+        if is_open {
+            rows.extend(items.into_iter().map(|item| Row::Item(group, item)));
+        }
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use gitatlas_core::vcs::git::{RemoteBranch, Tag};
+
+    use super::*;
+
+    fn branch(name: &str) -> LocalBranch {
+        LocalBranch { name: name.into(), ..LocalBranch::default() }
+    }
+
+    fn on_server(remote: &str, name: &str) -> RemoteBranch {
+        RemoteBranch { remote: remote.into(), name: name.into(), hash: "a".into() }
+    }
+
+    fn references() -> References {
+        References {
+            local: vec![branch("develop"), branch("feature/Atlas-009")],
+            remote: vec![on_server("origin", "develop")],
+            tags: vec![Tag { name: "v1".into(), hash: "a".into() }],
+            remotes: vec!["origin".into()],
+            ..References::default()
+        }
+    }
+
+    fn drawn(closed: ClosedGroups, query: &str) -> Vec<String> {
+        rows(&references(), closed, query)
+            .into_iter()
+            .map(|row| match row {
+                Row::Title { name, count, is_open, .. } => {
+                    format!("{name} {count}{}", if is_open { "" } else { " ..." })
+                }
+                Row::Item(_, item) => item.key,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_closed_group_only_shows_how_many_it_has() {
+        let closed = ClosedGroups { local: true, ..ClosedGroups::default() };
+        let expected = ["Locais 2 ...", "origin 1", "origin/develop", "Tags 1", "v1", "Stashes 0"];
+        assert_eq!(drawn(closed, ""), expected);
+    }
+
+    #[test]
+    fn a_search_looks_inside_closed_groups_and_hides_the_rest() {
+        let closed = ClosedGroups { local: true, remote: true, tags: true, stashes: true };
+        assert_eq!(drawn(closed, " ATLAS "), ["Locais 1", "feature/Atlas-009"]);
+        let expected = ["Locais 1", "develop", "origin 1", "origin/develop"];
+        assert_eq!(drawn(closed, "dev"), expected);
+        assert!(drawn(closed, "nada").is_empty());
+    }
+
+    #[test]
+    fn each_server_has_its_group() {
+        let mut references = references();
+        references.remotes = vec!["ana".into(), "origin".into()];
+        references.remote.push(on_server("ana", "x"));
+        let groups = groups(&references);
+        let names = groups.iter().map(|(_, name, items)| (name.as_str(), items.len()));
+        let names: Vec<_> = names.collect();
+        assert_eq!(names, [("Locais", 2), ("ana", 1), ("origin", 1), ("Tags", 1), ("Stashes", 0)]);
+        assert_eq!(groups[1].2[0].label(), "ana/x, só no remoto");
+        assert_eq!(groups[2].2[0].label(), "origin/develop");
+    }
+
+    #[test]
+    fn what_is_checked_out_shows_even_outside_a_branch() {
+        let head = References { head: Some("0123456789".into()), ..references() };
+        let items = local(&head);
+        assert_eq!((items[0].name.as_str(), items[0].is_current), ("HEAD em 0123456", true));
+    }
+
+    #[test]
+    fn tells_what_is_here_and_what_is_on_the_server() {
+        let follows = |ahead, behind| LocalBranch {
+            upstream: Some("origin/x".into()),
+            ahead,
+            behind,
+            ..branch("a/b/x")
+        };
+        let label = |branch: LocalBranch, remotes: &[&str]| {
+            let remotes = remotes.iter().map(|&it| it.to_owned()).collect();
+            let all = References { local: vec![branch], remotes, ..references() };
+            local(&all)[0].label()
+        };
+        let server = ["origin"];
+        assert_eq!(label(follows(0, 0), &server), "a/b/x, igual ao remoto");
+        assert_eq!(label(follows(2, 1), &server), "a/b/x, 2 para enviar, 1 para puxar");
+        let gone = LocalBranch { upstream_gone: true, ..follows(0, 0) };
+        assert_eq!(label(gone, &server), "a/b/x, remoto apagado");
+        assert_eq!(label(branch("novo"), &server), "novo, só aqui");
+        assert_eq!(label(branch("develop"), &server), "develop, sem ligação");
+        assert_eq!(label(branch("novo"), &[]), "novo");
+        let target = Target::Commit("a".into());
+        assert_eq!(Item::new("a/b/c", "a", target).parts(), ("a/b/", "c"));
+    }
+}

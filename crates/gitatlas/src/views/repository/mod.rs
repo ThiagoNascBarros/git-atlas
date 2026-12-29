@@ -6,6 +6,7 @@ pub mod diff;
 pub mod file;
 pub mod files;
 pub mod history;
+pub mod menu;
 pub mod references;
 pub mod search;
 mod side;
@@ -35,11 +36,15 @@ use self::{
     diff::DiffView,
     file::FileView,
     files::{FilesEvent, FilesView, Section, SectionKind},
-    history::HistoryView,
+    history::{HistoryEvent, HistoryView},
+    menu::{Origin, Request},
     references::{ReferencesEvent, ReferencesView},
     search::SearchView,
 };
-use super::widgets::{card, gap_handle};
+use super::{
+    branch_form::{BranchForm, BranchFormEvent},
+    widgets::{card, gap_handle},
+};
 use crate::theme::{colors, ui, ui_px};
 
 /// Below this width the references leave room for the rest, and buttons are only icons.
@@ -83,6 +88,14 @@ pub enum RepositoryEvent {
     EditIgnore,
     /// Show the templates of messages.
     Templates,
+    /// Something asked from a menu, for who has the window and the repository.
+    Ask(Request),
+    /// Make this branch. [`RepositoryView::branch_made`] tells how it went.
+    CreateBranch {
+        name: String,
+        from: Option<String>,
+        switch: bool,
+    },
 }
 
 pub struct RepositoryView {
@@ -101,6 +114,8 @@ pub struct RepositoryView {
     shows_diff: bool,
     /// In the place of the graph, while there is one open.
     file: Entity<FileView>,
+    /// While someone writes the name of a new branch.
+    branch_form: Option<Entity<BranchForm>>,
     /// What the user did last, in their words, and what they undid last.
     next_undo: Option<String>,
     next_redo: Option<String>,
@@ -130,9 +145,20 @@ impl RepositoryView {
         let file = cx.new(FileView::new);
         cx.observe(&file, |_, _, cx| cx.notify()).detach();
         let references = cx.new(|cx| ReferencesView::new(layout.closed_groups, cx));
-        cx.subscribe(&references, |this, _, event, cx| {
-            if let ReferencesEvent::Closed(closed) = *event {
-                this.change_layout(|layout| layout.closed_groups = closed, cx);
+        cx.subscribe(&references, |this, _, event, cx| match event {
+            ReferencesEvent::Closed(closed) => {
+                this.change_layout(|layout| layout.closed_groups = *closed, cx);
+            }
+            ReferencesEvent::Ask(request) => {
+                cx.emit(RepositoryEvent::Ask(request.clone()));
+            }
+            ReferencesEvent::GoTo(_) => {}
+        })
+        .detach();
+        let history = cx.new(HistoryView::new);
+        cx.subscribe(&history, |_, _, event, cx| {
+            if let HistoryEvent::Ask(request) = event {
+                cx.emit(RepositoryEvent::Ask(request.clone()));
             }
         })
         .detach();
@@ -154,7 +180,7 @@ impl RepositoryView {
             name,
             status: Status::default(),
             references,
-            history: cx.new(HistoryView::new),
+            history,
             search: cx.new(|_| SearchView::default()),
             side: SideTab::default(),
             files,
@@ -163,6 +189,7 @@ impl RepositoryView {
             diff,
             shows_diff: false,
             file,
+            branch_form: None,
             next_undo: None,
             next_redo: None,
             read_only: None,
@@ -194,6 +221,11 @@ impl RepositoryView {
 
     pub fn status(&self) -> &Status {
         &self.status
+    }
+
+    /// Whether there is something to put away.
+    pub fn can_put_away(&self) -> bool {
+        self.status.has_commits && self.status.changed_files() > 0 && self.read_only.is_none()
     }
 
     pub fn files(&self) -> &Entity<FilesView> {
@@ -238,6 +270,43 @@ impl RepositoryView {
         self.diff.update(cx, |diff, cx| diff.set_read_only(version.is_some(), cx));
         self.details.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         self.references.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
+        self.history.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
+        cx.notify();
+    }
+
+    /// Opens the form of a new branch, that comes from here.
+    pub fn ask_branch(
+        &mut self,
+        from: Option<Origin>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let references = self.references.read(cx).references().clone();
+        let form = cx.new(|cx| BranchForm::new(&references, from, window, cx));
+        cx.subscribe(&form, |this, _, event, cx| match event.clone() {
+            BranchFormEvent::Create { name, from, switch } => {
+                cx.emit(RepositoryEvent::CreateBranch { name, from, switch });
+            }
+            BranchFormEvent::Close => {
+                this.branch_form = None;
+                cx.notify();
+            }
+        })
+        .detach();
+        self.branch_form = Some(form);
+        cx.notify();
+    }
+
+    /// The branch of the form was made, or there is a problem.
+    pub fn branch_made(&mut self, problem: Option<String>, cx: &mut Context<Self>) {
+        match problem {
+            None => self.branch_form = None,
+            Some(problem) => {
+                if let Some(form) = &self.branch_form {
+                    form.update(cx, |form, cx| form.failed(problem, cx));
+                }
+            }
+        }
         cx.notify();
     }
 

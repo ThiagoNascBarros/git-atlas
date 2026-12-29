@@ -1,0 +1,236 @@
+//! Going to another branch, and making, renaming and deleting them.
+
+use std::{collections::BTreeSet, path::PathBuf};
+
+use super::{
+    super::git::{Change, ChangeKind, GitError, Repository},
+    Engine, Entry, Runner,
+};
+
+/// Where to go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    Branch(String),
+    /// Its local branch, that is made when there is none.
+    Remote {
+        remote: String,
+        name: String,
+    },
+    /// Out of any branch.
+    Commit(String),
+}
+
+impl Place {
+    /// As the user reads it.
+    pub fn name(&self) -> String {
+        match self {
+            Self::Branch(name) => name.clone(),
+            Self::Remote { name, .. } => name.clone(),
+            Self::Commit(hash) => hash.get(..7).unwrap_or(hash).to_owned(),
+        }
+    }
+}
+
+/// What to do with the changes that no commit has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Carry {
+    /// Take them along. When one would be lost, go nowhere and tell which ones.
+    IfItFits,
+    /// Put them all away first.
+    PutAway,
+    /// Join them with what the other place has. There may be conflicts, and then they also stay in
+    /// the list of stashes.
+    Join,
+}
+
+/// The changes there are, and which of them are in the way.
+struct Changes {
+    /// The ones that Git knows.
+    known: Vec<PathBuf>,
+    new: Vec<PathBuf>,
+    in_the_way: Vec<PathBuf>,
+    /// Among those, the ones that Git does not know. It would write over them or stop halfway.
+    unknown_in_the_way: Vec<PathBuf>,
+}
+
+impl Changes {
+    /// `target` is the commit to go to. It is relative to what is checked out.
+    fn find(repository: &Repository, target: &str) -> Result<Self, GitError> {
+        let status = repository.status()?;
+        if status.operation.is_some() || !status.conflicts.is_empty() {
+            return Err(GitError::OperationLeft);
+        }
+        let paths = |changes: &[Change]| {
+            let paths = changes.iter().flat_map(|it| it.original.iter().chain([&it.path]));
+            paths.cloned().collect::<Vec<_>>()
+        };
+        let (new, changed): (Vec<_>, Vec<_>) =
+            status.changes.into_iter().partition(|change| change.kind == ChangeKind::Untracked);
+        let known: BTreeSet<_> = paths(&status.staged).into_iter().chain(paths(&changed)).collect();
+        let (mut differ, mut come) = (Vec::new(), Vec::new());
+        if repository.head()?.is_some() {
+            let compare = |filter| {
+                let (names, renames) = ("--name-only", "--no-renames");
+                repository.paths(["diff", names, renames, "-z", filter, "HEAD", target, "--"])
+            };
+            differ = compare("--diff-filter=MDT")?;
+            come = compare("--diff-filter=A")?;
+        }
+        let is_there = |file: &PathBuf| repository.root().join(file).symlink_metadata().is_ok();
+        // Also the ones that Git ignores: it would write over them without a word.
+        let unknown_in_the_way: Vec<_> =
+            come.iter().filter(|it| !known.contains(*it) && is_there(it)).cloned().collect();
+        let mut in_the_way: Vec<_> =
+            differ.into_iter().chain(come).filter(|it| known.contains(it)).collect();
+        in_the_way.extend(unknown_in_the_way.iter().cloned());
+        let known = known.into_iter().collect();
+        Ok(Self { known, new: paths(&new), in_the_way, unknown_in_the_way })
+    }
+}
+
+impl Engine {
+    /// Goes to another branch or commit.
+    pub fn switch(&self, place: &Place, carry: Carry) -> Result<Entry, GitError> {
+        let repository = self.repository();
+        let label = format!("Mudar para {}", place.name());
+        let (target, arguments): (_, Vec<String>) = match place {
+            Place::Remote { name, .. } if exists(repository, name) => {
+                return self.switch(&Place::Branch(name.clone()), carry);
+            }
+            Place::Branch(name) => (format!("refs/heads/{name}"), vec![name.clone()]),
+            Place::Remote { remote, name } => {
+                let (new, from) = ("-b".to_owned(), format!("{remote}/{name}"));
+                (format!("refs/remotes/{from}"), vec![new, name.clone(), "--track".into(), from])
+            }
+            Place::Commit(hash) => (hash.clone(), vec!["--detach".into(), hash.clone()]),
+        };
+        self.travel(label, &target, carry, &arguments)
+    }
+
+    /// Makes a branch at `from` or, without it, at what is checked out. Follows nothing on a server.
+    pub fn create_branch(
+        &self,
+        name: &str,
+        from: Option<&str>,
+        switch: bool,
+        carry: Carry,
+    ) -> Result<Entry, GitError> {
+        self.check_new(name)?;
+        let label = format!("Criar branch {name}");
+        match (from, switch) {
+            // Not a commit to go to, so nothing can be in the way.
+            (None, true) => self.perform_moving(label, &[], |runner| {
+                runner.run(["checkout", "-q", "-b", name]).map(|_| ())
+            }),
+            (Some(from), true) => {
+                let arguments = ["-b", name, "--no-track", from].map(str::to_owned);
+                self.travel(label, from, carry, &arguments)
+            }
+            (from, false) => self.perform(label, &[], |runner| {
+                let from = from.unwrap_or("HEAD");
+                runner.run(["branch", "--no-track", name, from]).map(|_| ())
+            }),
+        }
+    }
+
+    pub fn rename_branch(&self, name: &str, to: &str) -> Result<Entry, GitError> {
+        self.check_new(to)?;
+        self.perform(format!("Renomear {name} para {to}"), &[], |runner| {
+            runner.run(["branch", "-m", name, to]).map(|_| ())
+        })
+    }
+
+    /// Even when no other branch has its commits: going back brings it back.
+    pub fn delete_branch(&self, name: &str) -> Result<Entry, GitError> {
+        if self.repository().status()?.branch.as_deref() == Some(name) {
+            return Err(GitError::BranchInUse(name.to_owned()));
+        }
+        self.perform(format!("Excluir branch {name}"), &[], |runner| {
+            runner.run(["branch", "-q", "-D", name]).map(|_| ())
+        })
+    }
+
+    /// There is no way back from this one: it is not on this computer.
+    pub fn delete_remote_branch(&self, remote: &str, name: &str) -> Result<Entry, GitError> {
+        self.perform(format!("Excluir {name} de {remote}"), &[], |runner| {
+            let branch = format!("refs/heads/{name}");
+            runner.run(["push", "-q", "--delete", remote, &branch]).map(|_| ())
+        })
+    }
+
+    fn check_new(&self, name: &str) -> Result<(), GitError> {
+        if self.repository().run(["check-ref-format", "--branch", name]).is_err() {
+            return Err(GitError::BadBranchName(name.to_owned()));
+        }
+        match exists(self.repository(), name) {
+            true => Err(GitError::BranchExists(name.to_owned())),
+            false => Ok(()),
+        }
+    }
+
+    /// Runs `git checkout` with these arguments, which go to the commit `target`.
+    fn travel(
+        &self,
+        label: String,
+        target: &str,
+        carry: Carry,
+        arguments: &[String],
+    ) -> Result<Entry, GitError> {
+        let changes = Changes::find(self.repository(), target)?;
+        // Putting away does not take what is ignored, and joining cannot join two new files.
+        let blocks = match carry {
+            Carry::IfItFits => &changes.in_the_way,
+            Carry::PutAway => {
+                let is_ignored = |it: &&PathBuf| !changes.new.contains(it);
+                &changes.unknown_in_the_way.iter().filter(is_ignored).cloned().collect()
+            }
+            Carry::Join => &changes.unknown_in_the_way,
+        };
+        if !blocks.is_empty() {
+            return Err(GitError::ChangesInTheWay(blocks.clone()));
+        }
+        let checkout = |runner: &mut Runner<'_>| {
+            let arguments = arguments.iter().map(String::as_str);
+            runner.run(["checkout", "-q"].into_iter().chain(arguments).chain(["--"])).map(|_| ())
+        };
+        let message = format!("--message=Antes de {}", lowercase_first(&label));
+        match carry {
+            Carry::PutAway if !(changes.known.is_empty() && changes.new.is_empty()) => {
+                let files = [changes.known, changes.new].concat();
+                self.perform_moving(label, &files, |runner| {
+                    let push = ["stash", "push", "-q", "--include-untracked", &message];
+                    runner.run_with_patterns(push)?;
+                    checkout(runner)
+                })
+            }
+            Carry::Join if !changes.known.is_empty() => {
+                self.perform_moving(label, &changes.known, |runner| {
+                    runner.run_with_patterns(["stash", "push", "-q", &message])?;
+                    checkout(runner)?;
+                    // What was staged goes back to being staged, if it fits.
+                    if runner.run(["stash", "apply", "-q", "--index"]).is_err()
+                        && let Err(error) = runner.run(["stash", "apply", "-q"])
+                    {
+                        return match runner.repository().status()?.conflicts.is_empty() {
+                            true => Err(error),
+                            false => Ok(()),
+                        };
+                    }
+                    runner.run(["stash", "drop", "-q"]).map(|_| ())
+                })
+            }
+            _ => self.perform_moving(label, &[], checkout),
+        }
+    }
+}
+
+fn exists(repository: &Repository, name: &str) -> bool {
+    let name = format!("refs/heads/{name}");
+    repository.run(["show-ref", "--verify", "--quiet", &name]).is_ok()
+}
+
+fn lowercase_first(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().into_iter().flat_map(char::to_lowercase);
+    first.chain(letters).collect()
+}
