@@ -556,3 +556,28 @@ fn an_edit_never_loses_what_someone_else_wrote() {
     fs::write(bench.sandbox.path().join(".gitignore"), b"\xff").unwrap();
     assert!(matches!(bench.sandbox.repository.ignore_file(), Err(GitError::NotText(_))));
 }
+
+/// What was done and cannot even be looked at does not stay.
+#[test]
+fn goes_back_when_there_is_no_way_to_see_what_was_done() {
+    let bench = bench();
+    bench.sandbox.commit("a.txt", "um\n", "Um");
+    bench.sandbox.write("a.txt", "trabalho\n");
+    let before = bench.everything();
+    let path = bench.sandbox.path().join("a.txt");
+    let files = ["a.txt", "novo.txt"].map(PathBuf::from);
+    let result = bench.engine.perform("Estranho", &files, |runner| {
+        runner.run(["rm", "-q", "--cached", "a.txt"])?;
+        fs::remove_file(&path)?;
+        // Not a file that can be copied.
+        assert!(std::process::Command::new("mkfifo").arg(&path).status()?.success());
+        bench.sandbox.write("novo.txt", "novo\n");
+        Ok(())
+    });
+    assert_eq!(result.unwrap_err().code(), "not-a-file");
+    assert_eq!(bench.everything(), before);
+    assert_eq!(bench.sandbox.read("a.txt"), "trabalho\n");
+    assert!(!bench.sandbox.path().join("novo.txt").exists());
+    let entry = bench.engine.entries().unwrap().pop().unwrap();
+    assert!(!entry.can_undo && entry.error.is_some());
+}
