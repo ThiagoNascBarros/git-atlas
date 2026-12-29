@@ -81,6 +81,12 @@ impl Changes {
 
     /// `target` is the commit to join: what matters is what it changed since the two went apart.
     pub fn incoming(repository: &Repository, target: &str) -> Result<Self, GitError> {
+        if repository.head()?.is_none() {
+            // Everything comes.
+            let nothing = repository.run(["hash-object", "-t", "tree", "/dev/null"])?;
+            let nothing = String::from_utf8_lossy(&nothing).trim().to_owned();
+            return Self::between(repository, &[&nothing, target]);
+        }
         Self::between(repository, &[&format!("HEAD...{target}")])
     }
 
@@ -98,7 +104,7 @@ impl Changes {
             status.changes.into_iter().partition(|change| change.kind == ChangeKind::Untracked);
         let known: BTreeSet<_> = paths(&status.staged).into_iter().chain(paths(&changed)).collect();
         let (mut differ, mut come) = (Vec::new(), Vec::new());
-        if repository.head()?.is_some() {
+        if !places.contains(&"HEAD") || repository.head()?.is_some() {
             let compare = |filter| {
                 let (names, renames) = ("--name-only", "--no-renames");
                 let options = ["diff", names, renames, "-z", filter];

@@ -51,7 +51,9 @@ impl Repository {
         let output = self.run(["for-each-ref", format, &format!("refs/heads/{branch}")])?;
         let output = String::from_utf8_lossy(&output);
         let fields: Vec<_> = output.trim_end_matches('\n').split('\0').collect();
-        let [remote, name, reference, track] = fields[..] else { return Ok(None) };
+        let [remote, name, reference, track] = fields[..] else {
+            return self.following_before_commits(branch);
+        };
         let name = name.strip_prefix("refs/heads/").unwrap_or(name);
         // `.` is for the ones that follow another branch of here.
         if [remote, name, reference].contains(&"") || remote == "." {
@@ -59,6 +61,72 @@ impl Repository {
         }
         let [remote, name, reference] = [remote, name, reference].map(str::to_owned);
         Ok(Some(Following { remote, name, reference, is_gone: track == "[gone]" }))
+    }
+
+    /// The branch of a clone that came empty is only in the configuration.
+    fn following_before_commits(&self, branch: &str) -> Result<Option<Following>, GitError> {
+        if self.status()?.branch.as_deref() != Some(branch) {
+            return Ok(None);
+        }
+        let remote = self.setting(&format!("branch.{branch}.remote"));
+        let name = self.setting(&format!("branch.{branch}.merge"));
+        let (Some(remote), Some(name)) = (remote.filter(|it| it != "."), name) else {
+            return Ok(None);
+        };
+        let name = name.strip_prefix("refs/heads/").unwrap_or(&name).to_owned();
+        let upstream = format!("{branch}@{{upstream}}");
+        // It fails while the server has nothing.
+        let reference = self.run(["rev-parse", "--symbolic-full-name", &upstream, "--"]);
+        let reference = reference.ok().and_then(|it| {
+            let it = String::from_utf8_lossy(&it);
+            it.lines().next().filter(|it| it.starts_with("refs/")).map(str::to_owned)
+        });
+        let is_gone = reference.is_none();
+        let reference = reference.unwrap_or_else(|| format!("refs/remotes/{remote}/{name}"));
+        Ok(Some(Following { remote, name, reference, is_gone }))
+    }
+
+    /// Where Git was told to send the branch, when that is not where it comes from.
+    pub(crate) fn push_remote(&self, branch: &str) -> Option<String> {
+        let own = self.setting(&format!("branch.{branch}.pushRemote"));
+        own.or_else(|| self.setting("remote.pushDefault"))
+    }
+
+    /// Where the branch is sent, always with the same name. It may be another server than the one it
+    /// follows, such as a fork. `is_gone` also tells that it was never there.
+    pub fn destination(&self, branch: &str) -> Result<Following, GitError> {
+        let configured = self.push_remote(branch);
+        // A branch made from one of the server follows it, and what is sent must not go there.
+        let following = self.following(branch)?.filter(|it| {
+            it.name == branch && configured.as_ref().is_none_or(|remote| *remote == it.remote)
+        });
+        if let Some(following) = following {
+            return Ok(following);
+        }
+        let remote = configured.map_or_else(|| self.main_remote(), Ok)?;
+        // Git knows where the copy of it is, once told of the same place.
+        let default = format!("remote.pushDefault={remote}");
+        let head = format!("refs/heads/{branch}");
+        let output = self.run([
+            "-c",
+            "push.default=current",
+            "-c",
+            &default,
+            "for-each-ref",
+            "--format=%(push)",
+            &head,
+        ])?;
+        let reference = String::from_utf8_lossy(&output).trim().to_owned();
+        let is_there = !reference.is_empty()
+            && self.run(["rev-parse", "--verify", "--quiet", &reference]).is_ok();
+        let name = branch.to_owned();
+        Ok(Following { remote, name, reference, is_gone: !is_there })
+    }
+
+    fn setting(&self, name: &str) -> Option<String> {
+        let value = self.run(["config", "--get", name]).ok()?;
+        let value = String::from_utf8_lossy(&value).trim().to_owned();
+        Some(value).filter(|value| !value.is_empty())
     }
 
     /// How many commits only `one` has, and how many only `other` has.
@@ -73,10 +141,19 @@ impl Repository {
         }
     }
 
+    pub(crate) fn count(&self, revision: &str) -> Result<usize, GitError> {
+        let count = self.run(["rev-list", "--count", revision, "--"])?;
+        let count = String::from_utf8_lossy(&count).trim().to_owned();
+        count.parse().map_err(|_| GitError::Unexpected(count))
+    }
+
+    /// Of where it is sent.
     pub fn only_on_server(&self, branch: &str) -> Result<OnlyThere, GitError> {
-        let following = self.following(branch)?;
-        let following = following.ok_or_else(|| GitError::NoUpstream(branch.to_owned()))?;
-        let tip = self.run(["rev-parse", "--verify", &following.reference])?;
+        let there = self.destination(branch)?;
+        if there.is_gone {
+            return Err(GitError::NoUpstream(branch.to_owned()));
+        }
+        let tip = self.run(["rev-parse", "--verify", &there.reference])?;
         let tip = String::from_utf8_lossy(&tip).trim().to_owned();
         let range = format!("refs/heads/{branch}..{tip}");
         let output = self.run(["log", "-z", SHOWN, log::FORMAT, &range, "--"])?;
@@ -86,10 +163,7 @@ impl Repository {
 
     /// What the user configured in Git.
     pub fn pull_mode(&self, branch: &str) -> PullMode {
-        let value = |name: &str| {
-            let value = self.run(["config", "--get", name]).ok()?;
-            Some(String::from_utf8_lossy(&value).trim().to_lowercase())
-        };
+        let value = |name: &str| self.setting(name).map(|value| value.to_lowercase());
         if value("pull.ff").as_deref() == Some("only") {
             return PullMode::OnlyForward;
         }
@@ -100,13 +174,8 @@ impl Repository {
         }
     }
 
-    /// The server for a branch that follows none, as Git picks it.
-    pub(crate) fn main_remote(&self, branch: &str) -> Result<String, GitError> {
-        for name in [&format!("branch.{branch}.pushRemote"), "remote.pushDefault"] {
-            if let Ok(value) = self.run(["config", "--get", name]) {
-                return Ok(String::from_utf8_lossy(&value).trim().to_owned());
-            }
-        }
+    /// The server for a branch without one, as Git picks it.
+    fn main_remote(&self) -> Result<String, GitError> {
         let remotes = self.run(["remote"])?;
         let remotes = String::from_utf8_lossy(&remotes);
         let origin = remotes.lines().find(|name| *name == "origin");
