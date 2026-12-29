@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Switches to branches, remote branches, tags and commits, from the menu, with two clicks or with Enter. Changes in the
+  way are put away, taken along or left alone, as the user picks (Atlas-022)
+- Creates branches from the toolbar or from any place in the history, renames them and deletes them here and on the
+  remote, always with a way back (Atlas-022)
+- A menu with the right button on every branch, tag, stash and commit, and on the local changes (Atlas-022)
+- Says what is only in this computer, what is only on the remote and how far apart the two are, in the panel, in the
+  graph and in the status bar (Atlas-022)
+
 ## 0.3.0 - 2026-12-28
 
 - Engine for what changes a repository: one write at a time, a journal of the exact commands, errors with a stable
