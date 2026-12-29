@@ -166,6 +166,12 @@ fn both_sides_can_be_joined_with_a_merge() {
     assert_eq!(bench.sandbox.git(&["show", "-s", "--format=%P"]).split_whitespace().count(), 2);
     let message = bench.sandbox.git(&["show", "-s", "--format=%B"]);
     assert_eq!(message.trim(), "Merge remote-tracking branch 'origin/main'");
+    // Who wants the commits in the message gets each one once.
+    bench.engine.undo().unwrap().unwrap();
+    bench.sandbox.git(&["config", "merge.log", "true"]);
+    bench.engine.pull(&quiet(), "main", PullMode::Merge).unwrap();
+    let message = bench.sandbox.git(&["show", "-s", "--format=%B"]);
+    assert_eq!(message.matches("Bruno: b.txt").count(), 1, "{message}");
     assert_eq!(bench.sandbox.read("b.txt"), "um\n");
     assert_eq!(bench.sandbox.read("c.txt"), "alterado\n");
 }
