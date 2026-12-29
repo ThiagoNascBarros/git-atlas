@@ -245,3 +245,110 @@ fn deletes_a_branch_of_the_server() {
     assert!(references.local.iter().any(|it| it.name == "outra" && it.upstream_gone));
     bench.engine.delete_remote_branch(&Network::silent(), "origin", "outra").unwrap();
 }
+
+/// `main` has the file `p`, and `pasta` a folder in its place.
+fn file_and_folder() -> Bench {
+    let bench = bench();
+    let sandbox = &bench.sandbox;
+    sandbox.commit("p", "um\n", "Arquivo");
+    sandbox.git(&["switch", "-qc", "pasta"]);
+    sandbox.git(&["rm", "-q", "p"]);
+    sandbox.commit("p/q", "um\n", "Pasta");
+    sandbox.git(&["switch", "-q", "main"]);
+    bench
+}
+
+#[test]
+fn a_file_becomes_a_folder_and_comes_back() {
+    let bench = file_and_folder();
+    bench.goes_back_and_forth(|engine| {
+        engine.switch(&local("pasta"), Carry::IfItFits).unwrap();
+    });
+    assert_eq!(bench.sandbox.read("p/q"), "um\n");
+    bench.goes_back_and_forth(|engine| {
+        engine.switch(&local("main"), Carry::IfItFits).unwrap();
+    });
+    assert_eq!(bench.sandbox.read("p"), "um\n");
+}
+
+#[test]
+fn a_changed_file_where_a_folder_comes_is_put_away() {
+    let bench = file_and_folder();
+    bench.sandbox.write("p", "trabalho de horas\n");
+    let error = bench.engine.switch(&local("pasta"), Carry::IfItFits).unwrap_err();
+    assert_eq!(error.code(), "changes-in-the-way");
+    bench.goes_back_and_forth(|engine| {
+        engine.switch(&local("pasta"), Carry::PutAway).unwrap();
+    });
+    assert_eq!(bench.sandbox.read("p/q"), "um\n");
+    bench.engine.undo().unwrap();
+    assert_eq!(bench.sandbox.read("p"), "trabalho de horas\n");
+}
+
+#[test]
+fn a_new_file_where_a_folder_comes_is_put_away() {
+    let bench = file_and_folder();
+    bench.sandbox.git(&["rm", "-q", "p"]);
+    bench.sandbox.git(&["commit", "-qm", "Sem p"]);
+    bench.sandbox.write("p", "novo\n");
+    for carry in [Carry::IfItFits, Carry::Join] {
+        let error = bench.engine.switch(&local("pasta"), carry).unwrap_err();
+        let GitError::ChangesInTheWay(files) = &error else { panic!("{error}") };
+        assert_eq!(files, &[PathBuf::from("p")]);
+    }
+    bench.goes_back_and_forth(|engine| {
+        engine.switch(&local("pasta"), Carry::PutAway).unwrap();
+    });
+    bench.engine.undo().unwrap();
+    assert_eq!(bench.sandbox.read("p"), "novo\n");
+}
+
+#[test]
+fn new_files_in_a_folder_where_a_file_comes_are_put_away() {
+    let bench = file_and_folder();
+    bench.sandbox.git(&["switch", "-q", "pasta"]);
+    bench.sandbox.write("p/novo", "novo\n");
+    let error = bench.engine.switch(&local("main"), Carry::IfItFits).unwrap_err();
+    let GitError::ChangesInTheWay(files) = &error else { panic!("{error}") };
+    assert_eq!(files, &[PathBuf::from("p/novo")]);
+    bench.goes_back_and_forth(|engine| {
+        engine.switch(&local("main"), Carry::PutAway).unwrap();
+    });
+    assert_eq!(bench.sandbox.read("p"), "um\n");
+    bench.engine.undo().unwrap();
+    assert_eq!(bench.sandbox.read("p/novo"), "novo\n");
+    // What Git ignores stays out of the stash, so it would be lost.
+    bench.sandbox.write(".git/info/exclude", "novo\n");
+    let error = bench.engine.switch(&local("main"), Carry::PutAway).unwrap_err();
+    assert_eq!(error.code(), "changes-in-the-way");
+    assert_eq!(bench.sandbox.read("p/novo"), "novo\n");
+}
+
+#[test]
+fn going_back_sees_what_was_written_in_the_new_folder() {
+    let bench = file_and_folder();
+    bench.engine.switch(&local("pasta"), Carry::IfItFits).unwrap();
+    bench.sandbox.write("p/novo", "depois\n");
+    assert_eq!(bench.engine.undo().unwrap_err().code(), "changed-outside");
+    assert_eq!(bench.sandbox.read("p/novo"), "depois\n");
+    fs::remove_file(bench.sandbox.path().join("p/novo")).unwrap();
+    bench.engine.undo().unwrap().unwrap();
+    // And a file where the folder has to come back.
+    fs::remove_file(bench.sandbox.path().join("p")).unwrap();
+    bench.sandbox.git(&["rm", "-q", "--cached", "p"]);
+    bench.sandbox.git(&["commit", "-qm", "Sem p"]);
+    bench.engine.switch(&local("pasta"), Carry::IfItFits).unwrap();
+    bench.engine.undo().unwrap().unwrap();
+    bench.sandbox.write("p", "depois\n");
+    assert_eq!(bench.engine.redo().unwrap_err().code(), "changed-outside");
+    assert_eq!(bench.sandbox.read("p"), "depois\n");
+}
+
+#[test]
+fn a_repository_without_commits_only_changes_the_branch() {
+    let bench = bench();
+    let create = |name, switch| bench.engine.create_branch(name, None, switch, Carry::IfItFits);
+    assert_eq!(create("nova", false).unwrap_err().code(), "no-commits");
+    create("nova", true).unwrap();
+    assert_eq!(branch(&bench).as_deref(), Some("nova"));
+}

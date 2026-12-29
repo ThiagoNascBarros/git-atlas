@@ -2,10 +2,12 @@
 //! and configuration apply.
 
 mod askpass;
+mod compare;
 mod conflicts;
 mod credentials;
 mod diff;
 mod error;
+mod flow;
 mod following;
 mod graph;
 mod hunks;
@@ -31,11 +33,14 @@ mod watch;
 mod words;
 
 pub use askpass::{Askpass, Question, Reply, Request, SOCKET, ask};
+pub use compare::Comparison;
 pub(crate) use conflicts::Stage;
 pub use conflicts::{ConflictFile, ConflictKind, SideNames, Versions};
 pub use credentials::Keeper;
 pub use diff::{DiffSource, FileDiff, OnlyChange};
 pub use error::GitError;
+pub(crate) use flow::ReceiverState;
+pub use flow::{FinishPlan, Flow, FlowKind, FlowOrigin, Receiver};
 pub use following::{Following, OnlyThere, PullMode};
 pub use graph::{Edge, Graph, GraphRow};
 pub use hunks::{Block, LineAction, Lines, blocks};
