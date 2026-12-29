@@ -165,7 +165,7 @@ impl RepositorySession {
         let file = view.read(cx).file().clone();
         cx.subscribe_in(&file, window, Self::on_file_event).detach();
         let reflog = view.read(cx).reflog().clone();
-        cx.subscribe(&reflog, Self::on_reflog_event).detach();
+        cx.subscribe_in(&reflog, window, Self::on_reflog_event).detach();
         let search = view.read(cx).search().clone();
         cx.subscribe_in(&search, window, Self::on_search).detach();
         let mut this = Self {
