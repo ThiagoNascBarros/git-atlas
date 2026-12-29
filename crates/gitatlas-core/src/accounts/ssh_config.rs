@@ -1,12 +1,15 @@
 //! What GitAtlas writes in `~/.ssh/config`: one section for each account, between marks. The rest
 //! of the file belongs to the user and stays as it is.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::Place;
 
+/// How the section of any account starts.
+const START: &str = "# >>> GitAtlas:";
+
 fn start(place: &Place) -> String {
-    format!("# >>> GitAtlas: {}", place.host)
+    format!("{START} {}", place.host)
 }
 
 fn end(place: &Place) -> String {
@@ -43,29 +46,48 @@ pub(super) fn lines(place: &Place, key: &Path, home: &Path) -> Vec<String> {
     lines
 }
 
+/// The lines of the section that starts in the first of these. `None` when it is not one of this
+/// account, or lost its end: then there is no telling where it stops.
+fn section_in<'a>(lines: &'a [&'a str], place: &Place) -> Option<&'a [&'a str]> {
+    let (first, rest) = lines.split_first()?;
+    if first.trim() != start(place) {
+        return None;
+    }
+    let is_mark = |line: &&str| line.trim() == end(place) || line.trim().starts_with(START);
+    let last = rest.iter().position(is_mark)?;
+    (rest[last].trim() == end(place)).then(|| &rest[..last])
+}
+
 /// The file without the section of this account.
 pub(super) fn without(text: &str, place: &Place) -> String {
-    let (start, end) = (start(place), end(place));
-    // Without its end, there is no telling where it stops.
-    if !text.lines().any(|line| line.trim() == end) {
-        return text.to_owned();
-    }
-    let mut kept = String::new();
-    let mut is_inside = false;
-    let mut is_after = false;
-    for line in text.split_inclusive('\n') {
-        let said = line.trim();
-        if said == start {
-            is_inside = true;
-        } else if is_inside {
-            is_after = said == end;
-            is_inside = !is_after;
-        } else if !(is_after && said.is_empty()) {
-            is_after = false;
-            kept.push_str(line);
+    let lines: Vec<_> = text.split_inclusive('\n').collect();
+    let (mut kept, mut at) = (String::new(), 0);
+    while let Some(line) = lines.get(at) {
+        match section_in(&lines[at..], place) {
+            Some(section) => {
+                // With its marks, and the empty lines after it.
+                at += section.len() + 2;
+                at += lines[at..].iter().take_while(|line| line.trim().is_empty()).count();
+            }
+            None => {
+                kept.push_str(line);
+                at += 1;
+            }
         }
     }
     kept
+}
+
+/// The key that the section of this account gives to SSH.
+pub(super) fn key_in(text: &str, place: &Place, home: &Path) -> Option<PathBuf> {
+    let lines: Vec<_> = text.lines().collect();
+    let section = (0..lines.len()).find_map(|at| section_in(&lines[at..], place))?;
+    let key = section.iter().find_map(|line| line.trim().strip_prefix("IdentityFile "))?;
+    let key = key.trim().trim_matches('"');
+    Some(match key.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => key.into(),
+    })
 }
 
 /// The file with these lines as the section of this account. SSH uses the first value it finds, so
@@ -141,11 +163,28 @@ mod tests {
         assert_eq!(without(&without(&both, &hub), &lab), mine);
         assert!(without(&both, &hub).contains("Host gitlab.com"));
 
+        let key = |text: &str, place: &Place| key_in(text, place, Path::new("/casa"));
+        assert_eq!(key(&both, &lab), Some("/casa/.ssh/gitatlas_x".into()));
+        assert_eq!(key(&one, &lab), None);
+        let spaces = lines(&lab, Path::new("/minha casa/x"), Path::new("/casa"));
+        assert_eq!(key(&with("", &lab, &spaces), &lab), Some("/minha casa/x".into()));
+
         let alone = with("", &hub, &section(&hub));
         assert_eq!(without(&alone, &hub), "");
         // The user took the end mark out.
         let broken = one.replace("# <<<", "#");
         assert_eq!(without(&broken, &hub), broken);
+        assert_eq!(key_in(&broken, &hub, Path::new("/casa")), None);
+        // Connecting twice and leaving only touches the new section.
+        let old = "# >>> GitAtlas: github.com\nHost github.com\n  IdentityFile ~/.ssh/velha\n\n\
+                   Host trabalho\n  HostName x.com\n";
+        let once = with(old, &hub, &section(&hub));
+        assert!(once.ends_with(old), "{once}");
+        assert_eq!(with(&once, &hub, &section(&hub)), once);
+        assert_eq!(without(&once, &hub), old);
+        // Not even when another account comes after it.
+        let twice = with(&once, &lab, &section(&lab));
+        assert_eq!(without(&without(&twice, &hub), &lab), old);
         let no_line_break = with("Compression yes", &hub, &section(&hub));
         assert!(no_line_break.starts_with("Compression yes\n# >>> GitAtlas"));
     }

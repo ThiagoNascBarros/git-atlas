@@ -1,4 +1,7 @@
-use std::{io, path::PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
@@ -87,6 +90,14 @@ pub enum GitError {
     BadRemoteName(String),
     #[error("{0} já existe e não está vazia.")]
     FolderTaken(PathBuf),
+    #[error("Não foi possível criar a pasta {0}: {1}")]
+    FolderNotMade(PathBuf, String),
+    /// Every commit came. The folder stays.
+    #[error(
+        "O repositório foi clonado, mas faltou escrever arquivos. Corrija a causa e descarte as \
+         alterações para tentar de novo.\n{0}"
+    )]
+    FilesMissing(String),
     #[error("Cancelado.")]
     Cancelled,
     #[error("O servidor ficou muito tempo sem responder. Confira a conexão e tente de novo.")]
@@ -107,6 +118,8 @@ pub enum GitError {
          confirme com quem cuida do servidor antes de continuar."
     )]
     ServerChanged,
+    #[error("Ainda não há o que enviar. Faça o primeiro commit antes.")]
+    NothingToSend,
     #[error("Este repositório não tem nenhum remoto.")]
     NoRemote,
     #[error("\"{0}\" não acompanha nenhuma branch do servidor. Envie a branch para criar uma lá.")]
@@ -181,9 +194,31 @@ pub enum GitError {
     UnstagedLeft,
     #[error("{0} não tem mais conflitos.")]
     NoConflict(PathBuf),
+    /// The ones that failed among several.
+    #[error("{}", each_server(.0))]
+    Servers(Vec<(String, GitError)>),
     /// What Git said.
     #[error("{0}")]
     Failed(String),
+}
+
+/// Says only once a reason that is the same for several.
+fn each_server(failures: &[(String, GitError)]) -> String {
+    let mut reasons = Vec::<(String, Vec<&str>)>::new();
+    for (name, error) in failures {
+        let reason = error.to_string();
+        match reasons.iter_mut().find(|(it, _)| *it == reason) {
+            Some((_, names)) => names.push(name),
+            None => reasons.push((reason, vec![name])),
+        }
+    }
+    let lines = reasons.iter().map(|(reason, names)| match names.split_last() {
+        Some((last, others)) if !others.is_empty() => {
+            format!("{} e {last}: {reason}", others.join(", "))
+        }
+        _ => format!("{}: {reason}", names.concat()),
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 fn files_of(files: &[PathBuf]) -> String {
@@ -200,6 +235,30 @@ fn names(files: &[PathBuf]) -> String {
 }
 
 impl GitError {
+    pub(super) fn folder_not_made(folder: &Path, error: &io::Error) -> Self {
+        let reason = match error.kind() {
+            io::ErrorKind::NotADirectory | io::ErrorKind::AlreadyExists => {
+                "há um arquivo no caminho.".to_owned()
+            }
+            io::ErrorKind::PermissionDenied => {
+                "você não tem permissão para escrever ali.".to_owned()
+            }
+            io::ErrorKind::ReadOnlyFilesystem => "o disco só deixa ler.".to_owned(),
+            io::ErrorKind::StorageFull => "não há espaço no disco.".to_owned(),
+            _ => error.to_string(),
+        };
+        Self::FolderNotMade(folder.to_path_buf(), reason)
+    }
+
+    /// `failures` has the ones that did not work.
+    pub(crate) fn of_servers(mut failures: Vec<(String, Self)>) -> Result<(), Self> {
+        // The user stopped all of them.
+        if let Some(at) = failures.iter().position(|(_, error)| matches!(error, Self::Cancelled)) {
+            return Err(failures.swap_remove(at).1);
+        }
+        if failures.is_empty() { Ok(()) } else { Err(Self::Servers(failures)) }
+    }
+
     /// Never changes, for the journal and for who asks for help.
     pub fn code(&self) -> &'static str {
         match self {
@@ -234,6 +293,8 @@ impl GitError {
             Self::BadAddress => "bad-address",
             Self::RemoteExists(_) => "remote-exists",
             Self::BadRemoteName(_) => "bad-remote-name",
+            Self::FolderNotMade(..) => "folder-not-made",
+            Self::FilesMissing(_) => "files-missing",
             Self::FolderTaken(_) => "folder-taken",
             Self::Cancelled => "cancelled",
             Self::TimedOut => "timed-out",
@@ -243,6 +304,7 @@ impl GitError {
             Self::RepositoryMissing => "repository-missing",
             Self::ServerUnknown => "server-unknown",
             Self::ServerChanged => "server-changed",
+            Self::NothingToSend => "nothing-to-send",
             Self::NoRemote => "no-remote",
             Self::NoUpstream(_) => "no-upstream",
             Self::Diverged(_) => "diverged",
@@ -267,6 +329,10 @@ impl GitError {
             Self::EmptyStep => "empty-step",
             Self::UnstagedLeft => "unstaged-left",
             Self::NoConflict(_) => "no-conflict",
+            Self::Servers(failures) => match failures.first() {
+                Some((_, error)) => error.code(),
+                None => "git-failed",
+            },
             Self::Failed(_) => "git-failed",
         }
     }

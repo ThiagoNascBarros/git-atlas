@@ -85,7 +85,19 @@ impl Workspace {
             None => self.read_recents(cx),
             Some(index) => self.read_tab(index, window, cx),
         }
+        self.focus_history(window, cx);
         self.tabs_changed(cx);
+    }
+
+    /// The arrows go around the commits as soon as there is a repository, unless the user is
+    /// already somewhere else.
+    fn focus_history(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Tab { content: Content::Ready(session), .. }) = self.active_tab()
+            && self.focus_handle.is_focused(window)
+        {
+            let history = session.read(cx).view().read(cx).history().clone();
+            history.update(cx, |history, cx| history.focus(window, cx));
+        }
     }
 
     /// Reads the repository of a tab that is not ready yet.
@@ -110,6 +122,7 @@ impl Workspace {
                     Err(problem) => Content::Failed(problem.into()),
                 };
                 this.tabs[index].content = content;
+                this.focus_history(window, cx);
                 this.update_read_only(cx);
                 cx.notify();
             })

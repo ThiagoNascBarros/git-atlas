@@ -21,7 +21,9 @@ pub(super) struct AutoFetching {
     listening: Option<Task<()>>,
     /// The last one that failed.
     failed: Option<Timestamp>,
-    /// The server refused it. Going on could lock the account of the user.
+    /// The servers that refused it, with the reason. Going on could lock the account of the user.
+    refused: Vec<(String, GitError)>,
+    /// The only server there is did.
     is_refused: bool,
     /// Held while one of them runs.
     line: Arc<Mutex<()>>,
@@ -61,6 +63,7 @@ impl RepositorySession {
     /// The server took something from the user, so it may also take this.
     pub fn trust_server_again(&mut self, cx: &mut Context<Self>) {
         (self.auto_fetching.is_refused, self.auto_fetching.failed) = (false, None);
+        self.auto_fetching.refused.clear();
         self.view.update(cx, |view, cx| view.set_auto_fetch_problem(None, cx));
     }
 
@@ -75,6 +78,7 @@ impl RepositorySession {
         }
         let cancel = Cancel::default();
         let (engine, line) = (self.engine.clone(), auto.line.clone());
+        let except: Vec<_> = auto.refused.iter().map(|(name, _)| name.clone()).collect();
         let (sender, receiver) = async_channel::bounded(1);
         // Without anyone to ask, what needs another password fails.
         let askpass = self.asker.quiet_askpass();
@@ -85,7 +89,7 @@ impl RepositorySession {
                 network.askpass = askpass;
                 let done = {
                     let _line = line.lock().unwrap_or_else(PoisonError::into_inner);
-                    engine.fetch_quietly(&network, age)
+                    engine.fetch_quietly(&network, age, &except)
                 };
                 sender.try_send(done).ok();
             }
@@ -100,6 +104,16 @@ impl RepositorySession {
         }));
     }
 
+    /// The ones that stopped, and what else failed now.
+    fn told_of_refusals(&self, other: Option<GitError>) -> Option<String> {
+        let refused = self.auto_fetching.refused.iter();
+        let refused =
+            refused.map(|(name, error)| format!("A busca automática em {name} parou: {error}"));
+        let other = other.map(|error| format!("A última busca automática falhou: {error}"));
+        let lines: Vec<_> = refused.chain(other).collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
     fn auto_fetched(&mut self, done: Result<bool, GitError>, cx: &mut Context<Self>) {
         self.auto_fetching.running = None;
         let problem = match done {
@@ -107,7 +121,16 @@ impl RepositorySession {
             Ok(true) => {
                 self.auto_fetching.failed = None;
                 self.refresh(Changed::everything(), cx).detach();
-                None
+                self.told_of_refusals(None)
+            }
+            // The others went on, and may have brought something.
+            Err(GitError::Servers(failures)) => {
+                let (refused, others): (Vec<_>, Vec<_>) =
+                    failures.into_iter().partition(|(_, error)| is_refusal(error));
+                self.auto_fetching.failed = (!others.is_empty()).then(Timestamp::now);
+                self.auto_fetching.refused.extend(refused);
+                self.refresh(Changed::everything(), cx).detach();
+                self.told_of_refusals((!others.is_empty()).then_some(GitError::Servers(others)))
             }
             Err(error) => {
                 self.auto_fetching.failed = Some(Timestamp::now());

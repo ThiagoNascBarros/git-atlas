@@ -4,7 +4,10 @@ use std::thread;
 
 use gitatlas_core::vcs::{
     engine::{Engine, Pulled, Sent},
-    git::{Askpass, Cancel, Changed, GitError, Network, OnlyThere, Progress, PullMode, Repository},
+    git::{
+        Askpass, Cancel, Changed, GitError, Network, OnlyThere, Progress, PullMode, Repository,
+        without_password,
+    },
 };
 use gpui_kit::{App, AppContext as _, Context, Task};
 
@@ -120,7 +123,7 @@ impl Online {
                 sent => Outcome::Sent(sent?),
             },
             Self::PullAndPush(branch) => {
-                let pulled = engine.pull(network, branch, mode(branch))?;
+                let pulled = engine.pull_before_push(network, branch, mode(branch))?;
                 let stopped = pulled.entry.as_ref().is_some_and(|entry| entry.notice.is_some());
                 match pulled.conflicts > 0 || stopped {
                     true => Outcome::Pulled(pulled),
@@ -136,11 +139,11 @@ impl Online {
 
 /// Brings what the server has that made it refuse.
 fn look_at_server(engine: &Engine, network: &Network, branch: &str) -> Result<Outcome, GitError> {
-    let following = engine.repository().following(branch)?.ok_or(GitError::PushRejected)?;
-    engine.fetch_from(network, &following.remote)?;
+    let remote = engine.repository().destination(branch)?.remote;
+    engine.fetch_from(network, &remote)?;
     match engine.repository().only_on_server(branch)?.count {
         0 => Err(GitError::PushRejected),
-        commits => Ok(Outcome::Rejected { remote: following.remote, commits }),
+        commits => Ok(Outcome::Rejected { remote: without_password(&remote), commits }),
     }
 }
 

@@ -280,8 +280,14 @@ impl RepositorySession {
         cx.spawn(async move |this, cx| {
             let done = done.await;
             this.update(cx, |this, cx| {
-                if let Err(error) = done {
-                    report(&error, cx);
+                match done {
+                    Err(error) => report(&error, cx),
+                    Ok(entry) => {
+                        let notice = entry.and_then(|entry| entry.notice);
+                        notice.into_iter().for_each(|it| {
+                            cx.emit(SessionEvent::Attention(it.into()));
+                        });
+                    }
                 }
                 this.refresh(Changed::everything(), cx).detach();
             })

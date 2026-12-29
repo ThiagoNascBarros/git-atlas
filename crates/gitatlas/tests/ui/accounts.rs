@@ -18,7 +18,8 @@ use crate::common::Ui;
 
 /// Asks like OpenSSH and answers like Bitbucket, to who has the key.
 const BITBUCKET: &str = r#"home="$(cd "$(dirname "$0")/.." && pwd -P)"
-[ "$4" = git@ssh.bitbucket.org ] || exit 255
+for last; do :; done
+[ "$last" = git@ssh.bitbucket.org ] || exit 255
 trust=$("$SSH_ASKPASS" "The authenticity of host 'ssh.bitbucket.org (10.0.0.1)' can't be established.
 ED25519 key fingerprint is SHA256:ybgmFkzwOSotHTHLJgHO0QN8L0xErw6vd0VhFA9m3SM.
 Are you sure you want to continue connecting (yes/no/[fingerprint])? ")
@@ -95,6 +96,8 @@ fn an_account_is_connected_with_a_protected_key() {
     ui.shot("contas-conectado");
     ui.click("Concluir");
     assert!(ui.shows("Conectada como ana"));
+    // The last step was the test.
+    assert!(ui.shows("O Bitbucket reconheceu você"));
 
     let mut ui = ui.reopen();
     open_accounts(&mut ui);
@@ -134,12 +137,13 @@ fn a_key_that_is_not_accepted_can_be_tried_again() {
     ui.click("Já colei");
     ui.wait_until("recusar", |ui| ui.shows(REFUSED));
     ui.shot("contas-recusada");
-    assert!(config(&ui).contains("IdentityFile ~/.ssh/id_ed25519"));
-    // Leaving takes back what was not finished.
+    // Only a key that gets in goes to the configuration.
+    assert_eq!(config(&ui), mine);
     ui.click("Voltar para as contas");
     let home = ui.dirs.home.clone();
     let read = || fs::read_to_string(home.join(".ssh/config")).unwrap();
-    ui.wait_until("voltar como era", |_| read() == mine);
+    ui.settle();
+    assert_eq!(read(), mine);
     assert!(!home.join(".gitconfig").exists());
 
     enter(&mut ui, "no GitHub");
@@ -163,9 +167,11 @@ fn a_key_that_is_not_accepted_can_be_tried_again() {
     ui.wait_until("pedir a chave na página", |ui| ui.shows("Já colei"));
     ui.click("Já colei");
     ui.wait_until("recusar", |ui| ui.shows(REFUSED));
-    assert!(read().contains("gitatlas_github"));
-    ui.press("escape");
-    ui.wait_until("voltar para a de antes", |_| read().contains("~/.ssh/id_ed25519"));
+    assert!(read().contains("~/.ssh/id_ed25519"));
+    // Closing the window in the middle changes nothing.
+    let before = read();
+    let mut ui = ui.reopen();
+    assert_eq!(read(), before);
 
     // The key of the user is not ours to delete.
     open_accounts(&mut ui);

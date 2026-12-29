@@ -13,6 +13,7 @@ mod operation;
 mod remote;
 mod remotes;
 mod runner;
+mod settings;
 mod stash;
 mod state;
 mod tags;
@@ -29,7 +30,7 @@ use jiff::Timestamp;
 
 use self::{
     copies::{Copies, remove_empty_folders},
-    journal::Journal,
+    journal::{Journal, close_to_others},
     state::State,
 };
 use super::git::{
@@ -170,10 +171,26 @@ impl Engine {
 
     /// Runs what talks to a server. Others may write meanwhile, and there is nothing to undo.
     fn online(&self, network: &Network, label: &str, arguments: &[&str]) -> Result<(), GitError> {
+        self.online_with(network, label, &[arguments], |results| results.into_iter().collect())
+    }
+
+    /// The same for several commands. A failure does not stop the others, and `join` makes one
+    /// result of all of them.
+    fn online_with(
+        &self,
+        network: &Network,
+        label: &str,
+        each: &[&[&str]],
+        join: impl FnOnce(Vec<Result<(), GitError>>) -> Result<(), GitError>,
+    ) -> Result<(), GitError> {
         self.check_can_write()?;
-        let mut git = self.repository.command();
-        git.args(arguments);
-        let result = network.run(&git);
+        let run = |arguments: &&[&str]| {
+            let mut git = self.repository.command();
+            git.args(*arguments);
+            (Command::from(&git), network.run(&git))
+        };
+        let (commands, results): (Vec<_>, Vec<_>) = each.iter().map(run).unzip();
+        let result = join(results);
         let error = result.as_ref().err().map(Failure::from);
         self.alone(|journal, copies| {
             let entry = Entry {
@@ -181,7 +198,7 @@ impl Engine {
                 time: Timestamp::now(),
                 kind: EntryKind::Do,
                 label: label.to_owned(),
-                commands: vec![Command::from(&git)],
+                commands,
                 can_undo: false,
                 since: None,
                 notice: None,
@@ -250,10 +267,10 @@ impl Engine {
                     Direction::Forward => EntryKind::Redo(target.id),
                 },
                 label: target.label.clone(),
+                notice: runner.take_notice(),
                 commands: runner.into_commands(),
                 can_undo: false,
                 since: None,
-                notice: None,
                 error: result.as_ref().err().map(Failure::from),
                 before: from.clone(),
                 after: to.clone(),
@@ -277,6 +294,7 @@ impl Engine {
         let mut journal = self.journal.lock().unwrap_or_else(PoisonError::into_inner);
         self.check_can_write()?;
         fs::create_dir_all(&self.folder)?;
+        close_to_others(&self.folder, &fs::metadata(&self.folder)?);
         let lock = File::create(self.folder.join("lock"))?;
         // Some network folders have no locks. The one of this process still holds.
         lock.lock().ok();

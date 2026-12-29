@@ -186,7 +186,9 @@ pub(crate) fn explain(said: &[String]) -> GitError {
     let text = said.join("\n");
     let has = |part: &str| text.contains(part);
     let any = |parts: &[&str]| parts.iter().any(|part| text.contains(part));
-    if has("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+    if has("Clone succeeded, but checkout failed") {
+        GitError::FilesMissing(answer(said))
+    } else if has("REMOTE HOST IDENTIFICATION HAS CHANGED") {
         GitError::ServerChanged
     } else if has("Host key verification failed") {
         GitError::ServerUnknown
@@ -230,13 +232,23 @@ pub(crate) fn explain(said: &[String]) -> GitError {
     }
 }
 
-/// Without what Git suggests to type, that is not for who is in a window.
+/// Without what Git suggests to type, that is not for who is in a window, nor how the sending went.
 fn answer(said: &[String]) -> String {
     let lines = said.iter().map(|line| line.trim_start_matches("remote: ").trim_end());
     let is_useful = |line: &&str| {
-        !["hint:", "To ", "Cloning into", "error: failed to push"]
-            .iter()
-            .any(|it| line.starts_with(it))
+        let others = [
+            "hint:",
+            "To ",
+            "Cloning into",
+            "error: failed to push",
+            "Delta compression",
+            "done.",
+            "warning: Clone succeeded",
+            "You can inspect what was checked out",
+            "and retry with ",
+        ];
+        !others.iter().any(|it| line.starts_with(it))
+            && !(line.starts_with("Total ") && line.contains(" (delta "))
             && !line.is_empty()
     };
     lines.filter(is_useful).collect::<Vec<_>>().join("\n")
@@ -275,7 +287,13 @@ mod tests {
         ] {
             assert_eq!(code(said), expected, "{said}");
         }
-        let said = ["hint: tente", "remote: A regra é esta.", "fatal: outra coisa"];
+        let said = [
+            "Delta compression using up to 4 threads",
+            "Total 2 (delta 0), reused 0 (delta 0), pack-reused 0",
+            "hint: tente",
+            "remote: A regra é esta.",
+            "fatal: outra coisa",
+        ];
         let said: Vec<_> = said.iter().map(|it| (*it).to_owned()).collect();
         assert_eq!(explain(&said).to_string(), "A regra é esta.\nfatal: outra coisa");
     }

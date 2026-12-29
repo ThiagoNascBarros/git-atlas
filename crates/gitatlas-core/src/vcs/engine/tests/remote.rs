@@ -79,7 +79,7 @@ fn a_fetch_brings_news_and_is_not_something_to_undo() {
     assert!(bench.sandbox.repository.last_fetch().is_some());
     let (label, line) = journal(&bench).pop().unwrap();
     assert_eq!(label, "Buscar");
-    assert!(line.ends_with(" fetch --progress --all"), "{line}");
+    assert!(line.ends_with(" fetch --progress origin"), "{line}");
     assert_eq!(bench.engine.undo().unwrap().unwrap().label, "Preparar a.txt");
 }
 
@@ -164,6 +164,8 @@ fn both_sides_can_be_joined_with_a_merge() {
         engine.pull(&quiet(), "main", PullMode::Merge).unwrap();
     });
     assert_eq!(bench.sandbox.git(&["show", "-s", "--format=%P"]).split_whitespace().count(), 2);
+    let message = bench.sandbox.git(&["show", "-s", "--format=%B"]);
+    assert_eq!(message.trim(), "Merge remote-tracking branch 'origin/main'");
     assert_eq!(bench.sandbox.read("b.txt"), "um\n");
     assert_eq!(bench.sandbox.read("c.txt"), "alterado\n");
 }
@@ -382,11 +384,11 @@ fn a_quiet_fetch_only_goes_when_it_is_time_and_leaves_no_trace_in_the_journal() 
     let minutes = |minutes: u64| std::time::Duration::from_secs(60 * minutes);
     let entries = bench.engine.entries().unwrap().len();
     bruno_sends(&bruno, "b.txt", "um\n");
-    assert!(bench.engine.fetch_quietly(&quiet(), minutes(5)).unwrap());
+    assert!(bench.engine.fetch_quietly(&quiet(), minutes(5), &[]).unwrap());
     assert_eq!(bench.sandbox.repository.status().unwrap().behind, 1);
     bruno_sends(&bruno, "c.txt", "um\n");
-    assert!(!bench.engine.fetch_quietly(&quiet(), minutes(5)).unwrap());
-    assert!(bench.engine.fetch_quietly(&quiet(), minutes(0)).unwrap());
+    assert!(!bench.engine.fetch_quietly(&quiet(), minutes(5), &[]).unwrap());
+    assert!(bench.engine.fetch_quietly(&quiet(), minutes(0), &[]).unwrap());
     assert_eq!(bench.sandbox.repository.status().unwrap().behind, 2);
     assert_eq!(bench.engine.entries().unwrap().len(), entries);
 }
@@ -394,7 +396,23 @@ fn a_quiet_fetch_only_goes_when_it_is_time_and_leaves_no_trace_in_the_journal() 
 #[test]
 fn a_quiet_fetch_without_a_server_does_nothing() {
     let bench = bench();
-    assert!(!bench.engine.fetch_quietly(&quiet(), std::time::Duration::ZERO).unwrap());
+    assert!(!bench.engine.fetch_quietly(&quiet(), std::time::Duration::ZERO, &[]).unwrap());
+}
+
+#[test]
+fn a_quiet_fetch_goes_on_after_a_failure_and_leaves_out_who_refused() {
+    let (bench, bruno, _server) = together();
+    bench.sandbox.git(&["remote", "add", "casa", "/nao/existe"]);
+    bruno_sends(&bruno, "b.txt", "um\n");
+    let zero = std::time::Duration::ZERO;
+    let error = bench.engine.fetch_quietly(&quiet(), zero, &[]).unwrap_err();
+    let GitError::Servers(failures) = error else { panic!("{error}") };
+    let failures: Vec<_> = failures.iter().map(|(name, why)| (name.as_str(), why.code())).collect();
+    assert_eq!(failures, [("casa", "repository-missing")]);
+    assert_eq!(bench.sandbox.repository.status().unwrap().behind, 1);
+    let casa = "casa".to_owned();
+    assert!(bench.engine.fetch_quietly(&quiet(), zero, std::slice::from_ref(&casa)).unwrap());
+    assert!(!bench.engine.fetch_quietly(&quiet(), zero, &[casa, "origin".into()]).unwrap());
 }
 
 #[test]
@@ -404,4 +422,115 @@ fn a_fetch_that_failed_does_not_count() {
     bench.sandbox.git(&["remote", "add", "outro", "/nao/existe"]);
     bench.engine.fetch(&quiet()).unwrap_err();
     assert_eq!(bench.sandbox.repository.last_fetch(), None);
+}
+
+/// The same, with a fork of Ana, where Git sends what she does.
+fn with_fork(key: &str) -> (Bench, Sandbox, [tempfile::TempDir; 2]) {
+    let (bench, bruno, server) = together();
+    let fork = tempfile::tempdir().unwrap();
+    let folder = fork.path().to_str().unwrap();
+    bench.sandbox.git(&["init", "-q", "--bare", "--initial-branch=main", folder]);
+    bench.sandbox.git(&["remote", "add", "fork", folder]);
+    bench.sandbox.git(&["config", key, "fork"]);
+    (bench, bruno, [server, fork])
+}
+
+fn upstream(bench: &Bench, branch: &str) -> Option<String> {
+    let references = bench.sandbox.repository.references().unwrap();
+    references.local.into_iter().find(|it| it.name == branch).unwrap().upstream
+}
+
+#[test]
+fn sends_to_the_fork_that_git_would_send_to() {
+    for key in ["remote.pushDefault", "branch.main.pushRemote"] {
+        let (bench, _bruno, _servers) = with_fork(key);
+        bench.sandbox.commit("c.txt", "um\n", "Meu");
+        let sent = bench.engine.push(&quiet(), "main", None).unwrap();
+        assert_eq!((sent.remote.as_str(), sent.is_new, sent.had_all), ("fork", true, false));
+        assert_eq!(subjects(&bench.sandbox, "fork/main"), ["Meu", "Um"], "{key}");
+        bench.engine.fetch(&quiet()).unwrap();
+        assert_eq!(subjects(&bench.sandbox, "origin/main"), ["Um"], "{key}");
+        // It is still from the project that it receives.
+        assert_eq!(upstream(&bench, "main").as_deref(), Some("origin/main"));
+        let sent = bench.engine.push(&quiet(), "main", None).unwrap();
+        assert!(!sent.is_new && sent.had_all);
+    }
+    let (bench, _bruno, _servers) = with_fork("remote.pushDefault");
+    bench.sandbox.git(&["switch", "-q", "-c", "x"]);
+    bench.engine.push(&quiet(), "x", None).unwrap();
+    assert_eq!(upstream(&bench, "x").as_deref(), Some("fork/x"));
+    bench.sandbox.git(&["switch", "-q", "-c", "y", "--track", "origin/main"]);
+    bench.engine.push(&quiet(), "y", None).unwrap();
+    assert_eq!(upstream(&bench, "y").as_deref(), Some("origin/main"));
+}
+
+#[test]
+fn a_fork_that_refuses_is_the_one_that_is_looked_at() {
+    let (bench, _bruno, [_server, fork]) = with_fork("remote.pushDefault");
+    bench.engine.push(&quiet(), "main", None).unwrap();
+    let carla = Sandbox::colleague(fork.path());
+    bruno_sends(&carla, "b.txt", "um\n");
+    bench.sandbox.commit("c.txt", "um\n", "Meu");
+    let error = bench.engine.push(&quiet(), "main", None).unwrap_err();
+    assert_eq!(error.code(), "push-rejected");
+    let there = bench.sandbox.repository.destination("main").unwrap();
+    assert_eq!((there.remote.as_str(), there.is_gone), ("fork", false));
+    bench.engine.fetch_from(&quiet(), &there.remote).unwrap();
+    let lost = bench.sandbox.repository.only_on_server("main").unwrap();
+    assert_eq!((lost.count, lost.commits[0].subject.as_str()), (1, "Bruno: b.txt"));
+
+    let pulled = bench.engine.pull_before_push(&quiet(), "main", PullMode::Merge).unwrap();
+    assert_eq!(pulled.received, [("main".to_owned(), 1)]);
+    bench.engine.undo().unwrap().unwrap();
+    bench.engine.push(&quiet(), "main", Some(&lost.tip)).unwrap();
+    assert_eq!(subjects(&bench.sandbox, "fork/main"), ["Meu", "Um"]);
+}
+
+/// A copy of a server that had nothing, and what Bruno sent there after it.
+fn before_the_first_commit() -> (Bench, Sandbox, tempfile::TempDir) {
+    let bench = bench();
+    let server = tempfile::tempdir().unwrap();
+    let folder = server.path().to_str().unwrap();
+    bench.sandbox.git(&["init", "-q", "--bare", "--initial-branch=main", folder]);
+    bench.sandbox.git(&["remote", "add", "origin", folder]);
+    bench.sandbox.git(&["config", "branch.main.remote", "origin"]);
+    bench.sandbox.git(&["config", "branch.main.merge", "refs/heads/main"]);
+    let bruno = Sandbox::new();
+    bruno.git(&["remote", "add", "origin", folder]);
+    bruno_sends(&bruno, "b.txt", "um\n");
+    (bench, bruno, server)
+}
+
+#[test]
+fn the_first_commits_can_come_from_the_server() {
+    let (bench, _bruno, _server) = before_the_first_commit();
+    let error = bench.engine.push(&quiet(), "main", None).unwrap_err();
+    assert_eq!(error.code(), "nothing-to-send");
+    bench.engine.fetch(&quiet()).unwrap();
+    bench.sandbox.write("meu.txt", "meu\n");
+    bench.stage(&["meu.txt"]).unwrap();
+    bench.goes_back_and_forth(|engine| {
+        let pulled = engine.pull(&quiet(), "main", PullMode::Rebase).unwrap();
+        assert_eq!(pulled.received, [("main".to_owned(), 1)]);
+    });
+    assert_eq!(bench.sandbox.read("b.txt"), "um\n");
+    let status = bench.sandbox.repository.status().unwrap();
+    assert_eq!((status.has_commits, status.staged.len()), (true, 1));
+
+    let (bench, _bruno, _server) = before_the_first_commit();
+    let pulled = bench.engine.pull_all(&quiet(), PullMode::Merge).unwrap();
+    assert_eq!(pulled.received, [("main".to_owned(), 1)]);
+}
+
+#[test]
+fn the_first_commits_do_not_write_over_files() {
+    let (bench, _bruno, _server) = before_the_first_commit();
+    bench.sandbox.write("b.txt", "meu\n");
+    for _ in 0..2 {
+        let error = bench.engine.pull(&quiet(), "main", PullMode::Merge).unwrap_err();
+        assert_eq!(error.code(), "changes-in-the-way");
+        assert_eq!(bench.sandbox.read("b.txt"), "meu\n");
+        // And also when Git was told about it.
+        bench.stage(&["b.txt"]).unwrap();
+    }
 }
