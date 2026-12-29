@@ -1,4 +1,4 @@
-use std::ffi::OsStr;
+use std::{ffi::OsStr, path::Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -163,6 +163,18 @@ impl<'a> Runner<'a> {
             .env("GIT_AUTHOR_NAME", &author.name)
             .env("GIT_AUTHOR_EMAIL", &author.email)
             .env("GIT_AUTHOR_DATE", &author.date);
+        self.start(command, arguments, Some(input))
+    }
+
+    /// Runs with another index, to make a tree without touching the one of the user.
+    pub(super) fn run_in_index<S: AsRef<OsStr>>(
+        &mut self,
+        index: &Path,
+        arguments: impl IntoIterator<Item = S>,
+        input: &[u8],
+    ) -> Result<Vec<u8>, GitError> {
+        let mut command = self.repository.command();
+        command.env("GIT_INDEX_FILE", index);
         self.start(command, arguments, Some(input))
     }
 

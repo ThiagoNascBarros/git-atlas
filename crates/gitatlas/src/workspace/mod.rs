@@ -6,6 +6,7 @@ mod merge;
 mod notice;
 mod photos;
 mod rebase;
+mod remake;
 mod saver;
 mod session;
 mod settings;

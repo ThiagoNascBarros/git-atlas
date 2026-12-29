@@ -10,6 +10,7 @@ mod journal;
 mod merge;
 mod operation;
 mod rebase;
+mod remake;
 mod rewrite;
 mod runner;
 mod stash;
@@ -39,6 +40,7 @@ pub use self::{
     journal::{Entry, EntryKind, Failure},
     merge::{Joining, MergeWay},
     rebase::{Step, StepAction},
+    remake::Part,
     runner::{Command, Runner},
     state::Direction,
 };

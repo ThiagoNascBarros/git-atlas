@@ -111,7 +111,7 @@ impl Repository {
         self.rebase_draft(first.parents.first().ok_or(GitError::FirstCommit)?)
     }
 
-    fn commit_at(&self, revision: &str) -> Result<Commit, GitError> {
+    pub(super) fn commit_at(&self, revision: &str) -> Result<Commit, GitError> {
         let mut commits = self.commits(&["--max-count=1", revision])?;
         commits.pop().ok_or_else(|| GitError::Unexpected(revision.to_owned()))
     }

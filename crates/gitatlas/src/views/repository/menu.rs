@@ -74,6 +74,12 @@ pub enum Request {
     /// Arrange this commit and the ones after it, where they are.
     ArrangeFrom(String),
     Rename(String),
+    /// Write the message of this commit again.
+    Reword(String),
+    /// Make a single commit of these. The newest comes first.
+    JoinCommits(Vec<String>),
+    /// Choose what goes to each of the two commits that this one becomes.
+    Split(String),
     Delete(String),
     DeleteRemote {
         remote: String,
@@ -135,6 +141,8 @@ pub enum Shortcut {
     Delete,
     Copy,
     Arrange,
+    /// Several commits in one.
+    Join,
 }
 
 impl Shortcut {
@@ -146,6 +154,7 @@ impl Shortcut {
             Self::Delete => Box::new(actions::Delete),
             Self::Copy => Box::new(actions::Copy),
             Self::Arrange => Box::new(actions::Arrange),
+            Self::Join => Box::new(actions::Join),
         }
     }
 }
@@ -315,6 +324,13 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
                 let does = Does::Open(Some("Os commits depois deste"), ways);
                 item_that(AppIcon::History, "Voltar a branch até aqui", does)
             });
+            let again = around.current.as_ref().map(|_| {
+                let reword = Request::Reword(hash.clone());
+                let reword = item(AppIcon::Edit, "Editar mensagem", reword).on(Shortcut::Rename);
+                let split = Request::Split(hash.clone());
+                vec![reword, item(AppIcon::SplitHorizontal, "Dividir commit", split)]
+            });
+            let again = again.unwrap_or_default();
             let revert = around
                 .current
                 .as_ref()
@@ -325,6 +341,7 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
                     create("Criar branch aqui", hash.clone(), format!("commit {short}")),
                 ],
                 apply.into_iter().chain(revert).chain(back).collect(),
+                again,
                 rebase(hash.clone(), format!("commit {short}"))
                     .into_iter()
                     .chain(arrange(
@@ -340,13 +357,17 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             let on_branch = around.current.as_ref().map(|branch| {
                 let apply = format!("Aplicar {number} em {branch}");
                 let revert = format!("Reverter {number} commits");
-                vec![
+                let join = format!("Juntar {number} commits");
+                let joins = Request::JoinCommits(hashes.clone());
+                let join = item(AppIcon::SubtractMultiple, join, joins).on(Shortcut::Join);
+                let others = vec![
                     item(AppIcon::Paste, apply, Request::Apply(hashes.clone())),
                     item(AppIcon::Undo, revert, Request::Revert(hashes.clone())),
-                ]
+                ];
+                [vec![join], others]
             });
             let copy = copy("Copiar hashes", &hashes.join("\n"), "Hashes copiados");
-            vec![on_branch.unwrap_or_default(), vec![copy]]
+            on_branch.into_iter().flatten().chain([vec![copy]]).collect()
         }
         Target::Stash(hash) => {
             let of = |action: StashAction| {
@@ -479,7 +500,7 @@ pub fn with_shortcuts<V: 'static, E: InteractiveElement>(
             })))*
         };
     }
-    listen!(element, Switch, CreateBranch, Rename, Delete, Copy, Arrange)
+    listen!(element, Switch, CreateBranch, Rename, Delete, Copy, Arrange, Join)
 }
 
 #[cfg(test)]
@@ -512,6 +533,19 @@ mod tests {
         // Out of a branch, there is nowhere to join it.
         let nowhere = items(&branch(false), &Around::default());
         assert!(nowhere.iter().flatten().all(|item| !item.label.starts_with("Mesclar")));
+    }
+
+    #[test]
+    fn commits_are_made_again_only_in_a_branch() {
+        let commit = labels(&Target::Commit("a1".into()), false);
+        assert!(commit.contains(&"Editar mensagem, Dividir commit".to_owned()));
+        let several = Target::Commits(vec!["b2".into(), "a1".into()]);
+        assert_eq!(labels(&several, false)[0], "Juntar 2 commits");
+        for target in [several, Target::Commit("a1".into())] {
+            let items = items(&target, &Around::default());
+            let again = ["Juntar 2 commits", "Editar mensagem", "Dividir commit"];
+            assert!(items.iter().flatten().all(|item| !again.contains(&item.label.as_str())));
+        }
     }
 
     #[test]

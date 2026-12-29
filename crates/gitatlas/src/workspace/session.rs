@@ -7,6 +7,7 @@ mod halfway;
 mod merge;
 mod operations;
 mod rebase;
+mod remake;
 mod tools;
 
 use std::{

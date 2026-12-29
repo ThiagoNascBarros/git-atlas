@@ -76,6 +76,7 @@ app_icons! {
     SplitHorizontal => "split-horizontal",
     SplitVertical => "split-vertical",
     Subtract => "subtract",
+    SubtractMultiple => "subtract-square-multiple",
     Sun => "weather-sunny",
     Tag => "tag",
     Undo => "arrow-undo",

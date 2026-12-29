@@ -71,7 +71,7 @@ impl RepositorySession {
     pub fn show_arrange(&mut self, draft: RebaseDraft, onto: String, cx: &mut Context<Self>) {
         let arrange = cx.new(|cx| ArrangeView::new(draft, onto, cx));
         cx.subscribe(&arrange, Self::on_arrange_event).detach();
-        self.view.update(cx, |it, cx| it.show_arrange(Some(arrange), cx));
+        self.view.update(cx, |it, cx| it.show_over(Some(arrange.into()), cx));
     }
 
     fn on_arrange_event(
@@ -81,7 +81,7 @@ impl RepositorySession {
         cx: &mut Context<Self>,
     ) {
         let ArrangeEvent::Rebase { steps, number } = event.clone() else {
-            return self.view.update(cx, |it, cx| it.show_arrange(None, cx));
+            return self.view.update(cx, |it, cx| it.show_over(None, cx));
         };
         let view = arrange.read(cx);
         let (base, onto) = (view.base().hash.clone(), view.onto().to_owned());
@@ -91,7 +91,7 @@ impl RepositorySession {
             move |engine| engine.rebase_steps(&base, &onto, &tip, &steps),
             move |this, done, cx| match done {
                 Ok(entry) => {
-                    this.view.update(cx, |it, cx| it.show_arrange(None, cx));
+                    this.view.update(cx, |it, cx| it.show_over(None, cx));
                     this.stepped(text, entry, cx);
                 }
                 Err(error) => {

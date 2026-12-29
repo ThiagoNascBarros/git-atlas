@@ -21,6 +21,7 @@ mod merge;
 mod rebase;
 mod references;
 mod refresh;
+mod remake;
 mod search;
 mod settings;
 mod stage;

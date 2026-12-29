@@ -9,6 +9,7 @@ mod conflicts;
 mod merge;
 mod operation;
 mod rebase;
+mod remake;
 
 struct Bench {
     sandbox: Sandbox,

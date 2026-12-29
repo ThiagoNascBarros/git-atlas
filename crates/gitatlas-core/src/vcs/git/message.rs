@@ -62,6 +62,10 @@ impl Message {
         (self, trailers)
     }
 
+    pub fn text(&self) -> String {
+        self.with_coauthors(&[])
+    }
+
     pub fn is_empty(&self) -> bool {
         self.title.is_empty() && self.body.is_empty()
     }

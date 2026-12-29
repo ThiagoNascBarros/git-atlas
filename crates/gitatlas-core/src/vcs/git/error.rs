@@ -97,6 +97,13 @@ pub enum GitError {
     BranchMoved,
     #[error("O commit mais antigo não tem outro abaixo dele para se juntar.")]
     NothingToJoin,
+    #[error("Só dá para juntar commits seguidos, um logo depois do outro.")]
+    NotTogether,
+    #[error("Um commit de merge não pode ser dividido.")]
+    MergeCommit,
+    /// Dividing a commit left one of the two with nothing.
+    #[error("Os dois commits precisam ter alguma alteração. Marque uma parte para o primeiro.")]
+    EmptyPart,
     #[error("A mensagem do commit não pode ficar sem título.")]
     NoTitle,
     #[error("{0} não tem mais conflitos.")]
@@ -166,6 +173,9 @@ impl GitError {
             Self::FirstCommit => "first-commit",
             Self::BranchMoved => "branch-moved",
             Self::NothingToJoin => "nothing-to-join",
+            Self::NotTogether => "not-together",
+            Self::MergeCommit => "merge-commit",
+            Self::EmptyPart => "empty-part",
             Self::NoTitle => "no-title",
             Self::NoConflict(_) => "no-conflict",
             Self::NotLines(_) => "not-lines",

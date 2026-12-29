@@ -64,6 +64,9 @@ impl Workspace {
                 Self::arrange(session, ArrangeAt::From(commit), window, cx);
             }
             Request::Rename(name) => Self::ask_rename(&session, name, window, cx),
+            Request::Reword(commit) => Self::ask_message(session, vec![commit], window, cx),
+            Request::JoinCommits(commits) => Self::ask_message(session, commits, window, cx),
+            Request::Split(commit) => Self::ask_split(session, commit, window, cx),
             Request::Delete(name) => Self::ask_delete(session, name, window, cx),
             Request::DeleteRemote { remote, name } => {
                 Self::ask_delete_remote(session, remote, name, window, cx);

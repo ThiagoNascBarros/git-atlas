@@ -8,6 +8,7 @@ pub mod forms;
 pub mod ignore_form;
 pub mod journal;
 pub mod merge_form;
+pub mod message_form;
 pub mod motion;
 pub mod rebase_form;
 pub mod repository;

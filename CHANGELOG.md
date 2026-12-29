@@ -27,6 +27,9 @@
   the keyboard, with a preview of the result beside them (Atlas-037)
 - Solves conflicts and compares files in other programs: the one in `merge.tool` and `diff.tool` of Git, Meld, KDiff3,
   VS Code, Olaria or a command of the user, chosen in the settings (Atlas-038)
+- Writes the message of an old commit again, joins commits that come one after the other and divides a commit in two, by
+  file or by part of a file. The files in the folder and the local changes stay as they are, and each one is undone in a
+  single go (Atlas-039)
 - Messages show up at the bottom of the window, away from the buttons (Atlas-035)
 - Joins a branch with another from its menu: says which files will have conflicts before anything changes, and makes a
   merge commit, a single commit or only moves forward (Atlas-023)
