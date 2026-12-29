@@ -85,10 +85,10 @@ impl Sandbox {
     }
 }
 
-/// Writes a program for the shell.
+/// Writes a program for the shell, that only its owner reads and runs.
 pub fn script(path: &Path, text: &str) {
     fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 /// A new key to sign with, that is gone with the test.
