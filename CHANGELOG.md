@@ -9,6 +9,9 @@
 - A menu with the right button on every branch, tag, stash and commit, and on the local changes (Atlas-022)
 - Says what is only in this computer, what is only on the remote and how far apart the two are, in the panel, in the
   graph and in the status bar (Atlas-022)
+- Solves conflicts with the two sides, the base and the result on screen: by block, by line or writing. What was solved
+  in part is kept for later without touching the repository, and files deleted on one side or that are not text are a
+  choice of the whole file (Atlas-034)
 
 ## 0.3.0 - 2026-12-28
 

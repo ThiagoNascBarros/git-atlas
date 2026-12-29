@@ -220,6 +220,8 @@ impl Workspace {
                     session.update(cx, |it, cx| it.create_branch(name, from, switch, cx));
                 }
             }
+            // For the session.
+            RepositoryEvent::Resolve | RepositoryEvent::LeaveConflicts => {}
         }
     }
 

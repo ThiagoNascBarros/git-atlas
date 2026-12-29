@@ -168,6 +168,17 @@ fn lines_are_picked_one_by_one() {
 }
 
 #[test]
+fn a_conflict_accepted_as_it_was_stays_accepted() {
+    let mut solved = merge();
+    let [first, second] = conflicts(&solved)[..] else { panic!() };
+    solved.toggle_by_hand(first);
+    let mut resumed = merge();
+    resumed.resume(&solved.marked_text("main", "base", "outra"));
+    assert!(resumed.regions()[first].by_hand);
+    assert!(resumed.regions()[second].is_pending());
+}
+
+#[test]
 fn picked_lines_are_known_again() {
     let mut solved = merge();
     let [first, second] = conflicts(&solved)[..] else { panic!() };

@@ -1,6 +1,7 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
 mod branches;
+mod conflicts;
 mod operations;
 
 use std::{
@@ -23,8 +24,10 @@ use gitatlas_core::{
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, Window};
 
 pub use self::branches::Trip;
+use self::conflicts::Drafts;
 use crate::views::repository::{
-    RepositoryView, SideTab,
+    RepositoryEvent, RepositoryView, SideTab,
+    conflicts::ConflictsView,
     details::{DetailsEvent, DetailsView},
     diff::{DiffContent, DiffPanelEvent, DiffView},
     files::{FilesView, SectionKind},
@@ -62,6 +65,9 @@ pub struct RepositorySession {
     history: Entity<HistoryView>,
     details: Entity<DetailsView>,
     diff: Entity<DiffView>,
+    conflicts: Entity<ConflictsView>,
+    /// What was solved in part, to be kept as it is made.
+    drafts: Drafts,
     search: Entity<SearchView>,
     /// How many times it looked at the repository, and which of them is on screen: a slow look must
     /// not land over a newer one.
@@ -78,6 +84,8 @@ pub struct RepositorySession {
     reading: Task<()>,
     reading_details: Task<()>,
     reading_diff: Task<()>,
+    reading_conflict: Task<()>,
+    reading_notes: Task<()>,
     reading_ways_back: Task<()>,
     /// Dropping it stops the search.
     searching: Task<()>,
@@ -168,15 +176,27 @@ impl RepositorySession {
         cx.subscribe(&commit_box, Self::on_commit_event).detach();
         let diff = view.read(cx).diff().clone();
         cx.subscribe(&diff, Self::on_diff_event).detach();
+        let conflicts = view.read(cx).conflicts().clone();
+        cx.subscribe(&conflicts, Self::on_conflicts_event).detach();
+        cx.subscribe(&view, |this, _, event, cx| match event {
+            RepositoryEvent::Resolve => this.resolve(cx),
+            RepositoryEvent::LeaveConflicts => this.leave_conflicts(cx),
+            // For who has the window.
+            _ => {}
+        })
+        .detach();
         let search = view.read(cx).search().clone();
         cx.subscribe_in(&search, window, Self::on_search).detach();
+        let engine = Arc::new(engine);
         let mut this = Self {
-            engine: Arc::new(engine),
+            drafts: Drafts::new(engine.clone(), cx),
+            engine,
             repository,
             view,
             history,
             details,
             diff,
+            conflicts,
             search,
             looks: 0,
             shown_status: 0,
@@ -188,6 +208,8 @@ impl RepositorySession {
             reading: Task::ready(()),
             reading_details: Task::ready(()),
             reading_diff: Task::ready(()),
+            reading_conflict: Task::ready(()),
+            reading_notes: Task::ready(()),
             reading_ways_back: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,
@@ -482,10 +504,15 @@ impl RepositorySession {
     fn show_news(&mut self, look: usize, news: News, cx: &mut Context<Self>) {
         if let Some(status) = news.status.filter(|_| look > self.shown_status) {
             self.shown_status = look;
-            if status != *self.view.read(cx).status() {
+            let shown = self.view.read(cx).status();
+            if status != *shown {
+                if status.operation != shown.operation {
+                    self.conflicts.update(cx, |it, _| it.forget_notes());
+                }
                 self.view.update(cx, |view, cx| view.set_status(status, cx));
             }
             self.refresh_diff(cx);
+            self.refresh_conflicts(cx);
         }
         let list = self.view.read(cx).references().clone();
         if let Some((state, references)) = news.references.filter(|_| look > self.shown_references)

@@ -7,6 +7,7 @@ mod blocks;
 mod branches;
 mod commit;
 mod common;
+mod conflicts;
 mod details;
 mod diff;
 mod discard;

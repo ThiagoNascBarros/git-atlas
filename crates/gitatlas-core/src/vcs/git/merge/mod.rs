@@ -74,6 +74,16 @@ impl Region {
         }
     }
 
+    /// Whether this side is not as the base there.
+    pub fn changed_by(&self, side: MergeSide) -> bool {
+        match self.kind {
+            RegionKind::Same => false,
+            RegionKind::Current => side == MergeSide::Current,
+            RegionKind::Incoming => side == MergeSide::Incoming,
+            RegionKind::Both | RegionKind::Conflict => true,
+        }
+    }
+
     pub fn picked(&self, side: MergeSide) -> Picked {
         match self.picks.iter().find(|pick| pick.side == side) {
             None => Picked::Nothing,
@@ -466,13 +476,16 @@ impl Merge {
     /// Goes on from a file that may be partly solved already. A file whose markers are not around
     /// these conflicts says nothing, and the merge starts over.
     pub fn resume(&mut self, text: &str) {
-        if let Some(text) = self.without_markers(text) {
-            self.set_text(&text);
+        let Some((text, marked)) = self.without_markers(text) else { return };
+        self.set_text(&text);
+        // One without markers was accepted, even if it is as it was in the base.
+        for (index, region) in self.regions.iter_mut().enumerate() {
+            region.by_hand |= region.is_pending() && !marked.contains(&index);
         }
     }
 
-    /// The text with each marked conflict as the result shows one that waits.
-    fn without_markers(&self, text: &str) -> Option<String> {
+    /// The text with each marked conflict as the result shows one that waits, and which they are.
+    fn without_markers(&self, text: &str) -> Option<(String, BTreeSet<usize>)> {
         #[derive(PartialEq)]
         enum Part {
             Outside,
@@ -483,6 +496,7 @@ impl Merge {
         let mut part = Part::Outside;
         let (mut ours, mut theirs, mut found) = (Vec::new(), Vec::new(), Vec::new());
         let mut conflicts = self.conflicts();
+        let mut marked = BTreeSet::new();
         for line in text.split('\n') {
             match part {
                 Part::Outside if line.starts_with("<<<<<<< ") => part = Part::Current,
@@ -492,11 +506,12 @@ impl Merge {
                 Part::Current => ours.push(line),
                 Part::Base => {}
                 Part::Incoming if line.starts_with(">>>>>>> ") => {
-                    let (_, region) = conflicts.find(|(_, region)| {
+                    let (index, region) = conflicts.find(|(_, region)| {
                         self.current[region.current.clone()] == ours[..]
                             && self.incoming[region.incoming.clone()] == theirs[..]
                     })?;
                     found.extend(self.base[region.base.clone()].iter().map(String::as_str));
+                    marked.insert(index);
                     ours.clear();
                     theirs.clear();
                     part = Part::Outside;
@@ -504,6 +519,6 @@ impl Merge {
                 Part::Incoming => theirs.push(line),
             }
         }
-        (part == Part::Outside).then(|| found.join("\n"))
+        (part == Part::Outside).then(|| (found.join("\n"), marked))
     }
 }
