@@ -39,6 +39,8 @@
   configured or as the user picks (Atlas-030)
 - When the server refuses a branch, offers to pull first or to force it, after showing the commits that would leave the
   server and only while nobody sent anything newer (Atlas-030)
+- Enter in the message of a stash puts the changes away also with "Reduzir movimento" on. Before, it only closed the
+  window (Atlas-030)
 
 ## 0.3.0 - 2026-12-28
 

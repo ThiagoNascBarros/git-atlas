@@ -112,6 +112,8 @@ impl Ui {
             .unwrap();
         let mut ui =
             Self { cx, window: window.into(), workspace: workspace.unwrap(), dirs, shots, dir };
+        // It goes by the clock of the computer: a click would land where a message was, on its way in.
+        ui.with(|_, cx| cx.set_reduce_motion(true));
         ui.settle();
         ui
     }

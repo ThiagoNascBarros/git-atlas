@@ -264,6 +264,8 @@ impl Workspace {
             if is_first.replace(false) {
                 form.update(cx, |form, cx| form.focus(window, cx));
             }
+            // Enter is for the form. Without motion, the dialog would leave before the form tells.
+            let dialog = dialog.on_ok(|_, _, _| false);
             dialog.w(ui_px(440., cx)).title("Guardar alterações para depois").child(form.clone())
         });
     }
