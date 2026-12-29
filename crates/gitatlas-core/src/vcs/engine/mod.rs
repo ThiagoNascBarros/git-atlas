@@ -2,6 +2,7 @@
 //! the exact commands and with what it takes to go back.
 
 mod branches;
+mod conflicts;
 mod copies;
 mod ignore;
 mod journal;

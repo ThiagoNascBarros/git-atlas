@@ -4,6 +4,7 @@ use super::*;
 use crate::vcs::git::testing::Sandbox;
 
 mod branches;
+mod conflicts;
 
 struct Bench {
     sandbox: Sandbox,

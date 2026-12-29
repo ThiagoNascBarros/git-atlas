@@ -67,6 +67,8 @@ pub enum GitError {
         "Há uma operação pela metade neste repositório. Termine ou cancele antes de continuar."
     )]
     OperationLeft,
+    #[error("{0} não tem mais conflitos.")]
+    NoConflict(PathBuf),
     /// What Git said.
     #[error("{0}")]
     Failed(String),
@@ -113,6 +115,7 @@ impl GitError {
             Self::BadBranchName(_) => "bad-branch-name",
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
+            Self::NoConflict(_) => "no-conflict",
             Self::Failed(_) => "git-failed",
         }
     }
