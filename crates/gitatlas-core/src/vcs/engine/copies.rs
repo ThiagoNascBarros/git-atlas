@@ -107,8 +107,12 @@ impl Copies {
     /// Leaves the file as in the copy, or without it when there is none.
     pub fn put(&self, copy: Option<&Copy>, path: &Path, root: &Path) -> Result<(), GitError> {
         let Some(copy) = copy else {
+            use io::ErrorKind::{IsADirectory, NotADirectory, NotFound};
             match fs::remove_file(path) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+                // The folder leaves with the last file that is in it.
+                Err(error) if !matches!(error.kind(), NotFound | NotADirectory | IsADirectory) => {
+                    return Err(error.into());
+                }
                 _ => {}
             }
             remove_empty_folders(path, root);

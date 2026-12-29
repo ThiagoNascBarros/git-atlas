@@ -60,6 +60,7 @@ impl Engine {
         if merge.way == MergeWay::OnlyForward && own > 0 {
             return Err(GitError::CannotForward(merge.into.clone()));
         }
+        repository.check_related(&into, &from)?;
         let status = repository.status()?;
         let is_here = status.branch.as_deref() == Some(&merge.into);
         if merge.way == MergeWay::OnlyForward && !is_here {
