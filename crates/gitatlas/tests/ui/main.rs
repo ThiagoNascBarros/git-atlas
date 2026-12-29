@@ -26,6 +26,7 @@ mod signing;
 mod stage;
 mod start;
 mod stash;
+mod submodules;
 mod tabs;
 mod templates;
 mod undo;

@@ -11,11 +11,13 @@ mod remote;
 mod runner;
 mod stash;
 mod state;
+mod submodules;
 #[cfg(test)]
 mod tests;
 mod worktrees;
 
 use std::{
+    ffi::OsStr,
     fs::{self, File},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock, PoisonError},
@@ -40,6 +42,7 @@ pub use self::{
     remote::{Pulled, Sent},
     runner::{Command, Runner},
     state::Direction,
+    submodules::NewSubmodule,
     worktrees::NewWorktree,
 };
 
@@ -133,7 +136,12 @@ impl Engine {
     }
 
     /// Runs what talks to a server. Others may write meanwhile, and there is nothing to undo.
-    fn online(&self, network: &Network, label: &str, arguments: &[&str]) -> Result<(), GitError> {
+    fn online(
+        &self,
+        network: &Network,
+        label: &str,
+        arguments: &[impl AsRef<OsStr>],
+    ) -> Result<(), GitError> {
         self.check_can_write()?;
         let mut git = self.repository.command();
         git.args(arguments);
@@ -294,6 +302,10 @@ impl Engine {
                 }
                 _ => known.push(change.path.clone()),
             }
+        }
+        let root = self.repository().root();
+        if let Some(inner) = known.iter().find(|path| root.join(path).join(".git").exists()) {
+            return Err(GitError::SubmoduleStays(inner.clone()));
         }
         let files = [known.as_slice(), &new].concat();
         let paths: Vec<_> = changes.iter().map(|change| change.path.clone()).collect();

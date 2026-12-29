@@ -13,6 +13,13 @@ pub fn count(number: usize, one: &str, many: &str) -> String {
     }
 }
 
+/// How far something is from where it should be, as in `3 à frente, 1 atrás`.
+pub fn apart(ahead: usize, behind: usize) -> String {
+    let part = |number: usize, side| (number > 0).then(|| format!("{number} {side}"));
+    let parts = [part(ahead, "à frente"), part(behind, "atrás")];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
 /// `12 bytes`, `3,4 MB`.
 pub fn size(bytes: u64) -> String {
     if bytes < 1000 {

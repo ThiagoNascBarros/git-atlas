@@ -17,6 +17,7 @@ pub mod seen;
 mod server;
 mod side;
 mod status_bar;
+pub mod submodule;
 mod toolbar;
 mod tools;
 
@@ -50,6 +51,7 @@ use self::{
     search::SearchView,
     seen::Seen,
     server::Server,
+    submodule::{SubmoduleEvent, SubmoduleView},
 };
 pub use self::{
     server::{Work, WorkKind, server_of},
@@ -138,6 +140,7 @@ pub struct RepositoryView {
     files: Entity<FilesView>,
     commit_box: Entity<CommitBox>,
     details: Entity<DetailsView>,
+    submodule: Entity<SubmoduleView>,
     /// There is only a panel for it while a file is open.
     diff: Entity<DiffView>,
     shows_diff: bool,
@@ -193,7 +196,7 @@ impl RepositoryView {
             ReferencesEvent::Ask(request) => {
                 cx.emit(RepositoryEvent::Ask(request.clone()));
             }
-            ReferencesEvent::GoTo(_) => {}
+            ReferencesEvent::GoTo(_) | ReferencesEvent::Submodule(_) => {}
         })
         .detach();
         let history = cx.new(HistoryView::new);
@@ -224,6 +227,11 @@ impl RepositoryView {
             }
         })
         .detach();
+        let submodule = cx.new(|_| SubmoduleView::default());
+        cx.subscribe(&submodule, |_, _, SubmoduleEvent(request), cx| {
+            cx.emit(RepositoryEvent::Ask(request.clone()));
+        })
+        .detach();
         let mut this = Self {
             name,
             status: Status::default(),
@@ -235,6 +243,7 @@ impl RepositoryView {
             files,
             commit_box,
             details,
+            submodule,
             diff,
             shows_diff: false,
             file,
@@ -296,6 +305,10 @@ impl RepositoryView {
         &self.details
     }
 
+    pub fn submodule(&self) -> &Entity<SubmoduleView> {
+        &self.submodule
+    }
+
     pub fn search(&self) -> &Entity<SearchView> {
         &self.search
     }
@@ -345,6 +358,7 @@ impl RepositoryView {
         self.diff.update(cx, |diff, cx| diff.set_read_only(version.is_some(), cx));
         self.details.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         self.references.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
+        self.submodule.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         self.reflog.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         self.history.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         cx.notify();

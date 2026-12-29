@@ -37,6 +37,15 @@ impl Sandbox {
         sandbox
     }
 
+    /// Its submodules may come from the disk, that Git does not allow by itself.
+    pub fn with_local_submodules(mut self) -> Self {
+        let git = Git::new(Self::LOCAL_GIT);
+        self.repository = Repository::find(&git, self.dir.path()).unwrap().unwrap();
+        self
+    }
+
+    pub const LOCAL_GIT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testing/git-local");
+
     pub fn path(&self) -> &Path {
         self.dir.path()
     }

@@ -17,6 +17,9 @@
 - Works in more than one folder of the same repository: lists the worktrees with their branch and how many files changed,
   makes one for a branch that exists or for a new one, opens it in a tab and, before removing it, shows what would be
   lost. Nothing moves or deletes a branch that another folder has open (Atlas-042)
+- Submodules in the panel, with how far each one is from the commit that the project uses and which commits make the
+  difference. Adds, starts, updates and removes them, opens them in a tab, and never leaves behind changes or commits
+  that nothing else has without asking (Atlas-043)
 - Switches to branches, remote branches, tags and commits, from the menu, with two clicks or with Enter. Changes in the
   way are put away, taken along or left alone, as the user picks (Atlas-022)
 - Creates branches from the toolbar or from any place in the history, renames them and deletes them here and on the

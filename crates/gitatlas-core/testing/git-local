@@ -1,0 +1,3 @@
+#!/bin/sh
+# Git as the tests need it: since 2.38, submodules only come from the disk when someone allows it.
+exec git -c protocol.file.allow=always "$@"

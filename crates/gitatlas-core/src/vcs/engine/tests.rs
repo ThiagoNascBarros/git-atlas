@@ -8,6 +8,7 @@ mod branches;
 mod hooks;
 mod remote;
 mod signing;
+mod submodules;
 mod worktrees;
 
 struct Bench {

@@ -4,11 +4,14 @@ use std::collections::BTreeSet;
 
 use gitatlas_core::{
     config::{ClosedGroups, STASHES, TAGS},
-    vcs::git::{LocalBranch, References, Stash, Worktree},
+    vcs::git::{LocalBranch, References, Stash, Submodule, Worktree},
 };
 
 use super::super::{menu::Target, seen::Seen};
-use crate::{assets::AppIcon, text::count};
+use crate::{
+    assets::AppIcon,
+    text::{apart, count},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
@@ -16,6 +19,7 @@ pub enum Group {
     /// One for each server. They open and close together.
     Remote,
     Worktrees,
+    Submodules,
     Tags,
     Stashes,
 }
@@ -26,6 +30,7 @@ impl Group {
             Self::Local => "Locais",
             Self::Remote => "Remotos",
             Self::Worktrees => "Worktrees",
+            Self::Submodules => "Submódulos",
             Self::Tags => "Tags",
             Self::Stashes => "Stashes",
         }
@@ -36,6 +41,7 @@ impl Group {
             Self::Local => AppIcon::Desktop,
             Self::Remote => AppIcon::Globe,
             Self::Worktrees => AppIcon::FolderOpen,
+            Self::Submodules => AppIcon::Box,
             Self::Tags => AppIcon::Tag,
             Self::Stashes => AppIcon::Archive,
         }
@@ -45,10 +51,18 @@ impl Group {
     /// one, and folders are not in the graph.
     pub fn reference(self, name: &str) -> Option<String> {
         match self {
-            Self::Local | Self::Worktrees => None,
+            Self::Local | Self::Worktrees | Self::Submodules => None,
             Self::Remote => Some(format!("refs/remotes/{name}/")),
             Self::Tags => Some(TAGS.into()),
             Self::Stashes => Some(STASHES.into()),
+        }
+    }
+
+    /// What the menu of its title is about.
+    pub fn target(self, name: &str) -> Option<Target> {
+        match self {
+            Self::Submodules => Some(Target::Submodules),
+            _ => self.reference(name).map(Target::Group),
         }
     }
 
@@ -57,6 +71,7 @@ impl Group {
             Self::Local => closed.local,
             Self::Remote => closed.remote,
             Self::Worktrees => closed.worktrees,
+            Self::Submodules => closed.submodules,
             Self::Tags => closed.tags,
             Self::Stashes => closed.stashes,
         }
@@ -67,6 +82,7 @@ impl Group {
             Self::Local => &mut closed.local,
             Self::Remote => &mut closed.remote,
             Self::Worktrees => &mut closed.worktrees,
+            Self::Submodules => &mut closed.submodules,
             Self::Tags => &mut closed.tags,
             Self::Stashes => &mut closed.stashes,
         };
@@ -86,6 +102,10 @@ pub enum Sign {
         behind: usize,
     },
     Note(&'static str),
+    /// A submodule at the commit that the project uses.
+    InPlace,
+    /// One at another commit, with how many it has and lacks, if it knows.
+    Moved(Option<(usize, usize)>),
 }
 
 impl Sign {
@@ -113,12 +133,18 @@ impl Sign {
             Self::None => None,
             Self::Same => Some("igual ao remoto".into()),
             Self::Note(note) => Some(note.into()),
+            Self::InPlace => Some("no commit do projeto".into()),
+            Self::Moved(distance) => Some(moved(distance)),
             Self::Apart { ahead, behind } => {
                 let parts = [part(ahead, "enviar"), part(behind, "puxar")];
                 Some(parts.into_iter().flatten().collect::<Vec<_>>().join(", "))
             }
         }
     }
+}
+
+pub fn moved(distance: Option<(usize, usize)>) -> String {
+    distance.map_or_else(|| "outro commit".into(), |(ahead, behind)| apart(ahead, behind))
 }
 
 /// A branch, a folder, a tag or a stash, as the panel shows it.
@@ -255,7 +281,7 @@ fn remote(references: &References, remote: &str) -> Vec<Item> {
 }
 
 /// The folder of the repository on screen, and the others.
-fn folders(worktrees: &[Worktree]) -> Vec<Item> {
+fn worktrees(worktrees: &[Worktree]) -> Vec<Item> {
     let item = |it: &Worktree| {
         let target = Target::Worktree {
             path: it.path.clone(),
@@ -281,6 +307,30 @@ fn folders(worktrees: &[Worktree]) -> Vec<Item> {
     worktrees.iter().map(item).collect()
 }
 
+fn inner(submodules: &[Submodule]) -> Vec<Item> {
+    let item = |it: &Submodule| {
+        let target = Target::Submodule {
+            path: it.path.clone(),
+            url: it.url.clone(),
+            is_started: it.folder.is_some(),
+            can_update: !it.is_same() && !it.is_conflicted,
+        };
+        Item {
+            sign: match () {
+                () if it.is_conflicted => Sign::Note("em conflito"),
+                () if it.is_same() => Sign::InPlace,
+                () if it.folder.is_none() => Sign::Note("não iniciado"),
+                () => Sign::Moved(it.apart),
+            },
+            note: it.url.clone(),
+            changed: it.changed,
+            // Its commits are not in this graph.
+            ..Item::new(it.path.to_string_lossy(), "", target)
+        }
+    };
+    submodules.iter().map(item).collect()
+}
+
 fn tags(references: &References) -> Vec<Item> {
     let item = |name: &String, hash: &String| {
         let target = Target::Tag { name: name.clone(), hash: hash.clone() };
@@ -297,8 +347,17 @@ fn stashes(references: &References) -> Vec<Item> {
     references.stashes.iter().map(item).collect()
 }
 
+/// What is in folders of its own.
+#[derive(Debug, Default)]
+pub struct Folders {
+    /// Every folder of the repository, with this one.
+    pub worktrees: Vec<Worktree>,
+    /// Other repositories inside this one.
+    pub submodules: Vec<Submodule>,
+}
+
 /// The groups in order, each with its title.
-fn groups(references: &References, worktrees: &[Worktree]) -> Vec<(Group, String, Vec<Item>)> {
+fn groups(references: &References, folders: &Folders) -> Vec<(Group, String, Vec<Item>)> {
     let title = |group: Group, items| (group, group.title().to_owned(), items);
     let mut groups = vec![title(Group::Local, local(references))];
     let read = references.remote.iter().map(|branch| &branch.remote);
@@ -306,8 +365,11 @@ fn groups(references: &References, worktrees: &[Worktree]) -> Vec<(Group, String
     let of_server = |name: &String| (Group::Remote, name.clone(), remote(references, name));
     groups.extend(remotes.into_iter().map(of_server));
     // Almost every repository is in a single folder, and then there is nothing to tell.
-    if worktrees.len() > 1 {
-        groups.push(title(Group::Worktrees, folders(worktrees)));
+    if folders.worktrees.len() > 1 {
+        groups.push(title(Group::Worktrees, worktrees(&folders.worktrees)));
+    }
+    if !folders.submodules.is_empty() {
+        groups.push(title(Group::Submodules, inner(&folders.submodules)));
     }
     groups.push(title(Group::Tags, tags(references)));
     groups.push(title(Group::Stashes, stashes(references)));
@@ -351,14 +413,14 @@ fn mark(items: &mut [Item], seen: &Seen) {
 
 pub fn rows(
     references: &References,
-    worktrees: &[Worktree],
+    folders: &Folders,
     closed: ClosedGroups,
     query: &str,
     seen: &Seen,
 ) -> Vec<Row> {
     let query = query.trim().to_lowercase();
     let mut rows = Vec::new();
-    for (group, name, mut items) in groups(references, worktrees) {
+    for (group, name, mut items) in groups(references, folders) {
         items.retain(|item| {
             let text = match (group, &item.branch) {
                 (Group::Stashes, _) => item.name.clone(),
@@ -412,7 +474,7 @@ mod tests {
     }
 
     fn drawn(closed: ClosedGroups, query: &str) -> Vec<String> {
-        rows(&references(), &[], closed, query, &Seen::default())
+        rows(&references(), &Folders::default(), closed, query, &Seen::default())
             .into_iter()
             .map(|row| match row {
                 Row::Title { name, count, is_open, .. } => {
@@ -433,7 +495,7 @@ mod tests {
     #[test]
     fn a_search_looks_inside_closed_groups_and_hides_the_rest() {
         let closed =
-            ClosedGroups { local: true, remote: true, tags: true, stashes: true, worktrees: true };
+            ClosedGroups { local: true, remote: true, tags: true, ..ClosedGroups::default() };
         assert_eq!(drawn(closed, " ATLAS "), ["Locais 1", "feature/Atlas-009"]);
         let expected = ["Locais 1", "develop", "origin 1", "origin/develop"];
         assert_eq!(drawn(closed, "dev"), expected);
@@ -447,7 +509,7 @@ mod tests {
         filter.change(GraphChange::Hide("refs/remotes/origin/".into()));
         filter.change(GraphChange::Hide("refs/heads/develop".into()));
         let seen = Seen::new(&filter, &references());
-        let rows = rows(&references(), &[], ClosedGroups::default(), "", &seen);
+        let rows = rows(&references(), &Folders::default(), ClosedGroups::default(), "", &seen);
         let told = rows.iter().map(|row| match row {
             Row::Title { name, is_hidden, .. } => format!("{name} {is_hidden}"),
             Row::Item(_, item) => item.label(),
@@ -466,11 +528,27 @@ mod tests {
     }
 
     #[test]
+    fn a_submodule_tells_where_it_is() {
+        let label = |folder: Option<&str>, apart, is_conflicted| {
+            let folder = folder.map(str::to_owned);
+            let (path, project) = ("vendor/lib".into(), "a".into());
+            let it =
+                Submodule { path, project, folder, apart, is_conflicted, ..Submodule::default() };
+            inner(&[it])[0].label()
+        };
+        assert_eq!(label(None, None, false), "vendor/lib, não iniciado");
+        assert_eq!(label(Some("a"), Some((0, 0)), false), "vendor/lib, no commit do projeto");
+        assert_eq!(label(Some("b"), Some((2, 1)), false), "vendor/lib, 2 à frente, 1 atrás");
+        assert_eq!(label(Some("b"), None, false), "vendor/lib, outro commit");
+        assert_eq!(label(Some("a"), Some((0, 0)), true), "vendor/lib, em conflito");
+    }
+
+    #[test]
     fn each_server_has_its_group() {
         let mut references = references();
         references.remotes = vec!["ana".into(), "origin".into()];
         references.remote.push(on_server("ana", "x"));
-        let groups = groups(&references, &[]);
+        let groups = groups(&references, &Folders::default());
         let names = groups.iter().map(|(_, name, items)| (name.as_str(), items.len()));
         let names: Vec<_> = names.collect();
         assert_eq!(names, [("Locais", 2), ("ana", 1), ("origin", 1), ("Tags", 1), ("Stashes", 0)]);

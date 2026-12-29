@@ -25,7 +25,7 @@ impl RepositorySession {
     }
 
     /// The same, and then tells what was done, if it worked.
-    fn operate_and(
+    pub(super) fn operate_and(
         &mut self,
         act: impl FnOnce(&Engine) -> Result<Entry, GitError> + Send + 'static,
         then: impl FnOnce(&mut Self, Option<Entry>, &mut Context<Self>) + 'static,
@@ -143,7 +143,13 @@ impl RepositorySession {
     }
 
     /// Without asking, as it can come back.
-    fn discard(&mut self, files: Vec<Change>, cx: &mut Context<Self>) {
+    fn discard(&mut self, mut files: Vec<Change>, cx: &mut Context<Self>) {
+        let submodules = self.view.read(cx).references().read(cx).submodules();
+        let is_file = |file: &Change| submodules.iter().all(|it| it.path != file.path);
+        // A submodule is not a file, and stays. Alone, the engine tells what to do instead.
+        if files.iter().any(is_file) {
+            files.retain(is_file);
+        }
         let text = match files.as_slice() {
             [file] => format!("{} foi descartado.", file_name(file)),
             files => format!("{} arquivos foram descartados.", files.len()),

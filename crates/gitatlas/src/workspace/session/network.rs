@@ -1,9 +1,9 @@
 //! What talks to a server: one thing at a time, on a thread of its own, with its progress on screen.
 
-use std::thread;
+use std::{path::PathBuf, thread};
 
 use gitatlas_core::vcs::{
-    engine::{Engine, Pulled, Sent},
+    engine::{Engine, NewSubmodule, Pulled, Sent},
     git::{Cancel, Changed, GitError, Network, OnlyThere, Progress, PullMode, Repository},
 };
 use gpui_kit::{App, AppContext as _, Context, Task};
@@ -23,8 +23,11 @@ impl Drop for Running {
     }
 }
 
+/// Gets the problem, if there is one.
+pub(super) type Then = dyn FnOnce(Option<String>, &mut App);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Online {
+pub(super) enum Online {
     Fetch,
     Pull(String),
     PullAll,
@@ -33,6 +36,9 @@ enum Online {
     PullAndPush(String),
     /// Over this commit of the server.
     ForcePush(String, String),
+    AddSubmodule(NewSubmodule),
+    /// Without any, all of them.
+    UpdateSubmodules(Vec<PathBuf>),
 }
 
 #[derive(Debug)]
@@ -41,6 +47,8 @@ enum Outcome {
     Pulled(Pulled),
     Sent(Sent),
     PulledAndSent(Pulled, Sent),
+    /// Something else, in words.
+    Told(String),
     /// The server has commits that are not here.
     Rejected {
         remote: String,
@@ -59,12 +67,13 @@ impl Online {
             Self::Fetch => WorkKind::Fetch,
             Self::Pull(_) | Self::PullAll => WorkKind::Pull,
             Self::Push(_) | Self::PullAndPush(_) | Self::ForcePush(..) => WorkKind::Push,
+            Self::AddSubmodule(_) | Self::UpdateSubmodules(_) => WorkKind::Submodules,
         }
     }
 
     fn branch(&self) -> Option<&str> {
         match self {
-            Self::Fetch | Self::PullAll => None,
+            Self::Fetch | Self::PullAll | Self::AddSubmodule(_) | Self::UpdateSubmodules(_) => None,
             Self::Pull(branch)
             | Self::Push(branch)
             | Self::PullAndPush(branch)
@@ -105,6 +114,18 @@ impl Online {
             Self::ForcePush(branch, over) => {
                 Outcome::Sent(engine.push(network, branch, Some(over))?)
             }
+            Self::AddSubmodule(new) => {
+                engine.add_submodule(network, new)?;
+                let path = new.path.display();
+                Outcome::Told(format!("{path} está pronto para o próximo commit."))
+            }
+            Self::UpdateSubmodules(paths) => {
+                engine.update_submodules(network, paths)?;
+                Outcome::Told(match paths.as_slice() {
+                    [path] => format!("{} está no commit do projeto.", path.display()),
+                    _ => "Os submódulos estão nos commits do projeto.".to_owned(),
+                })
+            }
         })
     }
 }
@@ -127,15 +148,24 @@ impl RepositorySession {
             RepositoryEvent::PullAll => self.go_online(Online::PullAll, cx),
             RepositoryEvent::Pull => current.into_iter().for_each(|it| self.pull(it, cx)),
             RepositoryEvent::Push => current.into_iter().for_each(|it| self.push(it, cx)),
-            RepositoryEvent::Cancel => {
-                if let Some(running) = &self.running {
-                    running.0.cancel();
-                }
-            }
+            RepositoryEvent::Cancel => self.stop_running(),
             RepositoryEvent::StopHook => self.stop_hook(),
             RepositoryEvent::Reflog => self.open_reflog(cx),
             // For who has the window.
             _ => {}
+        }
+    }
+
+    fn stop_running(&self) {
+        if let Some(running) = &self.running {
+            running.0.cancel();
+        }
+    }
+
+    /// The user gave up on the new submodule.
+    pub fn stop_adding(&self) {
+        if self.adding_submodule.is_some() {
+            self.stop_running();
         }
     }
 
@@ -163,7 +193,7 @@ impl RepositorySession {
         cx.background_spawn(async move { repository.only_on_server(&branch) })
     }
 
-    fn go_online(&mut self, what: Online, cx: &mut Context<Self>) {
+    pub(super) fn go_online(&mut self, what: Online, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
         }
@@ -215,6 +245,11 @@ impl RepositorySession {
         let server = |branch| server_of(references, branch);
         match what {
             Online::Fetch => "Buscando".to_owned(),
+            Online::AddSubmodule(new) => format!("Adicionando {}", new.path.display()),
+            Online::UpdateSubmodules(paths) => match paths.as_slice() {
+                [path] => format!("Atualizando {}", path.display()),
+                _ => "Atualizando os submódulos".to_owned(),
+            },
             Online::PullAll => "Puxando todas as branches".to_owned(),
             Online::Pull(branch) => format!("Puxando {branch}"),
             Online::Push(branch) | Online::PullAndPush(branch) | Online::ForcePush(branch, _) => {
@@ -237,10 +272,22 @@ impl RepositorySession {
         let view = self.view.read(cx);
         let current = view.status().branch.clone();
         let branch = what.branch();
+        let outcome = match (what, outcome) {
+            (Online::AddSubmodule(_), outcome) => {
+                // Without an answer, the thread broke.
+                let stopped = GitError::Cancelled;
+                let result = outcome.as_ref().map_or(Err(&stopped), Result::as_ref);
+                self.submodule_added(result.map(|_| ()), cx);
+                // The form already has the problem.
+                outcome.filter(Result::is_ok)
+            }
+            (_, outcome) => outcome,
+        };
         match (outcome, branch) {
             // The user asked for it to stop, and a thread that broke has nothing to tell.
             (Some(Ok(Outcome::Fetched)) | Some(Err(GitError::Cancelled)) | None, _) => {}
             (Some(Err(error)), _) => report(&error, cx),
+            (Some(Ok(Outcome::Told(text))), _) => cx.emit(SessionEvent::Told(text.into())),
             (Some(Ok(Outcome::Pulled(pulled))), _) => {
                 let text = told(&pulled, branch, current.as_deref()).into();
                 let entry = pulled.entry.filter(|entry| entry.can_undo);

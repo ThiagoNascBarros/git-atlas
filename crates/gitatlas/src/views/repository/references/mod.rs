@@ -2,11 +2,11 @@
 
 mod rows;
 
-use std::ops::Range;
+use std::{ops::Range, path::PathBuf};
 
 use gitatlas_core::{
     config::ClosedGroups,
-    vcs::git::{References, Worktree},
+    vcs::git::{References, Submodule, Worktree},
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
@@ -27,7 +27,7 @@ use gpui_kit::{
     px, relative, uniform_list,
 };
 
-use self::rows::{Group, Item, Key, Row, Sign, rows};
+use self::rows::{Folders, Group, Item, Key, Row, Sign, moved, rows};
 use super::{
     menu::{self, Request, Shortcut, Target},
     seen::Seen,
@@ -44,6 +44,8 @@ const ROW: f32 = 32.;
 pub enum ReferencesEvent {
     /// Show a commit, by its hash.
     GoTo(String),
+    /// Tell more about this submodule.
+    Submodule(PathBuf),
     Ask(Request),
     /// The user opened or closed a group.
     Closed(ClosedGroups),
@@ -51,8 +53,7 @@ pub enum ReferencesEvent {
 
 pub struct ReferencesView {
     references: References,
-    /// Every folder of the repository, with this one.
-    worktrees: Vec<Worktree>,
+    folders: Folders,
     seen: Seen,
     closed: ClosedGroups,
     rows: Vec<Row>,
@@ -72,10 +73,10 @@ impl ReferencesView {
     pub fn new(closed: ClosedGroups, cx: &mut Context<Self>) -> Self {
         Self {
             references: References::default(),
-            worktrees: Vec::new(),
+            folders: Folders::default(),
             seen: Seen::default(),
             closed,
-            rows: rows(&References::default(), &[], closed, "", &Seen::default()),
+            rows: rows(&References::default(), &Folders::default(), closed, "", &Seen::default()),
             is_read_only: false,
             selected: None,
             has_menu: false,
@@ -95,12 +96,23 @@ impl ReferencesView {
     }
 
     pub fn worktrees(&self) -> &[Worktree] {
-        &self.worktrees
+        &self.folders.worktrees
     }
 
     pub fn set_worktrees(&mut self, worktrees: Vec<Worktree>, cx: &mut Context<Self>) {
-        if worktrees != self.worktrees {
-            self.worktrees = worktrees;
+        if worktrees != self.folders.worktrees {
+            self.folders.worktrees = worktrees;
+            self.update_rows(cx);
+        }
+    }
+
+    pub fn submodules(&self) -> &[Submodule] {
+        &self.folders.submodules
+    }
+
+    pub fn set_submodules(&mut self, submodules: Vec<Submodule>, cx: &mut Context<Self>) {
+        if submodules != self.folders.submodules {
+            self.folders.submodules = submodules;
             self.update_rows(cx);
         }
     }
@@ -122,7 +134,7 @@ impl ReferencesView {
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         let query = self.query.as_ref().map(|query| query.read(cx).value());
         let query = query.unwrap_or_default();
-        self.rows = rows(&self.references, &self.worktrees, self.closed, &query, &self.seen);
+        self.rows = rows(&self.references, &self.folders, self.closed, &query, &self.seen);
         cx.notify();
     }
 
@@ -135,11 +147,15 @@ impl ReferencesView {
     fn choose(&mut self, at: usize, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get(at) else { return };
         self.selected = Some(row.key());
-        // Another folder may have no commit yet.
-        if let Row::Item(_, item) = row
-            && !item.hash.is_empty()
-        {
-            cx.emit(ReferencesEvent::GoTo(item.hash.clone()));
+        if let Row::Item(_, item) = row {
+            match &item.target {
+                Target::Submodule { path, .. } => {
+                    cx.emit(ReferencesEvent::Submodule(path.clone()));
+                }
+                // Another folder may have no commit yet.
+                _ if item.hash.is_empty() => {}
+                _ => cx.emit(ReferencesEvent::GoTo(item.hash.clone())),
+            }
         }
         self.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
         cx.notify();
@@ -158,7 +174,7 @@ impl ReferencesView {
     fn on_shortcut(&mut self, shortcut: Shortcut, cx: &mut Context<Self>) -> bool {
         let target = match self.selected_row().map(|at| &self.rows[at]) {
             Some(Row::Item(_, item)) => Some(item.target.clone()),
-            Some(Row::Title { group, name, .. }) => group.reference(name).map(Target::Group),
+            Some(Row::Title { group, name, .. }) => group.target(name),
             None => None,
         };
         let Some(target) = target else { return false };
@@ -259,8 +275,8 @@ impl ReferencesView {
             .when(is_hidden, |row| row.child(aside("fora do grafo", cx)))
             .child(Icon::new(chevron).size(ui(14.)).text_color(colors.secondary))
             .test_support();
-        match group.reference(name) {
-            Some(name) => self.with_menu(row, &Target::Group(name), cx),
+        match group.target(name) {
+            Some(target) => self.with_menu(row, &target, cx),
             None => row.into_any_element(),
         }
     }
@@ -358,7 +374,7 @@ impl ReferencesView {
                     })
                     .map(|it| match item.is_hidden {
                         true => it.child("fora do grafo"),
-                        false => it.children(signs(item.sign)),
+                        false => it.children(signs(item.sign, cx)),
                     }),
             )
             .test_support();
@@ -416,8 +432,8 @@ fn sign_icon(icon: AppIcon) -> Icon {
     Icon::new(icon).size(ui(12.))
 }
 
-/// How far a branch is from its server.
-fn signs(sign: Sign) -> Vec<AnyElement> {
+/// How far a branch is from its server, or a submodule from the project.
+fn signs(sign: Sign, cx: &App) -> Vec<AnyElement> {
     let icon = sign_icon;
     let distance = |arrow: AppIcon, number: usize| {
         let sign = || h_flex().gap(ui(2.)).child(icon(arrow)).child(number.to_string());
@@ -425,7 +441,12 @@ fn signs(sign: Sign) -> Vec<AnyElement> {
     };
     match sign {
         Sign::None => Vec::new(),
-        Sign::Same => vec![icon(AppIcon::Checkmark).into_any_element()],
+        Sign::Moved(distance) => {
+            let sign = h_flex().gap(ui(4.)).text_color(colors(cx).warning);
+            let sign = sign.child(icon(AppIcon::ArrowSwap)).child(moved(distance));
+            vec![sign.into_any_element()]
+        }
+        Sign::Same | Sign::InPlace => vec![icon(AppIcon::Checkmark).into_any_element()],
         Sign::Note(note) => vec![div().child(note).into_any_element()],
         Sign::Apart { ahead, behind } => {
             let signs = [distance(AppIcon::ArrowUp, ahead), distance(AppIcon::ArrowDown, behind)];

@@ -11,7 +11,10 @@ use gpui_kit::{
 use super::{Workspace, branches::close_or, session::RepositorySession};
 use crate::{
     theme::ui_px,
-    views::worktree_form::{LeaveForm, LeaveFormEvent, Origin, WorktreeForm, WorktreeFormEvent},
+    views::{
+        leave_form::{LeaveForm, LeaveFormEvent},
+        worktree_form::{Origin, WorktreeForm, WorktreeFormEvent},
+    },
 };
 
 impl Workspace {
@@ -100,7 +103,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let title = format!("Remover {}?", worktree.name());
-        let form = cx.new(|_| LeaveForm::new(worktree, leaving, &self.dirs.home));
+        let form = cx.new(|_| LeaveForm::worktree(worktree, leaving, &self.dirs.home));
         let folder = worktree.path.clone();
         cx.subscribe_in(&form, window, move |this, form, event, window, cx| match event {
             LeaveFormEvent::Close => window.close_dialog(cx),

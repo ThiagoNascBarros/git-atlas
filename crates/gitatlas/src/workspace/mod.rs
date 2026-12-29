@@ -9,6 +9,7 @@ mod saver;
 mod session;
 mod settings;
 mod start;
+mod submodules;
 mod tabs;
 mod templates;
 mod worktrees;

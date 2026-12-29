@@ -25,6 +25,7 @@ mod show;
 mod signature;
 mod signing;
 mod stash;
+mod submodules;
 mod template;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
@@ -57,6 +58,7 @@ pub use show::CommitDetails;
 pub use signature::{Signature, SignatureKind, Verdict};
 pub use signing::SigningProblem;
 pub use stash::Stash;
+pub use submodules::{Distance, Submodule};
 pub use template::{Conventional, TYPES, with_breaking, with_type};
 pub use version::{GitVersion, MIN_SUPPORTED};
 pub use watch::{Changed, Watcher};

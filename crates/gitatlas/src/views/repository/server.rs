@@ -30,6 +30,7 @@ pub enum WorkKind {
     Fetch,
     Pull,
     Push,
+    Submodules,
 }
 
 /// What is running now, that talks to a server.

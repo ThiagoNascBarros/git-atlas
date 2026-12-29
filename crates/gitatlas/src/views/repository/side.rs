@@ -21,6 +21,8 @@ pub enum SideTab {
     #[default]
     Changes,
     Commit,
+    /// Only while there is one to tell about.
+    Submodule,
 }
 
 impl SideTab {
@@ -28,6 +30,7 @@ impl SideTab {
         match self {
             Self::Changes => "Alterações",
             Self::Commit => "Commit",
+            Self::Submodule => "Submódulo",
         }
     }
 }
@@ -95,6 +98,9 @@ impl RepositoryView {
             .border_color(border)
             .child(self.render_side_tab(SideTab::Changes, cx))
             .child(self.render_side_tab(SideTab::Commit, cx))
+            .when(self.side == SideTab::Submodule, |it| {
+                it.child(self.render_side_tab(SideTab::Submodule, cx))
+            })
             .child(div().flex_1())
             .when(self.side == SideTab::Changes && self.read_only.is_none(), |it| {
                 let icon = AppIcon::DocumentSettings;
@@ -103,12 +109,16 @@ impl RepositoryView {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::EditIgnore))),
                 )
             })
-            .child(
-                icon_button("files-as-tree", icon, label)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_as_tree(!as_tree, cx))),
-            );
+            .when(self.side != SideTab::Submodule, |it| {
+                it.child(
+                    icon_button("files-as-tree", icon, label).on_click(
+                        cx.listener(move |this, _, _, cx| this.set_as_tree(!as_tree, cx)),
+                    ),
+                )
+            });
         let content = match self.side {
             SideTab::Commit => self.details.clone().into_any_element(),
+            SideTab::Submodule => self.submodule.clone().into_any_element(),
             SideTab::Changes => {
                 let files = match self.status.changed_files() {
                     0 => empty("Nenhuma alteração.", cx).into_any_element(),

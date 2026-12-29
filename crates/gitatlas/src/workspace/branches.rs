@@ -77,6 +77,18 @@ impl Workspace {
             }
             Request::CreateWorktree(branch) => self.ask_worktree(&session, branch, window, cx),
             Request::RemoveWorktree(path) => self.ask_leave(session, path, window, cx),
+            Request::AddSubmodule => self.ask_submodule(&session, window, cx),
+            Request::UpdateSubmodules(paths) => {
+                session.update(cx, |it, cx| it.update_submodules(paths, cx));
+            }
+            Request::UseSubmodule(path) => session.update(cx, |it, cx| it.use_submodule(path, cx)),
+            Request::RemoveSubmodule(path) => {
+                self.ask_remove_submodule(session, path, window, cx);
+            }
+            Request::OpenSubmodule(path) => {
+                let folder = session.read(cx).root().join(path);
+                self.open(folder, window, cx);
+            }
             Request::OpenTab(path) => self.open(path, window, cx),
             Request::OpenFolder(path) => cx.open_with_system(&path),
             Request::Bisect(step) => session.update(cx, |it, cx| it.on_bisect(step, cx)),

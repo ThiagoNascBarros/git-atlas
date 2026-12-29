@@ -40,6 +40,7 @@ app_icons! {
     ArrowSync => "arrow-sync",
     ArrowUp => "arrow-up",
     Beaker => "beaker",
+    Box => "box",
     Branch => "branch",
     Bug => "bug",
     Checkmark => "checkmark-circle",

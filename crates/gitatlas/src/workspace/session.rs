@@ -10,6 +10,7 @@ mod network;
 mod operations;
 mod reflog;
 mod search;
+mod submodules;
 mod worktrees;
 
 use std::{
@@ -108,6 +109,11 @@ pub struct RepositorySession {
     reading_reflog: Task<()>,
     reading_ways_back: Task<()>,
     reading_worktrees: Task<()>,
+    reading_submodules: Task<()>,
+    /// The one on the panel.
+    chosen_submodule: Option<PathBuf>,
+    /// The form that waits for a new one.
+    adding_submodule: Option<Box<network::Then>>,
     /// Dropping it stops the search.
     searching: Task<()>,
     is_searching: bool,
@@ -154,6 +160,7 @@ impl RepositorySession {
         let references = view.read(cx).references().clone();
         cx.subscribe(&references, |this, _, event, cx| match event {
             ReferencesEvent::GoTo(hash) => this.go_to(hash, cx),
+            ReferencesEvent::Submodule(path) => this.choose_submodule(path, cx),
             // For who has the window.
             ReferencesEvent::Ask(_) | ReferencesEvent::Closed(_) => {}
         })
@@ -198,6 +205,9 @@ impl RepositorySession {
             reading_reflog: Task::ready(()),
             reading_ways_back: Task::ready(()),
             reading_worktrees: Task::ready(()),
+            reading_submodules: Task::ready(()),
+            chosen_submodule: None,
+            adding_submodule: None,
             searching: Task::ready(()),
             is_searching: false,
             committing: None,
@@ -429,6 +439,13 @@ impl RepositorySession {
         });
     }
 
+    /// For when it was out of sight. A session that just started is already looking.
+    pub fn look_again(&mut self, cx: &mut Context<Self>) {
+        if self.looks > 0 {
+            self.refresh(Changed::everything(), cx).detach();
+        }
+    }
+
     /// Looks at what may have changed and updates only what did.
     fn refresh(&mut self, changed: Changed, cx: &mut Context<Self>) -> Task<()> {
         // The engine has one thing at a time, and a commit may wait minutes for a hook. There is
@@ -438,6 +455,9 @@ impl RepositorySession {
         }
         if changed.references {
             self.read_worktrees(cx);
+        }
+        if changed.references || changed.files {
+            self.read_submodules(cx);
         }
         self.looks += 1;
         let look_number = self.looks;

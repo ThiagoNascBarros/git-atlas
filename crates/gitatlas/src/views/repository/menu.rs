@@ -44,6 +44,16 @@ pub enum Target {
         is_main: bool,
         is_missing: bool,
     },
+    /// Another repository inside this one.
+    Submodule {
+        path: PathBuf,
+        url: Option<String>,
+        is_started: bool,
+        /// It is not at the commit of the project, and could be.
+        can_update: bool,
+    },
+    /// All of them.
+    Submodules,
     /// All that is under a name, as in `refs/remotes/origin/`.
     Group(String),
     /// What no commit has yet.
@@ -66,7 +76,12 @@ impl Target {
             Self::Remote { remote, name } => Some(format!("refs/remotes/{remote}/{name}")),
             Self::Tag { name, .. } => Some(format!("refs/tags/{name}")),
             Self::Group(name) => Some(name.clone()),
-            Self::Commit(_) | Self::Stash(_) | Self::Worktree { .. } | Self::Changes => None,
+            Self::Commit(_)
+            | Self::Stash(_)
+            | Self::Worktree { .. }
+            | Self::Submodule { .. }
+            | Self::Submodules
+            | Self::Changes => None,
         }
     }
 }
@@ -97,6 +112,15 @@ pub enum Request {
     /// Ask where to work at the same time, with this branch if there is one.
     CreateWorktree(Option<String>),
     RemoveWorktree(PathBuf),
+    /// Ask where a new submodule comes from.
+    AddSubmodule,
+    /// To the commit of the project. Without any, all of them.
+    UpdateSubmodules(Vec<PathBuf>),
+    /// The commit of its folder is the one of the project from now on.
+    UseSubmodule(PathBuf),
+    RemoveSubmodule(PathBuf),
+    /// In a tab.
+    OpenSubmodule(PathBuf),
     /// The repository of this folder, in a tab.
     OpenTab(PathBuf),
     /// With the file manager of the system.
@@ -200,7 +224,10 @@ impl Item {
     fn only_reads(&self) -> bool {
         matches!(
             self.does,
-            Does::Copy(..) | Does::Ask(Request::OpenTab(_) | Request::OpenFolder(_))
+            Does::Copy(..)
+                | Does::Ask(
+                    Request::OpenTab(_) | Request::OpenFolder(_) | Request::OpenSubmodule(_)
+                )
         )
     }
 
@@ -360,6 +387,32 @@ pub fn items(target: &Target, is_read_only: bool, seen: &Seen) -> Vec<Vec<Item>>
             let leaves = when(!is_here && !is_main, remove.on(Shortcut::Delete).danger());
             vec![there.into_iter().flatten().collect(), leaves.into_iter().collect()]
         }
+        Target::Submodule { path, url, is_started, can_update } => {
+            let update = Request::UpdateSubmodules(vec![path.clone()]);
+            let update = match is_started {
+                true => item(AppIcon::ArrowSync, "Atualizar para o commit do projeto", update),
+                false => item(AppIcon::ArrowDown, "Iniciar e baixar", update),
+            };
+            let open = Request::OpenSubmodule(path.clone());
+            let open = item(AppIcon::Add, "Abrir em nova aba", open).on(Shortcut::Switch);
+            let remove = Request::RemoveSubmodule(path.clone());
+            let remove = item(AppIcon::Delete, "Remover submódulo", remove);
+            let there = [can_update.then_some(update), is_started.then_some(open)];
+            let address = url.iter().map(|url| copy("Copiar endereço", url, "Endereço copiado"));
+            vec![
+                there.into_iter().flatten().collect(),
+                address.collect(),
+                vec![remove.on(Shortcut::Delete).danger()],
+            ]
+        }
+        Target::Submodules => vec![vec![
+            item(AppIcon::Add, "Adicionar submódulo", Request::AddSubmodule),
+            item(
+                AppIcon::ArrowDown,
+                "Iniciar e atualizar todos",
+                Request::UpdateSubmodules(Vec::new()),
+            ),
+        ]],
         Target::Group(_) => Vec::new(),
         Target::Changes => vec![
             vec![

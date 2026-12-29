@@ -27,6 +27,7 @@ pub struct ClosedGroups {
     pub remote: bool,
     pub tags: bool,
     pub worktrees: bool,
+    pub submodules: bool,
     pub stashes: bool,
 }
 

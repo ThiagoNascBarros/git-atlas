@@ -104,20 +104,33 @@ impl Repository {
 
     /// What goes away with one of its folders.
     pub fn leaving(&self, worktree: &Worktree) -> Result<Leaving, GitError> {
-        let mut leaving = Leaving::default();
-        if !worktree.is_missing {
-            let status = self.at(&worktree.path).status()?;
-            leaving.files = [status.conflicts, status.staged, status.changes].concat();
-            leaving.files.sort_by(|a, b| a.path.cmp(&b.path));
-            leaving.files.dedup_by(|a, b| a.path == b.path);
+        match worktree.is_missing {
+            false => self.at(&worktree.path).leaving_here(None),
+            true => {
+                let head = worktree.head.as_deref().filter(|_| worktree.branch.is_none());
+                Ok(Leaving { files: Vec::new(), lonely: self.lonely(head, None)? })
+            }
         }
-        if let (None, Some(head)) = (&worktree.branch, &worktree.head) {
-            let others = ["--not", "--branches", "--remotes", "--tags"];
-            let count = self.run(["rev-list", "--count", head].into_iter().chain(others))?;
-            let count = String::from_utf8_lossy(&count).trim().to_owned();
-            leaving.lonely = count.parse().map_err(|_| GitError::Unexpected(count))?;
-        }
-        Ok(leaving)
+    }
+
+    /// What goes away with this folder. `known` is a commit that is somewhere else too.
+    pub(super) fn leaving_here(&self, known: Option<&str>) -> Result<Leaving, GitError> {
+        let status = self.status()?;
+        let head = if status.branch.is_none() { self.head()? } else { None };
+        let lonely = self.lonely(head.as_deref(), known)?;
+        let mut files = [status.conflicts, status.staged, status.changes].concat();
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        files.dedup_by(|a, b| a.path == b.path);
+        Ok(Leaving { files, lonely })
+    }
+
+    /// How many commits only this one has.
+    fn lonely(&self, head: Option<&str>, known: Option<&str>) -> Result<usize, GitError> {
+        let Some(head) = head else { return Ok(0) };
+        let others = ["--not", "--branches", "--remotes", "--tags"].into_iter().chain(known);
+        let count = self.run(["rev-list", "--count", head].into_iter().chain(others))?;
+        let count = String::from_utf8_lossy(&count).trim().to_owned();
+        count.parse().map_err(|_| GitError::Unexpected(count))
     }
 }
 

@@ -3,7 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
-    io,
+    fs, io,
     os::unix::ffi::OsStrExt as _,
     path::PathBuf,
     thread,
@@ -14,7 +14,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::{
     super::git::{GitError, OperationKind, Repository, UNDO},
-    copies::{Copies, Copy, look},
+    copies::{Copies, Copy, look, remove_empty_folders},
     runner::Runner,
 };
 
@@ -358,6 +358,16 @@ impl Delta {
         // First the ones that leave: one of them may be where a folder has to be.
         for (name, _, _) in self.moved(direction).filter(|(_, _, stays)| !stays) {
             copies.put(None, &name.in_repository(runner.repository()), root)?;
+        }
+        // A folder for each repository inside this one. What is in it is not ours to bring or take.
+        for (name, pair) in &self.index {
+            let (from, to) = pair.along(direction);
+            let folder = name.in_repository(runner.repository());
+            if is_inner(to) {
+                fs::create_dir_all(&folder)?;
+            } else if is_inner(from) && fs::remove_dir(&folder).is_ok() {
+                remove_empty_folders(&folder, root);
+            }
         }
         for (name, pair) in &self.files {
             copies.put(

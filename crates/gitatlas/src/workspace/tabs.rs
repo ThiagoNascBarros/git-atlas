@@ -92,7 +92,7 @@ impl Workspace {
         }
         if let Some(session) = self.session().cloned() {
             // What was done in the tab of another folder is news here.
-            session.update(cx, |it, cx| it.read_worktrees(cx));
+            session.update(cx, RepositorySession::look_again);
         }
         self.tabs_changed(cx);
     }

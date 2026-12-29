@@ -117,8 +117,27 @@ pub enum GitError {
     #[error("A worktree está travada{}. Destrave com git worktree unlock antes.", reason(.0))]
     WorktreeLocked(String),
     /// Since the user saw what would be lost.
-    #[error("A worktree mudou enquanto você olhava. Confira de novo o que vai se perder.")]
+    #[error("A pasta mudou enquanto você olhava. Confira de novo o que vai se perder.")]
     WorktreeChanged,
+    #[error("\"{0}\" não serve. Escolha uma pasta dentro do projeto, como vendor/temas.")]
+    OutsideTheProject(PathBuf),
+    #[error("{0} não é mais um submódulo deste projeto.")]
+    SubmoduleGone(PathBuf),
+    #[error(
+        "Um submódulo tem alterações que seriam perdidas. Abra o submódulo em uma aba, faça o \
+         commit ou guarde as alterações, e tente de novo."
+    )]
+    SubmoduleChanged,
+    #[error(
+        "{0} tem commits que nenhuma branch tem. Abra o submódulo em uma aba e crie uma branch \
+         antes de sair deles."
+    )]
+    SubmoduleLonely(PathBuf),
+    #[error(
+        "{0} é um submódulo, e descartar não muda o commit dele. No painel da esquerda, use \
+         \"Atualizar para o commit do projeto\"."
+    )]
+    SubmoduleStays(PathBuf),
     #[error("Há arquivos preparados. Faça o commit ou retire-os antes de juntar os dois lados.")]
     StagedLeft,
     /// Nothing was changed.
@@ -207,6 +226,11 @@ impl GitError {
             Self::WorktreeGone(_) => "worktree-gone",
             Self::WorktreeLocked(_) => "worktree-locked",
             Self::WorktreeChanged => "worktree-changed",
+            Self::OutsideTheProject(_) => "outside-the-project",
+            Self::SubmoduleGone(_) => "submodule-gone",
+            Self::SubmoduleChanged => "submodule-changed",
+            Self::SubmoduleLonely(_) => "submodule-lonely",
+            Self::SubmoduleStays(_) => "submodule-stays",
             Self::StagedLeft => "staged-left",
             Self::RebaseConflicts(_) => "rebase-conflicts",
             Self::PushRejected => "push-rejected",
