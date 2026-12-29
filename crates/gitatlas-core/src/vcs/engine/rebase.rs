@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use super::{
-    super::git::{GitError, Repository},
+    super::git::{GitError, GitVersion, Repository},
     Engine, Entry,
     branches::Changes,
     rewrite::Rewritten,
@@ -11,14 +11,22 @@ use super::{
 
 /// Whatever the configuration of the user, it does what was on screen: a line of commits, without
 /// moving any on its own, and no other branch goes along.
-const STEADY: [&str; 6] = [
+const STEADY: [&str; 8] = [
     "-c",
     "rebase.rebaseMerges=false",
     "-c",
     "rebase.autoSquash=false",
     "-c",
     "rebase.updateRefs=false",
+    // Of what someone may forget in a text, which nobody edits here. A commit with another message
+    // is another commit, that Git would not find in the list.
+    "-c",
+    "rebase.missingCommitsCheck=ignore",
 ];
+
+/// The first one that can be told what to do with a commit that has nothing left. The ones before it
+/// keep it.
+const CAN_DROP_EMPTY: GitVersion = GitVersion::new(2, 26, 0);
 
 /// What happens to a commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,16 +93,25 @@ impl Engine {
                         format!("pick {}\n", found.with_message(message)?.write(runner)?)
                     }
                     StepAction::Join => format!("fixup {commit}\n"),
-                    StepAction::Drop => continue,
+                    StepAction::Drop => format!("drop {commit}\n"),
                 };
                 list.push_str(&line);
             }
             if list.is_empty() {
                 list.push_str("noop\n");
             }
+            // What `onto` already has goes away, as in the other rebase. Not when commits are joined:
+            // without the one that receives, the others would go into the last one of `onto`.
+            let joins = steps.iter().any(|it| it.action == StepAction::Join);
+            let empty = match runner.repository().git().version()? {
+                version if version < CAN_DROP_EMPTY => None,
+                _ if joins => Some("--empty=keep"),
+                _ => Some("--empty=drop"),
+            };
             runner.may_stop(|runner| {
-                let arguments = ["rebase", "-q", "-i", "--autostash", "--keep-empty", onto];
-                runner.run_with_steps(STEADY.into_iter().chain(arguments), &list).map(|_| ())
+                let arguments = ["rebase", "-q", "-i", "--autostash", "--keep-empty"];
+                let arguments = STEADY.into_iter().chain(arguments).chain(empty).chain([onto]);
+                runner.run_with_steps(arguments, &list).map(|_| ())
             })
         })
     }
