@@ -84,7 +84,9 @@ impl RepositorySession {
     }
 
     fn close_file(&mut self, cx: &mut Context<Self>) {
-        (self.reading_blame, self.reading_revisions) = (Task::ready(()), Task::ready(()));
+        self.reading_blame = Task::ready(());
+        self.reading_revisions = Task::ready(());
+        self.reading_lines = Task::ready(());
         self.file.update(cx, |it, cx| it.close(cx));
         // The panel on the right goes back to what the graph has selected.
         match self.history.read(cx).selected().cloned() {
@@ -125,7 +127,7 @@ impl RepositorySession {
             }
             repository.file_history(subject.start.commit.as_deref(), subject.path_in_history())
         });
-        self.show_revisions(revisions, FileView::set_history, cx);
+        self.reading_revisions = Self::show_revisions(revisions, FileView::set_history, cx);
     }
 
     fn read_line_history(&mut self, subject: Subject, of: LinesOf, cx: &mut Context<Self>) {
@@ -135,16 +137,15 @@ impl RepositorySession {
             let original = subject.original.as_deref();
             repository.line_history(version.commit.as_deref(), &version.path, original, lines)
         });
-        self.show_revisions(revisions, FileView::set_lines, cx);
+        self.reading_lines = Self::show_revisions(revisions, FileView::set_lines, cx);
     }
 
     fn show_revisions(
-        &mut self,
         revisions: Task<Result<Vec<FileRevision>, GitError>>,
         show: fn(&mut FileView, Vec<FileRevision>, &mut Context<FileView>),
         cx: &mut Context<Self>,
-    ) {
-        self.reading_revisions = cx.spawn(async move |this, cx| {
+    ) -> Task<()> {
+        cx.spawn(async move |this, cx| {
             let revisions = revisions.await;
             this.update(cx, |this, cx| {
                 let revisions = revisions.unwrap_or_else(|error| {
@@ -154,7 +155,7 @@ impl RepositorySession {
                 this.file.update(cx, |it, cx| show(it, revisions, cx));
             })
             .ok();
-        });
+        })
     }
 
     /// What the commit is, on the right, and what it did to the file or to the lines, below.
