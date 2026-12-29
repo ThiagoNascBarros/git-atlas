@@ -102,7 +102,8 @@ impl Repository {
         ]
         .map(Into::into)
         .into();
-        arguments.extend([format.into(), range, "--end-of-options".into()]);
+        arguments.extend([format.into(), "--find-renames".into(), range]);
+        arguments.push("--end-of-options".into());
         arguments.extend([commit.unwrap_or("HEAD").into(), "--".into()]);
         let output = self.run(arguments)?;
         let mut path = start.to_path_buf();
@@ -341,6 +342,8 @@ mod tests {
     #[test]
     fn some_lines_have_their_own_history() {
         let sandbox = sandbox();
+        // The new name is followed whatever the user has for the rest.
+        sandbox.git(&["config", "diff.renames", "false"]);
         let path = Path::new("ação.txt");
         let of = |commit, lines| {
             let history = sandbox.repository.line_history(commit, path, None, lines).unwrap();
