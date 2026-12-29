@@ -8,7 +8,9 @@ use std::{
     ops::Range,
 };
 
-use gitatlas_core::vcs::git::{Commit, GraphRow, HistoryPage, Person, References, SearchQuery};
+use gitatlas_core::vcs::git::{
+    Bisect, Commit, GraphRow, HistoryPage, Person, References, SearchQuery,
+};
 use gpui_kit::{
     AnyElement, ClickEvent, Context, ElementId, EventEmitter, FocusHandle, HighlightStyle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -131,8 +133,14 @@ impl HistoryView {
     }
 
     /// Updates the names beside the commits, which stay the same.
-    pub fn set_references(&mut self, references: &References, seen: Seen, cx: &mut Context<Self>) {
-        self.labels = labels(references, &seen);
+    pub fn set_references(
+        &mut self,
+        references: &References,
+        seen: Seen,
+        bisect: Option<&Bisect>,
+        cx: &mut Context<Self>,
+    ) {
+        self.labels = labels(references, &seen, bisect);
         self.seen = seen;
         cx.notify();
     }
@@ -210,7 +218,7 @@ impl HistoryView {
 
     /// The local changes or, without any, what is checked out.
     pub fn select_first(&mut self, cx: &mut Context<Self>) {
-        let is_head = |labels: &Vec<Label>| labels.iter().any(|it| it.kind == LabelKind::Current);
+        let is_head = |labels: &Vec<Label>| labels.iter().any(|it| it.kind.is_checked_out());
         let head = self.labels.iter().find(|(_, labels)| is_head(labels)).map(|(hash, _)| hash);
         let index = match head {
             Some(head) => self.commits.iter().position(|it| it.hash == *head),

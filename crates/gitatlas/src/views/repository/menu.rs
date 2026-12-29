@@ -3,7 +3,10 @@
 
 use gitatlas_core::{
     config::GraphChange,
-    vcs::{engine::Place, git::LocalBranch},
+    vcs::{
+        engine::Place,
+        git::{LocalBranch, Mark},
+    },
 };
 use gpui_kit::{
     Action, App, ClipboardItem, Context, InteractiveElement,
@@ -81,7 +84,17 @@ pub enum Request {
     PutAway,
     /// Show more or less in the graph.
     Graph(GraphChange),
+    Bisect(BisectStep),
     Copied(&'static str),
+}
+
+/// Of the search for the commit that brought an error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BisectStep {
+    Start,
+    /// Tell what this commit is.
+    Mark(Mark, String),
+    End,
 }
 
 /// Where a new branch comes from.
@@ -105,6 +118,8 @@ pub enum Shortcut {
     Together,
     Hide,
     Pin,
+    Good,
+    Bad,
 }
 
 impl Shortcut {
@@ -119,6 +134,8 @@ impl Shortcut {
             Self::Together => Box::new(actions::Together),
             Self::Hide => Box::new(actions::Hide),
             Self::Pin => Box::new(actions::Pin),
+            Self::Good => Box::new(actions::Good),
+            Self::Bad => Box::new(actions::Bad),
         }
     }
 }
@@ -272,12 +289,20 @@ pub fn items(target: &Target, is_read_only: bool, seen: &Seen) -> Vec<Vec<Item>>
         ],
         Target::Commit(hash) => {
             let short = hash.get(..7).unwrap_or(hash).to_owned();
+            let mark = |icon, label: &str, mark| {
+                item(icon, label, Request::Bisect(BisectStep::Mark(mark, hash.clone())))
+            };
             vec![
                 vec![
                     switch("Mudar para este commit", Place::Commit(hash.clone())),
                     create("Criar branch aqui", hash.clone(), format!("commit {short}")),
                 ],
                 vec![copy("Copiar hash", hash, "Hash copiado")],
+                vec![
+                    mark(AppIcon::Beaker, "Aqui ainda funcionava (bom)", Mark::Good)
+                        .on(Shortcut::Good),
+                    mark(AppIcon::Bug, "Aqui já tem o erro (ruim)", Mark::Bad).on(Shortcut::Bad),
+                ],
             ]
         }
         Target::Stash(hash) => {
@@ -374,7 +399,20 @@ pub fn with_shortcuts<V: 'static, E: InteractiveElement>(
             })))*
         };
     }
-    listen!(element, Switch, CreateBranch, Rename, Delete, Copy, Isolate, Together, Hide, Pin)
+    listen!(
+        element,
+        Switch,
+        CreateBranch,
+        Rename,
+        Delete,
+        Copy,
+        Isolate,
+        Together,
+        Hide,
+        Pin,
+        Good,
+        Bad
+    )
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
+mod bisect;
 mod branches;
 mod commit;
 mod file;

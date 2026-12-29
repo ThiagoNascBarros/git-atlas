@@ -12,6 +12,13 @@ use super::{
 const NEXT: &str = "BISECT_EXPECTED_REV";
 
 impl Engine {
+    /// Starts to look, without any mark yet.
+    pub fn start_bisect(&self) -> Result<Entry, GitError> {
+        self.perform("Procurar o commit com erro", &[], |runner| {
+            runner.run(["bisect", "start"]).map(|_| ())
+        })
+    }
+
     /// Tells what a commit is, and goes to the next one to test. The first mark starts the search.
     pub fn mark(&self, commit: &str, mark: Mark, carry: Carry) -> Result<Entry, GitError> {
         let short = commit.get(..7).unwrap_or(commit);

@@ -25,6 +25,8 @@ actions!(
         Together,
         Hide,
         Pin,
+        Good,
+        Bad,
         Quit
     ]
 );
@@ -57,6 +59,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("o", Hide, Some("References")),
         KeyBinding::new("f", Pin, Some("References")),
         KeyBinding::new("ctrl-c", Copy, Some("History")),
+        // Bom and ruim, in the search for the commit with an error.
+        KeyBinding::new("b", Good, Some("History")),
+        KeyBinding::new("r", Bad, Some("History")),
         KeyBinding::new("ctrl-q", Quit, None),
     ]);
 }

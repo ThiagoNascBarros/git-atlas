@@ -1,5 +1,6 @@
 //! A repository: what can be done, its references, its history and its changes.
 
+mod bisect;
 pub mod commit_box;
 pub mod details;
 pub mod diff;
@@ -266,7 +267,11 @@ impl RepositoryView {
         let sections = sections.collect();
         self.files.update(cx, |files, cx| files.set(sections, cx));
         self.commit_box.update(cx, |it, cx| it.set_status(status.clone(), cx));
+        let is_other_search = self.status.bisect != status.bisect;
         self.status = status;
+        if is_other_search {
+            self.bisect_changed(cx);
+        }
         cx.notify();
     }
 
@@ -317,7 +322,9 @@ impl RepositoryView {
 
     /// The branches and tags, and what the graph has of them.
     pub fn set_references(&mut self, references: References, seen: Seen, cx: &mut Context<Self>) {
-        self.history.update(cx, |it, cx| it.set_references(&references, seen.clone(), cx));
+        self.history.update(cx, |it, cx| {
+            it.set_references(&references, seen.clone(), self.status.bisect.as_ref(), cx);
+        });
         self.reflog.update(cx, |it, cx| it.set_references(&references, cx));
         self.references.update(cx, |it, cx| it.set(references, seen.clone(), cx));
         self.seen = seen;
@@ -476,13 +483,13 @@ impl RepositoryView {
                     .child(card("references", "Referências", cx).child(self.references.clone())),
             );
         let is_open = self.shows_diff;
-        let (graph, seen) = if self.file.read(cx).subject().is_some() {
-            (card("file", "Arquivo", cx).child(self.file.clone()), None)
+        let (graph, seen, bisect) = if self.file.read(cx).subject().is_some() {
+            (card("file", "Arquivo", cx).child(self.file.clone()), None, None)
         } else if self.reflog.read(cx).is_open() {
-            (card("reflog-card", "Reflog", cx).child(self.reflog.clone()), None)
+            (card("reflog-card", "Reflog", cx).child(self.reflog.clone()), None, None)
         } else {
             let graph = card("graph", "Histórico", cx).child(self.history.clone());
-            (graph, self.render_seen(cx))
+            (graph, self.render_seen(cx), self.render_bisect(cx))
         };
         let graph = resizable_panel().child(
             v_flex()
@@ -490,6 +497,7 @@ impl RepositoryView {
                 .gap(ui(HALF_GAP * 2.))
                 .when(is_open, |it| it.pb(gap))
                 .children(seen)
+                .children(bisect)
                 .child(div().flex_1().min_h_0().child(graph.bg(colors(cx).editor))),
         );
         let diff = sized(self.layout.diff, Layout::DIFF, cx).child(

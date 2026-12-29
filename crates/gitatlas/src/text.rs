@@ -72,7 +72,11 @@ pub fn short_path(path: &Path, home: &Path) -> String {
 
 /// What is checked out.
 pub fn branch(status: &Status) -> String {
-    status.branch.clone().unwrap_or_else(|| "fora de uma branch".into())
+    let outside = || match &status.bisect {
+        Some(bisect) => format!("bisect em {}", &bisect.head[..7]),
+        None => "fora de uma branch".into(),
+    };
+    status.branch.clone().unwrap_or_else(outside)
 }
 
 /// What most needs attention in a repository, in a few words.

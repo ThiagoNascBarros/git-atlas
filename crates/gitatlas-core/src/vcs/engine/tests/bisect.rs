@@ -64,6 +64,9 @@ fn finds_the_commit_and_goes_back_to_the_branch() {
 fn every_step_goes_back_and_forth() {
     let (bench, hashes) = ready();
     let mut before = vec![bench.search()];
+    let entry = bench.engine.start_bisect().unwrap();
+    assert_eq!(entry.label, "Procurar o commit com erro");
+    before.push(bench.search());
     bench.mark(&hashes[7], Mark::Bad).unwrap();
     before.push(bench.search());
     bench.mark(&hashes[0], Mark::Good).unwrap();

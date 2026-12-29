@@ -49,6 +49,8 @@ pub struct DetailsView {
     signature: Option<Signature>,
     /// The hash of a commit that no branch has.
     lost: Option<String>,
+    /// The hash of the one that is checked out for someone to test.
+    tested: Option<String>,
     files: Entity<FilesView>,
     is_read_only: bool,
 }
@@ -61,6 +63,7 @@ impl DetailsView {
             details: None,
             signature: None,
             lost: None,
+            tested: None,
             files: cx.new(|cx| FilesView::new(as_tree, cx)),
             is_read_only: false,
         }
@@ -105,6 +108,19 @@ impl DetailsView {
     pub fn set_lost(&mut self, lost: Option<String>, cx: &mut Context<Self>) {
         self.lost = lost;
         cx.notify();
+    }
+
+    pub fn set_tested(&mut self, tested: Option<String>, cx: &mut Context<Self>) {
+        self.tested = tested;
+        cx.notify();
+    }
+
+    fn render_tested(&self, commit: &Commit, cx: &mut Context<Self>) -> Option<AnyElement> {
+        const TESTED: &str = "Os arquivos estão como neste commit. Teste e diga se o erro aparece.";
+        self.tested.as_ref().filter(|hash| **hash == commit.hash)?;
+        let note = div().id("tested-commit").aria_label(TESTED);
+        let note = note.text_color(colors(cx).secondary).child(TESTED).test_support();
+        Some(note.into_any_element())
     }
 
     fn render_lost(&self, commit: &Commit, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -273,6 +289,7 @@ impl DetailsView {
                     }),
             )
             .children(self.render_lost(commit, cx))
+            .children(self.render_tested(commit, cx))
     }
 }
 

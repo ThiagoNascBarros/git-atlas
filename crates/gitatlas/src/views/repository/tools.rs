@@ -11,7 +11,10 @@ use gpui_kit::{
     px,
 };
 
-use super::{RepositoryEvent, RepositoryView};
+use super::{
+    RepositoryEvent, RepositoryView,
+    menu::{BisectStep, Request},
+};
 use crate::{assets::AppIcon, theme::ui};
 
 impl RepositoryView {
@@ -21,6 +24,8 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         const NAME: &str = "Ferramentas";
+        let can_search =
+            self.status.has_commits && self.status.bisect.is_none() && self.read_only.is_none();
         let this = cx.weak_entity();
         Button::new("tools")
             .ghost()
@@ -41,7 +46,10 @@ impl RepositoryView {
                         this.update(cx, |_, cx| cx.emit(event.clone())).ok();
                     })
                 };
-                menu.item(item(AppIcon::History, "Reflog", RepositoryEvent::Reflog))
+                let menu = menu.item(item(AppIcon::History, "Reflog", RepositoryEvent::Reflog));
+                let start = RepositoryEvent::Ask(Request::Bisect(BisectStep::Start));
+                let search = item(AppIcon::Beaker, "Procurar o commit com erro", start);
+                menu.when(can_search, |menu| menu.item(search))
             })
     }
 }

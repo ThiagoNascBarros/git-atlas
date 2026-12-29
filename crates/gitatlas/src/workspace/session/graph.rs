@@ -52,6 +52,15 @@ impl RepositorySession {
         }
     }
 
+    /// Selects a commit even if the graph does not have it, or not yet.
+    pub(super) fn show_in_graph(&mut self, hash: String, cx: &mut Context<Self>) {
+        self.history.update(cx, |history, cx| {
+            if !history.go_to(&hash, cx) {
+                history.select(Selection::Commit(hash), cx);
+            }
+        });
+    }
+
     /// Reads the list of commits again, if it is not the same.
     pub(super) fn refresh_history(&mut self, cx: &mut Context<Self>) {
         let view = self.view.read(cx);

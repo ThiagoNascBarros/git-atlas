@@ -46,6 +46,20 @@ impl Bisect {
         self.marks.iter().find(|(marked, _)| marked == hash).map(|(_, mark)| *mark)
     }
 
+    /// Where to go back to, as the user reads it.
+    pub fn from_name(&self) -> &str {
+        let is_hash = self.from.len() >= 40 && self.from.bytes().all(|it| it.is_ascii_hexdigit());
+        if is_hash { &self.from[..7] } else { &self.from }
+    }
+
+    /// The commit that brought the error, if it is already known.
+    pub fn found(&self) -> Option<&Commit> {
+        match &self.stage {
+            BisectStage::Found(commit) => Some(commit),
+            _ => None,
+        }
+    }
+
     pub fn has(&self, mark: Mark) -> bool {
         self.marks.iter().any(|(_, it)| *it == mark)
     }
@@ -233,6 +247,7 @@ mod tests {
         let it = bisect(&sandbox);
         assert_eq!(it.terms, ["lento", "rápido"]);
         assert_eq!(it.from, hashes[7]);
+        assert_eq!(it.from_name(), &hashes[7][..7]);
         assert_eq!(it.mark_of(&hashes[1]), Some(Mark::Good));
         assert_eq!(it.mark_of(&hashes[7]), Some(Mark::Bad));
     }

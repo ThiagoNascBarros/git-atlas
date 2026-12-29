@@ -75,6 +75,7 @@ impl Workspace {
             Request::Graph(change) => {
                 session.update(cx, |it, cx| it.change_graph(change, cx));
             }
+            Request::Bisect(step) => session.update(cx, |it, cx| it.on_bisect(step, cx)),
             Request::Copied(text) => {
                 window.push_notification(toast(NotificationType::Success, text), cx);
             }
@@ -211,8 +212,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let title = format!("Mudar para {}?", trip.name());
-        let form = cx.new(|_| SwitchForm::new(trip.name(), files));
+        let title = trip.question();
+        let form = cx.new(|_| SwitchForm::new(trip.place(), files));
         let session = session.clone();
         cx.subscribe_in(&form, window, move |_, _, event, window, cx| {
             if let SwitchFormEvent::Go(carry) = *event {
