@@ -42,6 +42,7 @@ pub use hunks::{Block, LineAction, Lines, blocks};
 pub use log::{HistoryPage, HistoryReader};
 pub use message::{Message, Person};
 pub use model::*;
+pub(crate) use network::explain;
 pub use network::{Cancel, Network};
 pub use operation::{Operation, OperationKind};
 pub use progress::Progress;
@@ -104,7 +105,7 @@ impl Git {
 
     /// A command that asks nothing, runs no program the repository picked and takes paths as they
     /// are written.
-    fn command(&self, folder: &Path) -> Command {
+    pub(crate) fn command(&self, folder: &Path) -> Command {
         let mut command = Command::new(&self.program);
         command
             .current_dir(folder)
