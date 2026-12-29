@@ -140,6 +140,11 @@ fn the_keyboard_chooses_files_and_leaves() {
     ui.press("escape");
     ui.wait_until("sair", |ui| !ui.shows("Dividir em 2"));
     assert_eq!(titles(&sandbox), START);
+    // The list of commits has the keyboard again.
+    ui.press("down");
+    let next = Selection::Commit(sandbox.git(&["rev-parse", "HEAD~1"]).trim().to_owned());
+    let history = ui.history();
+    assert_eq!(ui.with(|_, cx| history.read(cx).selected().cloned()), Some(next));
     ui.right_click("Commit: Separa locais e remotas");
     ui.click("Dividir commit");
     ui.wait_until("abrir", |ui| ui.shows("Novo novo.rs no commit 2"));

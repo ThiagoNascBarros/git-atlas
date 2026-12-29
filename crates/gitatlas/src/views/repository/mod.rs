@@ -150,6 +150,8 @@ pub struct RepositoryView {
     shows_conflicts: bool,
     /// In place of the panels, while someone arranges the commits of a rebase or divides one.
     over: Option<AnyView>,
+    /// It just left, and the list of commits is next.
+    gives_keyboard: bool,
     /// The operation that stopped is going on.
     is_working: bool,
     /// What the user did last, in their words, and what they undid last.
@@ -236,6 +238,7 @@ impl RepositoryView {
             floating: None,
             shows_conflicts: false,
             over: None,
+            gives_keyboard: false,
             is_working: false,
             next_undo: None,
             next_redo: None,
@@ -325,6 +328,7 @@ impl RepositoryView {
 
     /// Shows this in place of the panels, or brings them back.
     pub fn show_over(&mut self, over: Option<AnyView>, cx: &mut Context<Self>) {
+        self.gives_keyboard = over.is_none();
         self.over = over;
         cx.notify();
     }
@@ -566,6 +570,9 @@ fn sized(size: f32, (least, most): (f32, f32), cx: &gpui_kit::App) -> ResizableP
 
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.gives_keyboard) && !self.shows_conflicts {
+            self.history.update(cx, |it, cx| it.focus(window, cx));
+        }
         let narrow = Self::is_narrow(window, cx);
         let content = match &self.over {
             _ if self.shows_conflicts => self.conflicts.clone().into_any_element(),

@@ -221,6 +221,26 @@ fn the_ones_after_it_stay_as_they_were() {
 }
 
 #[test]
+fn an_old_commit_that_git_would_not_write_today_is_not_in_the_way() {
+    for who in ["A <a@a> 1300000000 +51800", "A <a@a <b>> 1300000000 +0000", "<a@a> -1 +0000"] {
+        let bench = bench();
+        let sandbox = &bench.sandbox;
+        let base = sandbox.commit_hash("a.txt", "um\n", "Um");
+        let tree = tree(&bench, "HEAD");
+        let old = format!("tree {tree}parent {base}\nauthor {who}\ncommitter {who}\n\nVelho\n");
+        sandbox.write("velho", &old);
+        let old = sandbox.git(&["hash-object", "-t", "commit", "-w", "--literally", "velho"]);
+        fs::remove_file(sandbox.path().join("velho")).unwrap();
+        sandbox.git(&["reset", "-q", "--hard", old.trim()]);
+        let tip = sandbox.commit_hash("a.txt", "dois\n", "Dois");
+        bench.engine.reword(&tip, &base, "Outro").unwrap();
+        assert_eq!(sandbox.git(&["log", "--format=%s"]).trim(), "Dois\nVelho\nOutro");
+        let old = sandbox.git(&["cat-file", "commit", "HEAD~1"]);
+        assert!(old.contains(&format!("author {who}\n")), "{old}");
+    }
+}
+
+#[test]
 fn a_commit_with_many_after_it_takes_a_moment() {
     let bench = bench();
     let sandbox = &bench.sandbox;

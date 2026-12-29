@@ -173,7 +173,9 @@ struct Keeper {
 
 impl Keeper {
     fn start(runner: &mut Runner<'_>) -> Result<Self, GitError> {
-        let arguments = ["hash-object", "-t", "commit", "-w", "--stdin-paths"];
+        // `--literally`, since the history may have what Git wrote or let in years ago, and would
+        // refuse today.
+        let arguments = ["hash-object", "-t", "commit", "-w", "--literally", "--stdin-paths"];
         let mut command = runner.repository().command();
         command.args(arguments);
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
