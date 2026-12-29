@@ -61,6 +61,11 @@ pub enum GitError {
     BranchExists(String),
     #[error("\"{0}\" não serve como nome de branch. Use letras, números, - _ . e / sem espaços.")]
     BadBranchName(String),
+    #[error(
+        "O repositório ainda não tem commits. Faça o primeiro antes de criar uma branch sem mudar \
+         para ela."
+    )]
+    NoCommits,
     #[error("\"{0}\" é a branch atual. Mude para outra antes de excluir.")]
     BranchInUse(String),
     #[error(
@@ -111,6 +116,7 @@ impl GitError {
             Self::ChangesInTheWay(_) => "changes-in-the-way",
             Self::BranchExists(_) => "branch-exists",
             Self::BadBranchName(_) => "bad-branch-name",
+            Self::NoCommits => "no-commits",
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
             Self::Failed(_) => "git-failed",
