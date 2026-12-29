@@ -242,7 +242,11 @@ impl Engine {
             EntryKind::Redo(id) => (id, Direction::Forward),
         };
         let entries = self.entries()?;
-        Ok(entries.iter().find(|it| it.id == id).and_then(|it| it.delta.folder_left(direction)))
+        let Some(entry) = entries.iter().find(|it| it.id == id) else { return Ok(None) };
+        // The one of a submodule is written from the folder of the project.
+        let inner = entry.delta.inner(direction).filter(|(_, _, leaves)| *leaves);
+        let folder = entry.delta.folder_left(direction).or(inner.map(|(path, ..)| path));
+        Ok(folder.map(|folder| self.repository.root().join(folder)))
     }
 
     /// Everything that was done, from the oldest to the newest.

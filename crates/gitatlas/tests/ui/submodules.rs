@@ -184,6 +184,38 @@ fn a_clean_one_leaves_at_once_and_comes_back() {
 }
 
 #[test]
+fn its_tab_goes_with_the_undo_and_the_redo() {
+    let (sandbox, library) = (project(), library());
+    let mut ui = open(sandbox.path());
+    ui.click("Ferramentas");
+    ui.click("Adicionar submódulo");
+    ui.fill("submodule-url", library.path().to_str().unwrap());
+    ui.fill("submodule-path", "vendor/temas");
+    ui.press("enter");
+    let row = "vendor/temas, no commit do projeto";
+    ui.wait_until("the end", |ui| ui.shows(row) && !ui.shows("Pasta no projeto"));
+    let open_and_come_back = |ui: &mut Ui| {
+        ui.double_click(row);
+        ui.wait_until("the tab", |ui| ui.shows("Fechar temas"));
+        ui.press("ctrl-shift-tab");
+        ui.wait_until("the project", |ui| ui.shows(row));
+    };
+    open_and_come_back(&mut ui);
+    ui.press("ctrl-z");
+    ui.wait_until("only this tab", |ui| !ui.shows("Fechar temas") && !ui.shows(row));
+    ui.press("ctrl-shift-z");
+    ui.wait_until("the way forward", |ui| ui.shows(row));
+    ui.click(row);
+    ui.press("delete");
+    ui.wait_until("that it left", |ui| !ui.shows(row));
+    ui.press("ctrl-z");
+    ui.wait_until("the way back", |ui| ui.shows(row));
+    open_and_come_back(&mut ui);
+    ui.press("ctrl-shift-z");
+    ui.wait_until("only this tab again", |ui| !ui.shows("Fechar temas") && !ui.shows(row));
+}
+
+#[test]
 fn asks_before_losing_what_is_in_one() {
     let (sandbox, _library) = with_three();
     fs::write(sandbox.path().join("vendor/icones/lupa.svg"), "dois\n").unwrap();
