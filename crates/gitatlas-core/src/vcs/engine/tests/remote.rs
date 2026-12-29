@@ -302,7 +302,10 @@ fn sends_a_new_branch_and_follows_it() {
     let branch = references.local.iter().find(|it| it.name == "feature/x").unwrap();
     assert_eq!(branch.upstream.as_deref(), Some("origin/feature/x"));
     let sent = bench.engine.push(&quiet(), "feature/x", None).unwrap();
-    assert!(!sent.is_new);
+    assert!(!sent.is_new && sent.had_all);
+    bench.sandbox.git(&["switch", "-q", "feature/x"]);
+    bench.sandbox.commit("c.txt", "dois\n", "Outro");
+    assert!(!bench.engine.push(&quiet(), "feature/x", None).unwrap().had_all);
     // What is on the server does not come back.
     assert!(bench.engine.undo().unwrap().is_none());
 }
