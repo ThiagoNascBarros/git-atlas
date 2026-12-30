@@ -54,6 +54,9 @@ impl Workspace {
             }
             Request::Pull(branch) => session.update(cx, |it, cx| it.pull(branch, cx)),
             Request::Push(branch) => session.update(cx, |it, cx| it.push(branch, cx)),
+            Request::FetchFrom(remote) => session.update(cx, |it, cx| it.fetch_from(remote, cx)),
+            Request::CopyAddress(remote) => Self::copy_address(&session, remote, window, cx),
+            Request::Remotes => self.show_remotes(session, false, window, cx),
             Request::CreateBranch(from) => {
                 let view = session.read(cx).view().clone();
                 view.update(cx, |view, cx| view.ask_branch(from, window, cx));

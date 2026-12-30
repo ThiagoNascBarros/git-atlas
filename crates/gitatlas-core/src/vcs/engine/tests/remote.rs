@@ -79,7 +79,7 @@ fn a_fetch_brings_news_and_is_not_something_to_undo() {
     assert!(bench.sandbox.repository.last_fetch().is_some());
     let (label, line) = journal(&bench).pop().unwrap();
     assert_eq!(label, "Buscar");
-    assert!(line.ends_with(" fetch --progress --all"), "{line}");
+    assert!(line.ends_with(" fetch --progress origin"), "{line}");
     assert_eq!(bench.engine.undo().unwrap().unwrap().label, "Preparar a.txt");
 }
 

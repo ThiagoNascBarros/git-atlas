@@ -4,7 +4,10 @@ use std::thread;
 
 use gitatlas_core::vcs::{
     engine::{Engine, Pulled, Sent},
-    git::{Askpass, Cancel, Changed, GitError, Network, OnlyThere, Progress, PullMode, Repository},
+    git::{
+        Askpass, Cancel, Changed, GitError, Network, OnlyThere, Progress, PullMode, Repository,
+        without_password,
+    },
 };
 use gpui_kit::{App, AppContext as _, Context, Task};
 
@@ -26,6 +29,7 @@ impl Drop for Running {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Online {
     Fetch,
+    FetchFrom(String),
     Pull(String),
     PullAll,
     Push(String),
@@ -56,7 +60,7 @@ enum Message {
 impl Online {
     fn kind(&self) -> WorkKind {
         match self {
-            Self::Fetch => WorkKind::Fetch,
+            Self::Fetch | Self::FetchFrom(_) => WorkKind::Fetch,
             Self::Pull(_) | Self::PullAll => WorkKind::Pull,
             Self::Push(_) | Self::PullAndPush(_) | Self::ForcePush(..) => WorkKind::Push,
         }
@@ -64,7 +68,7 @@ impl Online {
 
     fn branch(&self) -> Option<&str> {
         match self {
-            Self::Fetch | Self::PullAll => None,
+            Self::Fetch | Self::FetchFrom(_) | Self::PullAll => None,
             Self::Pull(branch)
             | Self::Push(branch)
             | Self::PullAndPush(branch)
@@ -76,6 +80,7 @@ impl Online {
     fn purpose(&self, name: &str) -> String {
         match self {
             Self::Fetch => format!("Para buscar em {name}."),
+            Self::FetchFrom(remote) => format!("Para buscar de {remote} em {name}."),
             Self::PullAll => format!("Para puxar as branches de {name}."),
             Self::Pull(branch) => format!("Para puxar {branch} em {name}."),
             Self::Push(branch) | Self::PullAndPush(branch) | Self::ForcePush(branch, _) => {
@@ -96,6 +101,10 @@ impl Online {
         Ok(match self {
             Self::Fetch => {
                 engine.fetch(network)?;
+                Outcome::Fetched
+            }
+            Self::FetchFrom(remote) => {
+                engine.fetch_from(network, remote)?;
                 Outcome::Fetched
             }
             Self::Pull(branch) => Outcome::Pulled(engine.pull(network, branch, mode(branch))?),
@@ -128,7 +137,7 @@ fn look_at_server(engine: &Engine, network: &Network, branch: &str) -> Result<Ou
     engine.fetch_from(network, &remote)?;
     match engine.repository().only_on_server(branch)?.count {
         0 => Err(GitError::PushRejected),
-        commits => Ok(Outcome::Rejected { remote, commits }),
+        commits => Ok(Outcome::Rejected { remote: without_password(&remote), commits }),
     }
 }
 
@@ -153,6 +162,10 @@ impl RepositorySession {
     /// It may not be the branch that is checked out.
     pub fn pull(&mut self, branch: String, cx: &mut Context<Self>) {
         self.go_online(Online::Pull(branch), cx);
+    }
+
+    pub fn fetch_from(&mut self, remote: String, cx: &mut Context<Self>) {
+        self.go_online(Online::FetchFrom(remote), cx);
     }
 
     pub fn push(&mut self, branch: String, cx: &mut Context<Self>) {
@@ -239,6 +252,7 @@ impl RepositorySession {
         let server = |branch| server_of(references, branch);
         match what {
             Online::Fetch => "Buscando".to_owned(),
+            Online::FetchFrom(remote) => format!("Buscando em {remote}"),
             Online::PullAll => "Puxando todas as branches".to_owned(),
             Online::Pull(branch) => format!("Puxando {branch}"),
             Online::Push(branch) | Online::PullAndPush(branch) | Online::ForcePush(branch, _) => {
@@ -264,6 +278,7 @@ impl RepositorySession {
         match (outcome, branch) {
             // The user asked for it to stop, and a thread that broke has nothing to tell.
             (Some(Ok(Outcome::Fetched)) | Some(Err(GitError::Cancelled)) | None, _) => {}
+            (Some(Err(GitError::NoRemote)), _) => cx.emit(SessionEvent::NoRemote),
             (Some(Err(error)), _) => report(&error, cx),
             (Some(Ok(Outcome::Pulled(pulled))), _) => {
                 let text = told(&pulled, branch, current.as_deref()).into();

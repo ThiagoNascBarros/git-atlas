@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 
 use super::{
-    super::git::{Following, GitError, Network, OperationKind, PullMode, Repository},
+    super::git::{
+        Following, GitError, Network, OperationKind, PullMode, Repository, without_password,
+    },
     Engine, Entry, Runner,
     branches::{Changes, aside},
 };
@@ -42,10 +44,37 @@ struct Forward {
 impl Engine {
     /// Brings what every server has, and changes no branch.
     pub fn fetch(&self, network: &Network) -> Result<(), GitError> {
-        if self.repository().run(["remote"])?.is_empty() {
+        let (servers, is_only) = self.servers()?;
+        let commands: Vec<_> = servers.iter().map(|it| ["fetch", "--progress", it]).collect();
+        let commands: Vec<_> = commands.iter().map(<[&str; 3]>::as_slice).collect();
+        self.online_with(network, "Buscar", &commands, |results| {
+            if is_only {
+                return results.into_iter().collect();
+            }
+            let results = servers.iter().cloned().zip(results);
+            let failures = results.filter_map(|(name, result)| Some((name, result.err()?)));
+            GitError::of_servers(failures.collect())
+        })
+    }
+
+    /// The ones that take part when it is from all of them, and whether there are no others.
+    fn servers(&self) -> Result<(Vec<String>, bool), GitError> {
+        let names = self.repository().run(["remote"])?;
+        let names = String::from_utf8_lossy(&names);
+        let all: Vec<_> = names.lines().map(str::to_owned).collect();
+        if all.is_empty() {
             return Err(GitError::NoRemote);
         }
-        self.online(network, "Buscar", &["fetch", "--progress", "--all"])
+        let is_only = all.len() == 1;
+        let takes_part = |name: &String| {
+            // The second one is how it was called before, and Git still takes it.
+            !["skipFetchAll", "skipDefaultUpdate"].iter().any(|key| {
+                let key = format!("remote.{name}.{key}");
+                let value = self.repository().run(["config", "--get", "--type=bool", &key]);
+                value.is_ok_and(|value| value.trim_ascii() == b"true")
+            })
+        };
+        Ok((all.into_iter().filter(takes_part).collect(), is_only))
     }
 
     /// The same, from one of them.
@@ -179,7 +208,9 @@ impl Engine {
         arguments.extend(lease.as_deref());
         arguments.extend([remote.as_str(), &what]);
         let verb = if over.is_some() { "Forçar envio de" } else { "Enviar" };
-        self.online(network, &format!("{verb} {branch} para {remote}"), &arguments)?;
+        let shown = without_password(&remote);
+        self.online(network, &format!("{verb} {branch} para {shown}"), &arguments)?;
+        let remote = shown;
         Ok(Sent { remote, is_new, had_all })
     }
 

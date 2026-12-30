@@ -1,5 +1,6 @@
 //! What the window tells over everything else.
 
+use gitatlas_core::vcs::git::GitError;
 use gpui_kit::{
     IntoElement as _, ParentElement as _, SharedString, Styled as _, WeakEntity,
     component::{
@@ -39,6 +40,11 @@ pub enum Notice {
         session: WeakEntity<RepositorySession>,
         workspace: WeakEntity<Workspace>,
     },
+    /// There is no server to talk to.
+    NoRemote {
+        session: WeakEntity<RepositorySession>,
+        workspace: WeakEntity<Workspace>,
+    },
 }
 
 impl Notice {
@@ -62,6 +68,25 @@ impl Notice {
                 .autohide(true),
             Self::Rejected { branch, remote, commits, session, workspace } => {
                 rejected(branch, remote, commits, session, workspace)
+            }
+            Self::NoRemote { session, workspace } => {
+                let text = GitError::NoRemote.to_string();
+                toast(NotificationType::Warning, text).autohide(false).action(move |_, _, cx| {
+                    let (session, workspace) = (session.clone(), workspace.clone());
+                    Button::new("first-remote")
+                        .small()
+                        .label("Adicionar um remoto")
+                        .accessibility_label("Adicionar um remoto")
+                        .on_click(cx.listener(move |notification, _, window, cx| {
+                            if let Some(session) = session.upgrade() {
+                                let show = |this: &mut Workspace, cx: &mut gpui_kit::Context<_>| {
+                                    this.show_remotes(session, true, window, cx);
+                                };
+                                workspace.update(cx, show).ok();
+                            }
+                            notification.dismiss(window, cx);
+                        }))
+                })
             }
         }
     }

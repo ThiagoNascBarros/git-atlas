@@ -63,6 +63,7 @@ app_icons! {
     Globe => "globe",
     History => "history",
     Info => "info",
+    Link => "link",
     List => "text-bullet-list",
     Paste => "clipboard-paste",
     Pause => "pause",

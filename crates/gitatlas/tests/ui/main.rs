@@ -24,6 +24,7 @@ mod merge;
 mod references;
 mod refresh;
 mod remote;
+mod remotes;
 mod search;
 mod settings;
 mod stage;

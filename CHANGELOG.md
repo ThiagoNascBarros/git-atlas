@@ -15,6 +15,11 @@
   window of its own. What is typed only goes to Git or SSH, and Git keeps a password only when asked to (Atlas-031)
 - Clones a repository, with the progress and a way to stop, all of it or only the last commits, and creates one with the
   files to ignore, a license and the name of the first branch (Atlas-029)
+- Shows the servers of a repository, tests whether they answer, and adds, changes and removes them, with a way back. A
+  fetch can forget the branches that left the server (Atlas-032)
+- The password or the key in the address of a server is not shown and goes to no file of the app, and what the app writes
+  about a repository is only for the user to read (Atlas-032)
+- With several servers, a fetch goes on after one that fails and tells which one it was (Atlas-032)
 - A copy that only missed its files, as when Git LFS is not installed, stays and opens (Atlas-029)
 - The arrows go around the commits as soon as a repository opens (Atlas-029)
 

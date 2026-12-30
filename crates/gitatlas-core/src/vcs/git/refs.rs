@@ -1,6 +1,6 @@
 //! Branches, remote branches and tags, each with the commit it points to.
 
-use super::{Flow, GitError, Repository, Stash};
+use super::{Flow, GitError, Repository, Stash, without_password};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct References {
@@ -126,17 +126,20 @@ impl Repository {
         count.parse().map_err(|_| GitError::Unexpected(count))
     }
 
-    /// Changes whenever a branch, a tag, a stash, what is checked out or a name of Git Flow does.
-    /// Cheaper than reading them, because it does not compare each branch with its server.
+    /// Changes whenever a branch, a tag, a stash, a server, what is checked out or a name of Git Flow
+    /// does. Cheaper than reading them, because it does not compare each branch with its server.
     pub fn references_state(&self) -> Result<String, GitError> {
-        let format = "--format=%(HEAD)%(objectname)%(refname)%(upstream)";
+        let format = "--format=%(HEAD)%(objectname)%(refname)%(upstream) %(push:remotename)";
         let kinds = ["refs/heads", "refs/remotes", "refs/tags"];
         let output = self.run(["for-each-ref", format].into_iter().chain(kinds))?;
         let head = self.head()?.unwrap_or_default();
         let stashes = self.run(["stash", "list", "--format=%H%gs"])?;
         let text = |output: &[u8]| String::from_utf8_lossy(output).into_owned();
+        // One without branches is also in the list.
+        let remotes = self.run(["remote"])?;
         let flow = self.flow_config()?;
-        Ok(format!("{head}\n{}\n{}\n{flow}", text(&output), text(&stashes)))
+        let [output, stashes, remotes] = [&output, &stashes, &remotes].map(|it| text(it));
+        Ok(format!("{head}\n{output}\n{stashes}\n{remotes}\n{flow}"))
     }
 }
 
@@ -156,7 +159,7 @@ fn parse(text: &str, remotes: &str) -> References {
             references.local.push(LocalBranch {
                 name: name.to_owned(),
                 hash,
-                sends_to: Some(push.to_owned())
+                sends_to: Some(without_password(push))
                     .filter(|push| !push.is_empty() && !is_of_another(upstream, push, name)),
                 is_current: head == "*",
                 upstream: Some(upstream.to_owned()).filter(|name| !name.is_empty()),
@@ -206,6 +209,13 @@ mod tests {
         let _server = sandbox.with_server();
         let state = sandbox.repository.references_state().unwrap();
         assert_eq!(state, sandbox.repository.references_state().unwrap());
+        sandbox.git(&["remote", "add", "fork", "/nada"]);
+        let with_fork = sandbox.repository.references_state().unwrap();
+        assert_ne!(state, with_fork);
+        sandbox.git(&["config", "remote.pushDefault", "fork"]);
+        assert_ne!(with_fork, sandbox.repository.references_state().unwrap());
+        sandbox.git(&["config", "--unset", "remote.pushDefault"]);
+        sandbox.git(&["remote", "remove", "fork"]);
         sandbox.commit("a.txt", "dois\n", "Dois");
         assert_ne!(state, sandbox.repository.references_state().unwrap());
         sandbox.git(&["switch", "-q", "-c", "feature/x", "HEAD~1"]);

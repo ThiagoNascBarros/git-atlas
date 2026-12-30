@@ -37,6 +37,8 @@ pub enum Target {
     /// From the newest to the oldest.
     Commits(Vec<String>),
     Stash(String),
+    /// A server, by its name.
+    Server(String),
     /// What no commit has yet.
     Changes,
 }
@@ -87,6 +89,10 @@ pub enum Request {
     /// These are for branches of here, that may not be the one that is checked out.
     Pull(String),
     Push(String),
+    FetchFrom(String),
+    CopyAddress(String),
+    /// The servers, to change them.
+    Remotes,
     /// From here or, without it, from what is checked out.
     CreateBranch(Option<Origin>),
     /// On this commit or, without it, on the one that is checked out.
@@ -452,6 +458,16 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             vec![
                 vec![of(StashAction::Apply), of(StashAction::Pop)],
                 vec![of(StashAction::Drop).on(Shortcut::Delete).danger()],
+            ]
+        }
+        Target::Server(name) => {
+            let fetch = Request::FetchFrom(name.clone());
+            vec![
+                vec![item(AppIcon::CloudArrowDown, format!("Buscar em {name}"), fetch)],
+                vec![
+                    item(AppIcon::Link, "Copiar endereço", Request::CopyAddress(name.clone())),
+                    item(AppIcon::Settings, "Configurar remotos", Request::Remotes),
+                ],
             ]
         }
         Target::Changes => vec![
