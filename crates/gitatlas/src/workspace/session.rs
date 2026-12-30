@@ -1,6 +1,7 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
 mod branches;
+mod commits;
 mod conflicts;
 mod halfway;
 mod merge;

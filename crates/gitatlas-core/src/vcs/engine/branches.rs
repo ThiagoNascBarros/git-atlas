@@ -70,16 +70,17 @@ pub(super) struct Changes {
     new: Vec<PathBuf>,
     pub in_the_way: Vec<PathBuf>,
     /// Among those, the ones that Git does not know. It would write over them or stop halfway.
-    unknown_in_the_way: Vec<PathBuf>,
+    pub unknown_in_the_way: Vec<PathBuf>,
 }
 
 impl Changes {
     /// `target` is the commit to go to. It is relative to what is checked out.
     pub fn find(repository: &Repository, target: &str) -> Result<Self, GitError> {
-        Self::between(repository, &format!("HEAD..{target}"))
+        Self::between(repository, &["HEAD", target])
     }
 
-    pub fn between(repository: &Repository, range: &str) -> Result<Self, GitError> {
+    /// About what changes between two places, as `git diff` takes them.
+    pub fn between(repository: &Repository, places: &[&str]) -> Result<Self, GitError> {
         let status = repository.status()?;
         if status.operation.is_some() || !status.conflicts.is_empty() {
             return Err(GitError::OperationLeft);
@@ -95,7 +96,8 @@ impl Changes {
         if repository.head()?.is_some() {
             let compare = |filter| {
                 let (names, renames) = ("--name-only", "--no-renames");
-                repository.paths(["diff", names, renames, "-z", filter, range, "--"])
+                let options = ["diff", names, renames, "-z", filter];
+                repository.paths(options.iter().chain(places).chain(&["--"]))
             };
             differ = compare("--diff-filter=MDT")?;
             come = compare("--diff-filter=A")?;

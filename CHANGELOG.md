@@ -27,6 +27,10 @@
 - A branch dragged over another opens a menu with what can be done with the two: join them or only move forward. The same
   is in the menu of each branch, in the new "Mesclar" button and on the keyboard, where Shift+F10 opens the menu of the
   selected row (Atlas-024)
+- Applies commits to the branch and reverts them, one or several chosen with Ctrl or Shift. What would change nothing is
+  left out, and conflicts are solved as in a merge (Atlas-025)
+- Takes the branch back to a commit: the commits after it are ready again, become changes or leave the files too, which
+  asks first and can be undone (Atlas-025)
 
 ## 0.3.0 - 2026-12-28
 

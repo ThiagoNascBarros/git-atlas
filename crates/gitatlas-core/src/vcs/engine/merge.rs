@@ -70,7 +70,7 @@ impl Engine {
             });
         }
         let Changes { known, in_the_way, .. } =
-            Changes::between(repository, &format!("{into}...{from}"))?;
+            Changes::between(repository, &[&format!("{into}...{from}")])?;
         let blocks = match is_here {
             true => in_the_way,
             false => in_the_way_of_both(repository, &into, in_the_way)?,

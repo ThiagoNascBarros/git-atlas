@@ -6,6 +6,7 @@ mod avatars;
 mod blocks;
 mod branches;
 mod commit;
+mod commits;
 mod common;
 mod conflicts;
 mod details;

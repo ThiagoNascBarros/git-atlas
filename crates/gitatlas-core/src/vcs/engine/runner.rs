@@ -20,7 +20,7 @@ pub struct Command {
 pub struct Runner<'a> {
     repository: &'a Repository,
     commands: Vec<Command>,
-    /// Why Git stopped, when it left something halfway.
+    /// Why Git stopped, when it left something halfway, or something to know when it did not.
     notice: Option<String>,
 }
 
@@ -35,6 +35,11 @@ impl<'a> Runner<'a> {
 
     pub(super) fn take_notice(&mut self) -> Option<String> {
         self.notice.take()
+    }
+
+    /// Something for the user to know, though it all worked.
+    pub(super) fn tell(&mut self, notice: String) {
+        self.notice = Some(notice);
     }
 
     /// Runs what may stop halfway, such as a merge. Stopping with conflicts to solve, or further
