@@ -6,7 +6,7 @@ use gitatlas_core::vcs::{
 };
 use gpui_kit::{App, Context};
 
-use super::{RepositorySession, SessionEvent, report};
+use super::{RepositorySession, SessionEvent};
 
 impl RepositorySession {
     /// The operation that is halfway, and the branch that it is about.
@@ -53,6 +53,7 @@ impl RepositorySession {
                 this.set_working(false, cx);
                 if done.is_ok() {
                     this.leave_conflicts(cx);
+                    cx.emit(SessionEvent::CommitSolved);
                     cx.emit(SessionEvent::Told(format!("O {name} foi abortado.").into()));
                 }
                 then(done.err().map(|error| error.to_string()), cx);
@@ -79,8 +80,11 @@ impl RepositorySession {
                 this.set_working(false, cx);
                 then(this, done.is_ok(), cx);
                 match done {
-                    Ok(entry) => this.stepped(format!("O {name} foi concluído."), entry, cx),
-                    Err(error) => report(&error, cx),
+                    Ok(entry) => {
+                        cx.emit(SessionEvent::CommitSolved);
+                        this.stepped(format!("O {name} foi concluído."), entry, cx);
+                    }
+                    Err(error) => cx.emit(SessionEvent::CommitFailed(error.to_string().into())),
                 }
             },
             cx,

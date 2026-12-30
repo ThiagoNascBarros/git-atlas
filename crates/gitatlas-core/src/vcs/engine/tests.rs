@@ -11,6 +11,8 @@ mod merge;
 mod operation;
 mod rebase;
 mod remake;
+mod remote;
+mod remotes;
 mod tags;
 
 struct Bench {

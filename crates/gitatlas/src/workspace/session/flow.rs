@@ -1,8 +1,8 @@
 //! Finishing what Git Flow starts, and the names that it uses.
 
 use gitatlas_core::vcs::{
-    engine::{Engine, Entry},
-    git::{FinishPlan, Flow, GitError},
+    engine::Engine,
+    git::{FinishPlan, Flow, GitError, Network},
 };
 use gpui_kit::{App, AppContext as _, Context, Task};
 
@@ -29,9 +29,14 @@ fn finished(plan: &FinishPlan) -> String {
 }
 
 /// The branches that got something and the tag go together.
-fn send(engine: &Engine, remote: &str, plan: &FinishPlan) -> Result<Entry, GitError> {
+fn send(
+    engine: &Engine,
+    network: &Network,
+    remote: &str,
+    plan: &FinishPlan,
+) -> Result<(), GitError> {
     let branches: Vec<_> = plan.receivers.iter().map(|it| it.name.clone()).collect();
-    engine.push_flow(remote, &branches, plan.tag.as_deref())
+    engine.push_flow(network, remote, &branches, plan.tag.as_deref())
 }
 
 impl RepositorySession {
@@ -50,13 +55,15 @@ impl RepositorySession {
         cx: &mut Context<Self>,
     ) {
         let (text, server) = (finished(&plan), remote.clone());
+        let purpose = format!("Para enviar o que a branch {} trouxe.", plan.branch);
+        let network = self.network(purpose);
         let act = move |engine: &Engine| {
             let entry = engine.finish_flow(&plan, delete)?;
             let remote = remote.filter(|_| entry.can_undo);
-            let sent = remote.map(|remote| send(engine, &remote, &plan));
+            let sent = remote.map(|remote| send(engine, &network, &remote, &plan));
             Ok((entry, sent))
         };
-        self.perform(
+        self.perform_online(
             act,
             move |_, result, cx| {
                 let problem = match result {
@@ -69,7 +76,7 @@ impl RepositorySession {
                         None
                     }
                     // To take it back only here would not be to undo it.
-                    Ok((_, Some(Ok(_)))) => {
+                    Ok((_, Some(Ok(())))) => {
                         let server = server.unwrap_or_default();
                         let text = format!("{text} Tudo foi enviado para {server}.");
                         cx.emit(SessionEvent::Told(text.into()));

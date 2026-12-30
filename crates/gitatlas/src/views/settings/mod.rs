@@ -3,11 +3,11 @@
 mod tools;
 
 use gitatlas_core::{
-    config::{Settings, ThemeChoice},
+    config::{AutoFetch, Settings, ThemeChoice},
     tools::{Purpose, ToolSetting, Toolbox},
 };
 use gpui_kit::{
-    AnyElement, App, Context, Div, EventEmitter, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
     component::{
@@ -20,7 +20,7 @@ use gpui_kit::{
 };
 
 use self::tools::Commands;
-use super::widgets::choice;
+use super::{accounts::AccountsView, widgets::choice};
 use crate::{
     assets::{AppIcon, SYMBOL},
     theme::{colors, ui},
@@ -32,6 +32,7 @@ pub enum SettingsEvent {
     ReduceMotion(bool),
     AuthorPhotos(bool),
     Tool(Purpose, ToolSetting),
+    AutoFetch(AutoFetch),
     /// The user wants to pick another `git` program.
     ChooseGit,
     /// Copy what a problem report needs.
@@ -42,18 +43,20 @@ pub enum SettingsEvent {
 pub enum Section {
     Appearance,
     Git,
+    Accounts,
     Tools,
     About,
 }
 
 impl Section {
-    const ALL: [Self; 4] = [Self::Appearance, Self::Git, Self::Tools, Self::About];
+    const ALL: [Self; 5] = [Self::Appearance, Self::Git, Self::Accounts, Self::Tools, Self::About];
 
     fn name(self) -> &'static str {
         match self {
             Self::Appearance => "Aparência",
             Self::Git => "Git",
             Self::Tools => "Ferramentas externas",
+            Self::Accounts => "Contas",
             Self::About => "Sobre",
         }
     }
@@ -63,6 +66,7 @@ impl Section {
             Self::Appearance => AppIcon::Moon,
             Self::Git => AppIcon::Branch,
             Self::Tools => AppIcon::Wrench,
+            Self::Accounts => AppIcon::Person,
             Self::About => AppIcon::Info,
         }
     }
@@ -83,13 +87,23 @@ pub struct SettingsView {
     tools: Option<Toolbox>,
     /// Made when they are first drawn, because they need the window.
     commands: Option<Commands>,
+    accounts: Entity<AccountsView>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
-    pub fn new(settings: Settings, git: SharedString) -> Self {
-        Self { section: Section::Appearance, settings, git, tools: None, commands: None }
+    pub fn new(settings: Settings, git: SharedString, accounts: Entity<AccountsView>) -> Self {
+        Self { section: Section::Appearance, settings, git, tools: None, commands: None, accounts }
+    }
+
+    pub fn accounts(&self) -> &Entity<AccountsView> {
+        &self.accounts
+    }
+
+    pub fn show_accounts(&mut self, cx: &mut Context<Self>) {
+        self.section = Section::Accounts;
+        cx.notify();
     }
 
     pub fn update(&mut self, settings: Settings, git: SharedString, cx: &mut Context<Self>) {
@@ -167,7 +181,18 @@ impl SettingsView {
         let choose = Button::new("choose-git")
             .label("Escolher outro")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ChooseGit)));
-        group(cx).child(row("Programa", self.git.clone(), true, choose.into_any_element(), cx))
+        let times = [
+            (AutoFetch::Never, "Nunca"),
+            (AutoFetch::FiveMinutes, "5 min"),
+            (AutoFetch::FifteenMinutes, "15 min"),
+        ];
+        let fetch = choice("Buscar sozinho", &times, self.settings.auto_fetch, cx, |every, cx| {
+            cx.emit(SettingsEvent::AutoFetch(every));
+        });
+        let note = "Procura novidades nos remotos enquanto o app está aberto. Nunca pede senha.";
+        group(cx)
+            .child(row("Programa", self.git.clone(), false, choose.into_any_element(), cx))
+            .child(row("Buscar sozinho", note, true, fetch, cx))
     }
 
     fn render_about(&self, cx: &mut Context<Self>) -> Div {
@@ -211,7 +236,7 @@ fn group(cx: &App) -> Div {
 }
 
 /// One setting: its name, what it does and the control that changes it.
-fn row(
+pub(super) fn row(
     name: &'static str,
     note: impl Into<SharedString>,
     is_last: bool,
@@ -245,8 +270,11 @@ impl Render for SettingsView {
             Section::Appearance => self.render_appearance(cx),
             Section::Git => self.render_git(cx),
             Section::Tools => self.render_tools(window, cx),
+            Section::Accounts => div().child(self.accounts.clone()),
             Section::About => self.render_about(cx),
         };
+        // The way to connect an account has a title of its own.
+        let is_flow = self.section == Section::Accounts && self.accounts.read(cx).flow().is_some();
         let border = cx.theme().border;
         h_flex()
             .size_full()
@@ -277,21 +305,21 @@ impl Render for SettingsView {
                     .py(ui(40.))
                     .gap(ui(20.))
                     .overflow_y_scrollbar()
-                    .child(
-                        v_flex()
-                            .child(
-                                div()
-                                    .text_size(ui(28.))
-                                    .line_height(ui(36.))
-                                    .font_semibold()
-                                    .child(self.section.name()),
-                            )
-                            .children(
-                                self.section.about().map(|about| {
+                    .when(!is_flow, |it| {
+                        it.child(
+                            v_flex()
+                                .child(
+                                    div()
+                                        .text_size(ui(28.))
+                                        .line_height(ui(36.))
+                                        .font_semibold()
+                                        .child(self.section.name()),
+                                )
+                                .children(self.section.about().map(|about| {
                                     div().text_color(colors(cx).secondary).child(about)
-                                }),
-                            ),
-                    )
+                                })),
+                        )
+                    })
                     .child(content),
             )
     }

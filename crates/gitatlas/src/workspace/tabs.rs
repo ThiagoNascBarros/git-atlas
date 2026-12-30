@@ -85,7 +85,19 @@ impl Workspace {
             None => self.read_recents(cx),
             Some(index) => self.read_tab(index, window, cx),
         }
+        self.focus_history(window, cx);
         self.tabs_changed(cx);
+    }
+
+    /// The arrows go around the commits as soon as there is a repository, unless the user is
+    /// already somewhere else.
+    fn focus_history(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Tab { content: Content::Ready(session), .. }) = self.active_tab()
+            && self.focus_handle.is_focused(window)
+        {
+            let history = session.read(cx).view().read(cx).history().clone();
+            history.update(cx, |history, cx| history.focus(window, cx));
+        }
     }
 
     /// Reads the repository of a tab that is not ready yet.
@@ -110,6 +122,7 @@ impl Workspace {
                     Err(problem) => Content::Failed(problem.into()),
                 };
                 this.tabs[index].content = content;
+                this.focus_history(window, cx);
                 this.update_read_only(cx);
                 cx.notify();
             })
@@ -122,26 +135,43 @@ impl Workspace {
         let Opened { repository, status } = opened;
         let layout = self.layout;
         let engine = Engine::new(repository.clone(), self.dirs.journal_folder(repository.root()));
-        let session = cx.new(|cx| RepositorySession::new(engine, status, layout, window, cx));
+        let asker = self.asker.clone();
+        let session =
+            cx.new(|cx| RepositorySession::new(engine, asker, status, layout, window, cx));
         let tools = self.settings.tools.clone();
         session.update(cx, |it, cx| it.read_tools(tools, cx));
         let view = session.read(cx).view().clone();
+        let pull = self.settings.pull;
+        view.update(cx, |view, cx| view.set_pull(pull, cx));
+        let every = self.settings.auto_fetch;
+        session.update(cx, |it, cx| it.set_auto_fetch(every, cx));
         cx.subscribe_in(&view, window, Self::on_repository).detach();
         self.read_templates(&view, repository.root(), cx);
-        cx.subscribe_in(&session, window, |this, session, event, window, cx| match event {
-            SessionEvent::Problem(problem) => this.report(problem.clone(), cx),
-            SessionEvent::Done { text, entry } => {
-                let (text, entry, session) = (text.clone(), *entry, session.downgrade());
-                this.notices.push(Notice::Done { text, entry, session });
-                cx.notify();
-            }
-            SessionEvent::Told(text) => {
-                this.notices.push(Notice::Told(text.clone()));
-                cx.notify();
-            }
-            SessionEvent::InTheWay { trip, files } => {
-                Self::ask_carry(session, trip.clone(), files.clone(), window, cx);
-            }
+        cx.subscribe_in(&session, window, |this, session, event, window, cx| {
+            let from = session.downgrade();
+            this.notices.push(match event.clone() {
+                SessionEvent::Problem(problem) => Notice::Problem(problem),
+                SessionEvent::CommitFailed(problem) => {
+                    Notice::CommitFailed { problem, session: from.entity_id() }
+                }
+                SessionEvent::CommitSolved => {
+                    return Notice::take_back_commit(from.entity_id(), window, cx);
+                }
+                SessionEvent::Told(text) => Notice::Told(text),
+                SessionEvent::Attention(text) => Notice::Attention(text),
+                SessionEvent::Done { text, entry } => Notice::Done { text, entry, session: from },
+                SessionEvent::Rejected { branch, remote, commits } => {
+                    let workspace = cx.weak_entity();
+                    Notice::Rejected { branch, remote, commits, session: from, workspace }
+                }
+                SessionEvent::NoRemote => {
+                    Notice::NoRemote { session: from, workspace: cx.weak_entity() }
+                }
+                SessionEvent::InTheWay { trip, files } => {
+                    return Self::ask_carry(session, trip, files, window, cx);
+                }
+            });
+            cx.notify();
         })
         .detach();
         Content::Ready(session)

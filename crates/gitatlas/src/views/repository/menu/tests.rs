@@ -18,12 +18,13 @@ fn labels(target: &Target, is_read_only: bool) -> Vec<String> {
 
 #[test]
 fn the_current_branch_has_nowhere_to_go_and_stays() {
-    let branch = |is_current| Target::Branch { name: "x".into(), is_current };
+    let branch =
+        |is_current| Target::Branch { name: "x".into(), is_current, can_pull: !is_current };
     let common = "Criar branch daqui, Renomear, Copiar nome";
     let join = "Mesclar em main, Comparar com main, Rebasear main aqui, Rebase interativo até aqui";
-    let other = ["Mudar para esta branch", join, common, "Excluir branch"];
+    let other = ["Mudar para esta branch", "Puxar, Enviar", join, common, "Excluir branch"];
     assert_eq!(labels(&branch(false), false), other);
-    assert_eq!(labels(&branch(true), false), [common]);
+    assert_eq!(labels(&branch(true), false), ["Enviar", common]);
     // Out of a branch, there is nowhere to join it.
     let nowhere = items(&branch(false), &Around::default());
     assert!(nowhere.iter().flatten().all(|item| !item.label.contains(" em ")));
@@ -45,7 +46,10 @@ fn commits_are_made_again_only_in_a_branch() {
 #[test]
 fn an_old_git_only_copies_and_compares() {
     let targets = [
-        (Target::Branch { name: "x".into(), is_current: false }, "Comparar com main, Copiar nome"),
+        (
+            Target::Branch { name: "x".into(), is_current: false, can_pull: true },
+            "Comparar com main, Copiar nome",
+        ),
         (
             Target::Remote { remote: "origin".into(), name: "x".into() },
             "Comparar com main, Copiar nome",
@@ -108,7 +112,11 @@ fn any_two_branches_can_be_joined_without_dragging() {
         };
         groups.iter().flatten().find_map(opens).unwrap_or(Vec::new())
     };
-    let branch = |name: &str| Target::Branch { name: name.into(), is_current: name == "main" };
+    let branch = |name: &str| Target::Branch {
+        name: name.into(),
+        is_current: name == "main",
+        can_pull: true,
+    };
     assert_eq!(others(branch("x")), ["y"]);
     assert_eq!(others(branch("main")), ["x", "y"]);
     let remote = Target::Remote { remote: "origin".into(), name: "x".into() };

@@ -49,15 +49,16 @@ fn says_what_is_wrong_with_a_name() {
 #[test]
 fn sends_a_tag_and_deletes_it_there() {
     let (bench, _server) = one();
+    let network = Network::silent();
     // With a branch of the same name, only the tag goes.
     bench.sandbox.git(&["branch", "v1"]);
     bench.engine.create_tag("v1", "HEAD", "Versão 1").unwrap();
-    bench.engine.push_tag("origin", "v1").unwrap();
+    bench.engine.push_tag(&network, "origin", "v1").unwrap();
     assert_eq!(there(&bench), "v1");
     assert_eq!(bench.sandbox.git(&["ls-remote", "--heads", "origin"]).lines().count(), 1);
-    bench.engine.delete_remote_tag("origin", "v1").unwrap();
+    bench.engine.delete_remote_tag(&network, "origin", "v1").unwrap();
     assert_eq!(there(&bench), "");
-    let error = bench.engine.delete_remote_tag("origin", "v1").unwrap_err();
+    let error = bench.engine.delete_remote_tag(&network, "origin", "v1").unwrap_err();
     assert_eq!(error.code(), "tag-not-there");
     assert_eq!(bench.sandbox.git(&["tag"]), "v1\n");
 }

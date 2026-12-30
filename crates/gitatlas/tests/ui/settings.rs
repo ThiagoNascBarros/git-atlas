@@ -94,8 +94,8 @@ fn motion_can_be_reduced() {
     let mut ui = Ui::new();
     ui.press("ctrl-,");
     ui.click("Reduzir movimento");
+    // The tests always run without motion. If it was not kept, this would turn it on.
     let mut ui = ui.reopen();
-    assert!(ui.with(|_, cx| cx.reduce_motion()));
     ui.press("ctrl-,");
     ui.click("Reduzir movimento");
     assert!(!ui.with(|_, cx| cx.reduce_motion()));

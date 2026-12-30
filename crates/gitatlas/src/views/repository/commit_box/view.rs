@@ -132,11 +132,44 @@ impl CommitBox {
 
     /// On the server, the old one stays, and the two histories go apart.
     fn render_amend_warning(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let sent_to = self.status.upstream.as_ref();
-        let sent_to = sent_to.filter(|_| self.amend && self.status.ahead == 0)?;
+        let sent_to = self.status.upstream.as_ref().filter(|_| self.corrects_sent())?;
         let text =
             format!("Este commit já está em {sent_to}. Corrigir vai exigir um envio forçado.");
         Some(note("amend-warning", AppIcon::Warning, colors(cx).warning, text))
+    }
+
+    /// With a server, sending is the main one, and the other is for who has more commits to make.
+    fn render_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let label = self.label();
+        let shown = match (self.is_committing, self.amend) {
+            (true, _) => label.clone(),
+            (false, true) => "Corrigir".into(),
+            (false, false) if self.is_halfway() => label.clone(),
+            (false, false) => "Confirmar".into(),
+        };
+        let can_send = self.can_send();
+        let can_commit = self.can_commit(cx);
+        let button = |id, shown: String, label: String, keys: &str, send: bool| {
+            Button::new(id)
+                .h(ui(28.))
+                .flex_1()
+                .label(shown)
+                .accessibility_label(label.clone())
+                .tooltip(format!("{label} ({keys})"))
+                .disabled(!can_commit)
+                .on_click(cx.listener(move |this, _, _, cx| this.commit(send, cx)))
+        };
+        let verb = if self.amend { "Corrigir" } else { "Confirmar" };
+        let send = can_send.then(|| {
+            let shown = format!("{verb} e enviar");
+            // The other one tells that it is working.
+            let label =
+                if self.is_committing { shown.clone() } else { format!("{label} e enviar") };
+            button("commit-and-send", shown, label, "Ctrl+Shift+Enter", true).primary()
+        });
+        let commit = button("commit", shown, label, "Ctrl+Enter", false);
+        let commit = if can_send { commit.outline() } else { commit.primary() };
+        h_flex().w_full().gap(ui(8.)).child(commit).children(send)
     }
 }
 
@@ -159,13 +192,6 @@ impl Render for CommitBox {
         let missing = self.missing(cx);
         let missing =
             missing.map(|text| note("commit-missing", AppIcon::Info, colors.secondary, text));
-        let label = self.label();
-        let shown = match (self.is_committing, self.amend) {
-            (true, _) => label.clone(),
-            (false, true) => "Corrigir".into(),
-            (false, false) if self.is_halfway() => label.clone(),
-            (false, false) => "Confirmar".into(),
-        };
         v_flex()
             .id("commit-box")
             .flex_none()
@@ -177,7 +203,7 @@ impl Render for CommitBox {
                 let key = &event.keystroke;
                 if key.key == "enter" && key.modifiers.secondary(cx) {
                     cx.stop_propagation();
-                    this.commit(cx);
+                    this.commit(key.modifiers.shift, cx);
                 }
             }))
             .child(self.render_header(cx))
@@ -239,16 +265,6 @@ impl Render for CommitBox {
             })
             .children(self.render_amend_warning(cx))
             .children(missing)
-            .child(
-                Button::new("commit")
-                    .primary()
-                    .w_full()
-                    .h(ui(28.))
-                    .label(shown)
-                    .accessibility_label(label.clone())
-                    .tooltip(format!("{label} (Ctrl+Enter)"))
-                    .disabled(!self.can_commit(cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.commit(cx))),
-            )
+            .child(self.render_buttons(cx))
     }
 }

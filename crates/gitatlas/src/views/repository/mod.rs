@@ -14,6 +14,7 @@ pub mod menu;
 mod operation_bar;
 pub mod references;
 pub mod search;
+mod server;
 mod side;
 pub mod split;
 mod status_bar;
@@ -22,7 +23,7 @@ mod toolbar;
 use gitatlas_core::{
     config::{Layout, ThemeChoice},
     tools::Toolbox,
-    vcs::git::{GitVersion, Status},
+    vcs::git::{GitVersion, PullMode, Status},
 };
 use gpui_kit::{
     AnyView, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
@@ -36,6 +37,7 @@ use gpui_kit::{
     px,
 };
 
+pub use self::server::{Work, WorkKind, server_of};
 pub use self::side::Side;
 use self::{
     commit_box::{CommitBox, CommitEvent},
@@ -49,6 +51,7 @@ use self::{
     menu::{Origin, Request},
     references::{ReferencesEvent, ReferencesView},
     search::SearchView,
+    server::Server,
 };
 use super::{
     branch_form::{BranchForm, BranchFormEvent},
@@ -100,6 +103,16 @@ pub enum RepositoryEvent {
     Tools,
     /// Show the templates of messages.
     Templates,
+    Fetch,
+    /// The branch that is checked out.
+    Pull,
+    PullAll,
+    /// What to do from now on when both sides have commits of their own.
+    PullMode(PullMode),
+    /// The branch that is checked out.
+    Push,
+    /// Stop what is talking to the server.
+    Cancel,
     /// Something asked from a menu, for who has the window and the repository.
     Ask(Request),
     /// Make this branch. [`RepositoryView::branch_made`] tells how it went.
@@ -159,6 +172,7 @@ pub struct RepositoryView {
     next_redo: Option<String>,
     /// The version of a Git that is too old to write with.
     read_only: Option<GitVersion>,
+    server: Server,
     layout: Layout,
     columns: Entity<ResizableState>,
     rows: Entity<ResizableState>,
@@ -243,6 +257,7 @@ impl RepositoryView {
             next_undo: None,
             next_redo: None,
             read_only: None,
+            server: Server::default(),
             layout,
             columns: cx.new(|_| ResizableState::default()),
             rows: cx.new(|_| ResizableState::default()),

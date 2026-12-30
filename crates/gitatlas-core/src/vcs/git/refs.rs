@@ -1,6 +1,6 @@
 //! Branches, remote branches and tags, each with the commit it points to.
 
-use super::{Flow, GitError, Repository, Stash};
+use super::{Flow, GitError, Repository, Stash, without_password};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct References {
@@ -24,6 +24,9 @@ pub struct LocalBranch {
     pub is_current: bool,
     /// With the name of the server, as in `origin/main`.
     pub upstream: Option<String>,
+    /// The server that gets it, when the configuration settles that. With a fork, it is not the one
+    /// that it follows.
+    pub sends_to: Option<String>,
     /// Its branch on the server was deleted.
     pub upstream_gone: bool,
     /// Commits that only exist here.
@@ -85,7 +88,7 @@ impl References {
 }
 
 const FORMAT: &str = "--format=%(HEAD)%00%(refname)%00%(symref)%00%(objectname)%00%(*objectname)\
-                      %00%(upstream:short)%00%(upstream:track,nobracket)";
+                      %00%(upstream:short)%00%(upstream:track,nobracket)%00%(push:remotename)";
 
 impl Repository {
     pub fn references(&self) -> Result<References, GitError> {
@@ -123,17 +126,20 @@ impl Repository {
         count.parse().map_err(|_| GitError::Unexpected(count))
     }
 
-    /// Changes whenever a branch, a tag, a stash, what is checked out or a name of Git Flow does.
-    /// Cheaper than reading them, because it does not compare each branch with its server.
+    /// Changes whenever a branch, a tag, a stash, a server, what is checked out or a name of Git Flow
+    /// does. Cheaper than reading them, because it does not compare each branch with its server.
     pub fn references_state(&self) -> Result<String, GitError> {
-        let format = "--format=%(HEAD)%(objectname)%(refname)%(upstream)";
+        let format = "--format=%(HEAD)%(objectname)%(refname)%(upstream) %(push:remotename)";
         let kinds = ["refs/heads", "refs/remotes", "refs/tags"];
         let output = self.run(["for-each-ref", format].into_iter().chain(kinds))?;
         let head = self.head()?.unwrap_or_default();
         let stashes = self.run(["stash", "list", "--format=%H%gs"])?;
         let text = |output: &[u8]| String::from_utf8_lossy(output).into_owned();
+        // One without branches is also in the list.
+        let remotes = self.run(["remote"])?;
         let flow = self.flow_config()?;
-        Ok(format!("{head}\n{}\n{}\n{flow}", text(&output), text(&stashes)))
+        let [output, stashes, remotes] = [&output, &stashes, &remotes].map(|it| text(it));
+        Ok(format!("{head}\n{output}\n{stashes}\n{remotes}\n{flow}"))
     }
 }
 
@@ -141,7 +147,9 @@ fn parse(text: &str, remotes: &str) -> References {
     let mut references = References::default();
     for line in text.lines() {
         let fields: Vec<&str> = line.split('\0').collect();
-        let [head, name, symref, object, peeled, upstream, track] = fields[..] else { continue };
+        let [head, name, symref, object, peeled, upstream, track, push] = fields[..] else {
+            continue;
+        };
         let hash = if peeled.is_empty() { object } else { peeled }.to_owned();
         if let Some(name) = name.strip_prefix("refs/heads/") {
             let count = |what: &str| {
@@ -151,6 +159,8 @@ fn parse(text: &str, remotes: &str) -> References {
             references.local.push(LocalBranch {
                 name: name.to_owned(),
                 hash,
+                sends_to: Some(without_password(push))
+                    .filter(|push| !push.is_empty() && !is_of_another(upstream, push, name)),
                 is_current: head == "*",
                 upstream: Some(upstream.to_owned()).filter(|name| !name.is_empty()),
                 upstream_gone: track == "gone",
@@ -180,6 +190,12 @@ fn parse(text: &str, remotes: &str) -> References {
     references
 }
 
+/// Made from another branch of this server, which does not get what is sent.
+fn is_of_another(upstream: &str, remote: &str, name: &str) -> bool {
+    let there = upstream.strip_prefix(remote).and_then(|it| it.strip_prefix('/'));
+    there.is_some_and(|there| there != name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testing::Sandbox;
@@ -193,6 +209,13 @@ mod tests {
         let _server = sandbox.with_server();
         let state = sandbox.repository.references_state().unwrap();
         assert_eq!(state, sandbox.repository.references_state().unwrap());
+        sandbox.git(&["remote", "add", "fork", "/nada"]);
+        let with_fork = sandbox.repository.references_state().unwrap();
+        assert_ne!(state, with_fork);
+        sandbox.git(&["config", "remote.pushDefault", "fork"]);
+        assert_ne!(with_fork, sandbox.repository.references_state().unwrap());
+        sandbox.git(&["config", "--unset", "remote.pushDefault"]);
+        sandbox.git(&["remote", "remove", "fork"]);
         sandbox.commit("a.txt", "dois\n", "Dois");
         assert_ne!(state, sandbox.repository.references_state().unwrap());
         sandbox.git(&["switch", "-q", "-c", "feature/x", "HEAD~1"]);
@@ -239,14 +262,20 @@ mod tests {
     #[test]
     fn reads_what_only_a_server_can_cause() {
         let line = |name: &str, track: &str| {
-            format!(" \0refs/heads/{name}\0\0a1\0\0origin/{name}\0{track}\n")
+            format!(" \0refs/heads/{name}\0\0a1\0\0origin/{name}\0{track}\0origin\n")
         };
         let mut text = line("a", "ahead 2, behind 13") + &line("b", "gone");
-        text += " \0refs/remotes/origin/HEAD\0refs/remotes/origin/a\0a1\0\0\0\n";
-        text += " \0refs/remotes/ana/casa/x/y\0\0a1\0\0\0\n";
+        text += " \0refs/remotes/origin/HEAD\0refs/remotes/origin/a\0a1\0\0\0\0\n";
+        text += " \0refs/remotes/ana/casa/x/y\0\0a1\0\0\0\0\n";
         let references = parse(&text, "ana\nana/casa\norigin\n");
         assert_eq!((references.local[0].ahead, references.local[0].behind), (2, 13));
         assert!(references.local[1].upstream_gone);
+        assert_eq!(references.local[0].sends_to.as_deref(), Some("origin"));
+        let other = " \0refs/heads/x\0\0a1\0\0origin/main\0\0";
+        for (push, expected) in [("origin", None), ("fork", Some("fork")), ("", None)] {
+            let references = parse(&format!("{other}{push}\n"), "origin\nfork\n");
+            assert_eq!(references.local[0].sends_to.as_deref(), expected, "{push}");
+        }
         assert_eq!(references.remote.len(), 1);
         assert_eq!(references.remote[0].remote, "ana/casa");
         assert_eq!(references.remote[0].name, "x/y");

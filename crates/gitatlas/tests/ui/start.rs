@@ -72,7 +72,8 @@ fn says_when_the_folder_is_not_a_repository() {
 fn the_command_line_opens_a_repository() {
     let sandbox = Sandbox::new();
     let dir = tempfile::tempdir().unwrap();
-    let mut ui = Ui::open_with(dir, Git::default(), 1440., Some(sandbox.path().into()));
+    let folder = sandbox.path().to_path_buf();
+    let mut ui = Ui::open_with(dir, Git::default(), 1440., |it| it.open = Some(folder));
     assert!(ui.shows("Branch atual: main"));
 }
 

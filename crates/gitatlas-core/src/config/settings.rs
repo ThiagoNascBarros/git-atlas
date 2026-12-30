@@ -1,6 +1,7 @@
 use std::{
     io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -8,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     support::fs::{read_json, write_json},
     tools::ToolSettings,
+    vcs::git::PullMode,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +20,28 @@ pub enum ThemeChoice {
     System,
     Light,
     Dark,
+}
+
+/// How often to look for news in the servers without anyone asking.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoFetch {
+    Never,
+    #[default]
+    FiveMinutes,
+    FifteenMinutes,
+}
+
+impl AutoFetch {
+    /// `None` for never.
+    pub fn age(self) -> Option<Duration> {
+        let minutes = match self {
+            Self::Never => return None,
+            Self::FiveMinutes => 5,
+            Self::FifteenMinutes => 15,
+        };
+        Some(Duration::from_secs(60 * minutes))
+    }
 }
 
 /// What the user chose. Every field has a default, so old files keep working.
@@ -33,6 +57,9 @@ pub struct Settings {
     pub git_program: Option<PathBuf>,
     /// The programs that solve conflicts and compare files.
     pub tools: ToolSettings,
+    /// `None` is what each repository has in Git's configuration.
+    pub pull: Option<PullMode>,
+    pub auto_fetch: AutoFetch,
 }
 
 impl Settings {
@@ -47,7 +74,7 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, ThemeChoice, ToolSettings};
+    use super::{AutoFetch, PullMode, Settings, ThemeChoice, ToolSettings};
     use crate::tools::{ToolChoice, ToolSetting};
 
     #[test]
@@ -64,6 +91,8 @@ mod tests {
                 merge: ToolSetting { choice: ToolChoice::KDiff3, command: "x \"$MERGED\"".into() },
                 ..ToolSettings::default()
             },
+            pull: Some(PullMode::Rebase),
+            auto_fetch: AutoFetch::Never,
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file).unwrap(), settings);

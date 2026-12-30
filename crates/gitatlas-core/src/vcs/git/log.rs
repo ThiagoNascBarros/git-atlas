@@ -89,11 +89,16 @@ impl Repository {
 
     /// The commits that `git log` tells with these arguments.
     pub(crate) fn commits(&self, arguments: &[&str]) -> Result<Vec<Commit>, GitError> {
-        let format = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s";
-        let output = self.run([&["log", "-z", format], arguments, &["--"]].concat())?;
-        let text = String::from_utf8_lossy(&output);
-        Ok(text.split('\0').filter_map(parse).collect())
+        let output = self.run([&["log", "-z", FORMAT], arguments, &["--"]].concat())?;
+        Ok(parse_all(&output))
     }
+}
+
+/// What [`parse_all`] reads, with `-z`.
+pub(super) const FORMAT: &str = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s";
+
+pub(super) fn parse_all(output: &[u8]) -> Vec<Commit> {
+    String::from_utf8_lossy(output).split('\0').filter_map(parse).collect()
 }
 
 fn parse(record: &str) -> Option<Commit> {

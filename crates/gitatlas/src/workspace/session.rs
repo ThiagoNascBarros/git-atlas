@@ -1,20 +1,23 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
+mod auto_fetch;
 mod branches;
 mod commits;
 mod compare;
 mod conflicts;
 mod flow;
 mod halfway;
+mod look;
 mod merge;
+mod network;
 mod operations;
 mod rebase;
 mod remake;
+mod remotes;
 mod tags;
 mod tools;
 
 use std::{
-    collections::BTreeSet,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -27,14 +30,20 @@ use gitatlas_core::{
         engine::Engine,
         git::{
             Canceller, Change, ChangeKind, Changed, DiffSource, GitError, HistoryReader,
-            References, Repository, SearchQuery, Stash, Status, Watcher,
+            Repository, SearchQuery, Status, Watcher,
         },
     },
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, Window};
 
-use self::conflicts::Drafts;
+use self::{
+    auto_fetch::AutoFetching,
+    conflicts::Drafts,
+    look::{HistoryOf, News, look},
+    network::Running,
+};
 pub use self::{branches::Trip, flow::Finish, rebase::ArrangeAt, tags::NewTag};
+use super::questions::Asker;
 use crate::views::repository::{
     RepositoryEvent, RepositoryView, Side,
     comparison::ComparisonView,
@@ -55,15 +64,26 @@ const NEXT_PAGE: usize = 50_000;
 const TYPING: Duration = Duration::from_millis(200);
 /// Programs change many files at once: how long to wait for the others.
 const SETTLING: Duration = Duration::from_millis(200);
+const MINUTE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionEvent {
     /// Something the user should know went wrong.
     Problem(SharedString),
+    /// The commit was not made. It stays told until one is.
+    CommitFailed(SharedString),
+    /// What kept the last commit from being made is behind.
+    CommitSolved,
     /// Something was done that the user may want to take back, by its place in the journal.
     Done { text: SharedString, entry: u64 },
-    /// The same, when there is no way back.
+    /// Something was done, without a way back.
     Told(SharedString),
+    /// Something was done and waits for the user.
+    Attention(SharedString),
+    /// The server has commits that are not here, and did not take the branch.
+    Rejected { branch: String, remote: String, commits: usize },
+    /// There is no server to talk to.
+    NoRemote,
     /// These changes would be lost on the way: someone has to choose.
     InTheWay { trip: Trip, files: Vec<PathBuf> },
 }
@@ -71,6 +91,7 @@ pub enum SessionEvent {
 pub struct RepositorySession {
     /// All that writes goes through it.
     engine: Arc<Engine>,
+    asker: Asker,
     repository: Repository,
     view: Entity<RepositoryView>,
     history: Entity<HistoryView>,
@@ -106,58 +127,21 @@ pub struct RepositorySession {
     /// Dropping it stops the search.
     searching: Task<()>,
     is_searching: bool,
+    /// What talks to a server.
+    running: Option<Running>,
+    listening: Task<()>,
+    /// The branch to send when that ends.
+    to_push: Option<String>,
+    auto_fetching: AutoFetching,
+    clock: Task<()>,
 }
 
 impl EventEmitter<SessionEvent> for RepositorySession {}
 
-/// What the list of commits depends on. While it is the same, so is the list.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct HistoryOf {
-    head: Option<String>,
-    tips: BTreeSet<String>,
-    has_local_changes: bool,
-    stashes: Vec<Stash>,
-}
-
-impl HistoryOf {
-    fn new(references: &References, has_local_changes: bool) -> Self {
-        let local = references.local.iter().map(|branch| &branch.hash);
-        let remote = references.remote.iter().map(|branch| &branch.hash);
-        let tips = local.chain(remote).chain(references.tags.iter().map(|tag| &tag.hash));
-        Self {
-            head: references.head.clone(),
-            tips: tips.cloned().collect(),
-            has_local_changes,
-            stashes: references.stashes.clone(),
-        }
-    }
-}
-
-/// What changed since the last look.
-#[derive(Default)]
-struct News {
-    status: Option<Status>,
-    references: Option<(String, References)>,
-}
-
-fn look(repository: &Repository, changed: &Changed, known: &str) -> Result<News, GitError> {
-    let mut news = News::default();
-    if changed.files {
-        news.status = Some(repository.status()?);
-    }
-    if changed.references {
-        // Before the references: if they change in between, the next look sees it.
-        let state = repository.references_state()?;
-        if state != known {
-            news.references = Some((state, repository.references()?));
-        }
-    }
-    Ok(news)
-}
-
 impl RepositorySession {
     pub fn new(
         engine: Engine,
+        asker: Asker,
         status: Status,
         layout: Layout,
         window: &mut Window,
@@ -165,6 +149,7 @@ impl RepositorySession {
     ) -> Self {
         let repository = engine.repository().clone();
         let view = cx.new(|cx| RepositoryView::new(repository.name(), status, layout, cx));
+        cx.subscribe(&view, |this, _, event, cx| this.on_view_event(event, cx)).detach();
         let history = view.read(cx).history().clone();
         let details = view.read(cx).details().clone();
         cx.subscribe(&history, |this, _, event, cx| match event {
@@ -214,6 +199,7 @@ impl RepositorySession {
         let mut this = Self {
             drafts: Drafts::new(engine.clone(), cx),
             engine,
+            asker,
             repository,
             view,
             history,
@@ -240,9 +226,31 @@ impl RepositorySession {
             reading_tools: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,
+            running: None,
+            listening: Task::ready(()),
+            to_push: None,
+            auto_fetching: AutoFetching::default(),
+            clock: Task::ready(()),
         };
+        this.start_clock(cx);
         this.watch(window, cx);
         this
+    }
+
+    /// What was fetched some time ago was fetched a little longer ago.
+    fn start_clock(&mut self, cx: &mut Context<Self>) {
+        self.clock = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(MINUTE).await;
+                let told = this.update(cx, |this, cx| {
+                    this.view.update(cx, |_, cx| cx.notify());
+                    this.fetch_if_due(cx);
+                });
+                if told.is_err() {
+                    return;
+                }
+            }
+        });
     }
 
     pub fn root(&self) -> &std::path::Path {
@@ -525,7 +533,11 @@ impl RepositorySession {
         self.looks += 1;
         let look_number = self.looks;
         let (repository, known) = (self.repository.clone(), self.references_state.clone());
-        let news = cx.background_spawn(async move { look(&repository, &changed, &known) });
+        let branch = self.view.read(cx).status().branch.clone();
+        let news =
+            cx.background_spawn(
+                async move { look(&repository, &changed, &known, branch.as_deref()) },
+            );
         cx.spawn(async move |this, cx| {
             let news = news.await;
             this.update(cx, |this, cx| match news {
@@ -555,12 +567,18 @@ impl RepositorySession {
             self.refresh_diff(cx);
             self.refresh_conflicts(cx);
         }
+        if let Some((last_fetch, pull)) = news.server {
+            self.view.update(cx, |view, cx| view.set_server(last_fetch, pull, cx));
+        }
         let list = self.view.read(cx).references().clone();
         if let Some((state, references)) = news.references.filter(|_| look > self.shown_references)
         {
             self.shown_references = look;
             self.references_state = state;
             self.history.update(cx, |it, cx| it.set_references(&references, cx));
+            let commit_box = self.view.read(cx).commit_box().clone();
+            let has_server = !references.remotes.is_empty();
+            commit_box.update(cx, |it, cx| it.set_has_server(has_server, cx));
             list.update(cx, |it, cx| it.set(references, cx));
         }
         let files = self.view.read(cx).status().changed_files();

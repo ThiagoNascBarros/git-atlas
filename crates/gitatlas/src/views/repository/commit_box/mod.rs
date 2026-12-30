@@ -23,6 +23,8 @@ pub enum CommitEvent {
         message: String,
         /// In place of the last commit.
         amend: bool,
+        /// Send the branch once the commit is made.
+        send: bool,
     },
     /// The message of the last commit is needed, to be corrected.
     ReadLast,
@@ -51,6 +53,8 @@ pub struct CommitBox {
     people: Vec<Person>,
     coauthors: Vec<Person>,
     is_committing: bool,
+    /// There is a server to send to.
+    has_server: bool,
     /// The `commit.template`.
     git_template: Option<Message>,
     templates: Templates,
@@ -82,6 +86,11 @@ impl CommitBox {
                 None => {}
             }
         }
+        cx.notify();
+    }
+
+    pub fn set_has_server(&mut self, has_server: bool, cx: &mut Context<Self>) {
+        self.has_server = has_server;
         cx.notify();
     }
 
@@ -126,7 +135,7 @@ impl CommitBox {
     pub fn end_step(&mut self, cx: &mut Context<Self>) -> bool {
         let can_end = self.is_halfway() && self.can_commit(cx);
         if can_end {
-            self.commit(cx);
+            self.commit(false, cx);
         }
         can_end
     }
@@ -210,6 +219,19 @@ impl CommitBox {
         self.amend || self.is_halfway() || !self.status.staged.is_empty()
     }
 
+    /// The commit to correct is on the server, which would refuse another one in its place.
+    fn corrects_sent(&self) -> bool {
+        self.amend && self.status.upstream.is_some() && self.status.ahead == 0
+    }
+
+    /// The commit can go to the server right after it is made.
+    fn can_send(&self) -> bool {
+        self.has_server
+            && self.status.branch.is_some()
+            && !self.is_halfway()
+            && !self.corrects_sent()
+    }
+
     /// How many letters the title and the description have over their limits.
     fn excess(&self, message: &Message) -> (usize, usize) {
         let suggested = self.status.operation.as_ref().and_then(|it| it.message.as_deref());
@@ -231,11 +253,11 @@ impl CommitBox {
         self.fill(Message { title, body }, cx);
     }
 
-    fn commit(&mut self, cx: &mut Context<Self>) {
-        if self.can_commit(cx) {
+    fn commit(&mut self, send: bool, cx: &mut Context<Self>) {
+        if self.can_commit(cx) && (!send || self.can_send()) {
             self.is_committing = true;
             let message = self.message(cx).with_coauthors(&self.coauthors);
-            cx.emit(CommitEvent::Commit { message, amend: self.amend });
+            cx.emit(CommitEvent::Commit { message, amend: self.amend, send });
             cx.notify();
         }
     }

@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use gitatlas_core::{
+    config::AutoFetch,
     system,
     tools::{Purpose, Toolbox},
     vcs::git::Git,
@@ -14,6 +15,7 @@ use gpui_kit::{
 
 use super::{Workspace, tabs::Content};
 use crate::views::{
+    accounts::AccountsView,
     settings::{SettingsEvent, SettingsView},
     widgets::toast,
 };
@@ -24,17 +26,21 @@ impl Workspace {
             return;
         }
         let (settings, git) = (self.settings.clone(), self.describe_git());
-        let view = cx.new(|_| SettingsView::new(settings, git));
+        let accounts = cx.new(|_| AccountsView::new(self.computer.clone()));
+        cx.subscribe_in(&accounts, window, Self::on_accounts).detach();
+        let view = cx.new(|_| SettingsView::new(settings, git, accounts));
         cx.subscribe_in(&view, window, Self::on_settings).detach();
         self.settings_view = Some(view);
         // Some may have been installed since the last time.
         self.read_tools(cx);
+        self.read_accounts(cx);
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
 
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_view = None;
+        self.connecting = None;
         cx.notify();
     }
 
@@ -88,6 +94,7 @@ impl Workspace {
                 self.save_settings(cx);
                 self.read_tools(cx);
             }
+            SettingsEvent::AutoFetch(every) => self.set_auto_fetch(every, cx),
             SettingsEvent::ChooseGit => self.choose_git(window, cx),
             SettingsEvent::CopyReport => self.copy_report(window, cx),
         }
@@ -115,6 +122,17 @@ impl Workspace {
             })
             .ok();
         });
+    }
+
+    fn set_auto_fetch(&mut self, every: AutoFetch, cx: &mut Context<Self>) {
+        self.settings.auto_fetch = every;
+        for tab in &self.tabs {
+            if let Content::Ready(session) = &tab.content {
+                session.update(cx, |it, cx| it.set_auto_fetch(every, cx));
+            }
+        }
+        self.settings_changed(cx);
+        self.save_settings(cx);
     }
 
     fn choose_git(&mut self, window: &mut Window, cx: &mut Context<Self>) {
