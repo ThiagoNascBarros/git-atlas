@@ -1,5 +1,6 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
+mod branches;
 mod operations;
 
 use std::{
@@ -21,6 +22,7 @@ use gitatlas_core::{
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, Window};
 
+pub use self::branches::Trip;
 use crate::views::repository::{
     RepositoryView, SideTab,
     details::{DetailsEvent, DetailsView},
@@ -46,6 +48,10 @@ pub enum SessionEvent {
     Problem(SharedString),
     /// Something was done that the user may want to take back, by its place in the journal.
     Done { text: SharedString, entry: u64 },
+    /// The same, when there is no way back.
+    Told(SharedString),
+    /// These changes would be lost on the way: someone has to choose.
+    InTheWay { trip: Trip, files: Vec<PathBuf> },
 }
 
 pub struct RepositorySession {
@@ -139,6 +145,8 @@ impl RepositorySession {
         let details = view.read(cx).details().clone();
         cx.subscribe(&history, |this, _, event, cx| match event {
             HistoryEvent::Select(selection) => this.show_selection(selection, cx),
+            // For who has the window.
+            HistoryEvent::Ask(_) => {}
         })
         .detach();
         cx.subscribe(&details, |this, _, event, cx| match event {
@@ -149,8 +157,8 @@ impl RepositorySession {
         let references = view.read(cx).references().clone();
         cx.subscribe(&references, |this, _, event, cx| match event {
             ReferencesEvent::GoTo(hash) => this.go_to(hash, cx),
-            ReferencesEvent::Stash(action, hash) => this.on_stash(*action, hash.clone(), cx),
-            ReferencesEvent::Closed(_) => {}
+            // For who has the window.
+            ReferencesEvent::Ask(_) | ReferencesEvent::Closed(_) => {}
         })
         .detach();
         for files in Self::file_lists(&view, cx) {

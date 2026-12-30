@@ -5,7 +5,7 @@ use std::{
     ffi::OsStr,
     io,
     os::unix::ffi::OsStrExt as _,
-    path::PathBuf,
+    path::{Path, PathBuf},
     thread,
 };
 
@@ -88,6 +88,8 @@ pub struct State {
     index: BTreeMap<Name, Vec<String>>,
     /// The newest comes first.
     stashes: Vec<Stash>,
+    /// What the configuration says of each branch, such as the one of the server that it follows.
+    branches: BTreeMap<String, Vec<String>>,
     pub operation: Option<OperationKind>,
     files: BTreeMap<Name, Option<Copy>>,
 }
@@ -99,43 +101,75 @@ impl State {
         files: &[PathBuf],
         copies: &Copies,
     ) -> Result<Self, GitError> {
+        Self::read_with(repository, files, |path| copies.keep(path))
+    }
+
+    /// The same, after something was done: a folder may have come in the place of a file, which is
+    /// then not there anymore.
+    pub fn read_after(
+        repository: &Repository,
+        files: &[PathBuf],
+        copies: &Copies,
+    ) -> Result<Self, GitError> {
+        Self::read_with(repository, files, |path| match copies.keep(path) {
+            Err(GitError::NotAFile(_)) if path.is_dir() => Ok(None),
+            copy => copy,
+        })
+    }
+
+    fn read_with(
+        repository: &Repository,
+        files: &[PathBuf],
+        keep: impl Fn(&Path) -> Result<Option<Copy>, GitError>,
+    ) -> Result<Self, GitError> {
         // Most of the time goes to starting each process, so they start together.
         let mut state = thread::scope(|scope| {
             let references = scope.spawn(|| read_references(repository));
             let index = scope.spawn(|| read_index(repository));
             let stashes = scope.spawn(|| read_stashes(repository));
+            let branches = scope.spawn(|| read_branches(repository));
             let operation = scope.spawn(|| repository.operation());
             Ok::<_, GitError>(Self {
                 head: read_head(repository)?,
                 references: finished(references.join())?,
                 index: finished(index.join())?,
                 stashes: finished(stashes.join())?,
+                branches: finished(branches.join())?,
                 operation: finished(operation.join())?.map(|operation| operation.kind),
                 files: BTreeMap::new(),
             })
         })?;
         for file in files {
             let name = Name::new(file.as_os_str().as_bytes());
-            let copy = copies.keep(&name.in_repository(repository))?;
+            let copy = keep(&name.in_repository(repository))?;
             state.files.insert(name, copy);
         }
         Ok(state)
     }
 
-    /// The same for two states that are the same, without the files.
+    /// The same for two states that are the same, without the files. What the configuration says of a
+    /// branch is not here: it only matters to who changes it, and the delta tells.
     pub fn digest(&self) -> String {
         let all = (&self.head, &self.references, &self.index, &self.stashes, &self.operation);
         let digest = Sha256::digest(format!("{all:?}"));
         digest.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
-    pub fn delta(&self, after: &Self) -> Delta {
+    /// With `moves`, what changed in the index also changed in the work tree.
+    pub fn delta(&self, after: &Self, moves: bool) -> Delta {
+        let files = differences(&self.files, &after.files);
+        let copied = || {
+            let changed: BTreeSet<_> = files.iter().map(|(name, _)| name).collect();
+            self.files.keys().filter(|name| !changed.contains(name)).cloned().collect()
+        };
         Delta {
+            still: moves.then(copied),
+            branches: differences(&self.branches, &after.branches),
             head: Pair::new(&self.head, &after.head),
             references: differences(&self.references, &after.references),
             index: differences(&self.index, &after.index),
             stashes: Pair::new(&self.stashes, &after.stashes),
-            files: differences(&self.files, &after.files)
+            files: files
                 .into_iter()
                 .map(|(name, Pair(before, after))| (name, Pair(before.flatten(), after.flatten())))
                 .collect(),
@@ -183,6 +217,19 @@ fn read_stashes(repository: &Repository) -> Result<Vec<Stash>, GitError> {
         .collect())
 }
 
+fn read_branches(repository: &Repository) -> Result<BTreeMap<String, Vec<String>>, GitError> {
+    let output = match repository.run(["config", "--local", "-z", "--get-regexp", r"^branch\."]) {
+        // Quiet: there is nothing about any branch.
+        Err(GitError::Failed(text)) if text.is_empty() => return Ok(BTreeMap::new()),
+        output => text(&output?),
+    };
+    let mut branches = BTreeMap::<_, Vec<_>>::new();
+    for (name, value) in output.split('\0').filter_map(|entry| entry.split_once('\n')) {
+        branches.entry(name.to_owned()).or_default().push(value.to_owned());
+    }
+    Ok(branches)
+}
+
 type Differences<K, V> = Vec<(K, Pair<Option<V>>)>;
 
 fn differences<K: Ord + Clone, V: PartialEq + Clone>(
@@ -210,31 +257,118 @@ pub struct Delta {
     stashes: Option<Pair<Vec<Stash>>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     files: Differences<Name, Copy>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    branches: Differences<String, Vec<String>>,
+    /// The files of the work tree went along with the index, except these and the ones in `files`.
+    /// Git has what was in them, so they need no copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    still: Option<BTreeSet<Name>>,
+}
+
+/// Nothing is where this file has to come, or in the way to it, besides these ones.
+fn is_free(path: &Path, files: &BTreeSet<PathBuf>, root: &Path) -> bool {
+    let is_file = |path: &Path| path.symlink_metadata().is_ok_and(|it| !it.is_dir());
+    let mut folders = path.ancestors().skip(1).take_while(|folder| *folder != root);
+    folders.all(|folder| !is_file(folder) || files.contains(folder)) && has_only(path, files)
+}
+
+/// There is nothing in this path, or only a folder with some of these files.
+fn has_only(path: &Path, files: &BTreeSet<PathBuf>) -> bool {
+    let Ok(about) = path.symlink_metadata() else { return true };
+    if !about.is_dir() {
+        return files.contains(path);
+    }
+    let Ok(inside) = path.read_dir() else { return false };
+    let mut inside = inside.peekable();
+    // An empty one was made by someone else: Git has none.
+    inside.peek().is_some() && inside.all(|it| it.is_ok_and(|it| has_only(&it.path(), files)))
+}
+
+/// A repository inside this one: its files are its own.
+fn is_inner(entry: &Option<Vec<String>>) -> bool {
+    entry.iter().flatten().any(|entry| entry.starts_with("160000 "))
 }
 
 impl Delta {
     pub fn is_empty(&self) -> bool {
-        *self == Self::default()
+        Self { still: None, ..self.clone() } == Self::default()
+    }
+
+    /// The files that go along with the index, and whether there is one before and after.
+    fn moved(&self, direction: Direction) -> impl Iterator<Item = (&Name, bool, bool)> {
+        let copied: BTreeSet<_> = self.files.iter().map(|(name, _)| name).collect();
+        let still = self.still.as_ref();
+        self.index.iter().filter_map(move |(name, pair)| {
+            let is_moved = !still?.contains(name) && !copied.contains(name);
+            let (from, to) = pair.along(direction);
+            let is_mine = is_moved && !is_inner(from) && !is_inner(to);
+            is_mine.then_some((name, from.is_some(), to.is_some()))
+        })
+    }
+
+    /// The files that are there now, and may leave.
+    fn there(&self, direction: Direction, repository: &Repository) -> BTreeSet<PathBuf> {
+        let copied = self.files.iter().filter(|(_, pair)| pair.along(direction).0.is_some());
+        let copied = copied.map(|(name, _)| name);
+        let moved = self.moved(direction).filter(|(_, was_there, _)| *was_there);
+        let names = copied.chain(moved.map(|(name, _, _)| name));
+        names.map(|name| name.in_repository(repository)).collect()
+    }
+
+    /// Nobody touched the files that will go along with the index.
+    fn moved_match(&self, direction: Direction, repository: &Repository) -> Result<bool, GitError> {
+        let there = self.there(direction, repository);
+        let mut moved = self.moved(direction).peekable();
+        if moved.peek().is_none() {
+            return Ok(true);
+        }
+        let changed = repository.run(["diff", "--name-only", "--no-renames", "-z"])?;
+        let changed: BTreeSet<_> = changed.split(|byte| *byte == 0).collect();
+        Ok(moved.all(|(name, was_there, _)| match was_there {
+            true => !changed.contains(name.bytes()),
+            false => is_free(&name.in_repository(repository), &there, repository.root()),
+        }))
+    }
+
+    fn branches_match(
+        &self,
+        direction: Direction,
+        repository: &Repository,
+    ) -> Result<bool, GitError> {
+        if self.branches.is_empty() {
+            return Ok(true);
+        }
+        let now = read_branches(repository)?;
+        Ok(self.branches.iter().all(|(name, it)| now.get(name) == it.along(direction).0.as_ref()))
     }
 
     pub fn copies(&self) -> impl Iterator<Item = &Copy> {
         self.files.iter().flat_map(|(_, Pair(before, after))| before.iter().chain(after))
     }
 
-    /// The files are as they were left.
-    pub fn files_match(
+    /// What it changed outside of the references and the index is as it was left.
+    pub fn is_as_left(
         &self,
         direction: Direction,
         repository: &Repository,
     ) -> Result<bool, GitError> {
+        let there = self.there(direction, repository);
         for (name, pair) in &self.files {
+            let from = pair.along(direction).0;
+            if from.is_none() {
+                match is_free(&name.in_repository(repository), &there, repository.root()) {
+                    true => continue,
+                    false => return Ok(false),
+                }
+            }
             match look(&name.in_repository(repository), io::sink()) {
-                Ok(now) if now == *pair.along(direction).0 => {}
+                Ok(now) if now == *from => {}
                 Ok(_) | Err(GitError::NotAFile(_)) => return Ok(false),
                 Err(error) => return Err(error),
             }
         }
-        Ok(true)
+        Ok(self.moved_match(direction, repository)?
+            && self.branches_match(direction, repository)?)
     }
 
     /// Goes from one of the states to the other.
@@ -246,12 +380,15 @@ impl Delta {
     ) -> Result<(), GitError> {
         self.check_objects(direction, runner.repository(), copies)?;
         let root = runner.repository().root();
-        for (name, pair) in &self.files {
-            copies.put(
-                pair.along(direction).1.as_ref(),
-                &name.in_repository(runner.repository()),
-                root,
-            )?;
+        // First the ones that leave: one of them may be where a folder has to be.
+        for (name, _, _) in self.moved(direction).filter(|(_, _, stays)| !stays) {
+            copies.put(None, &name.in_repository(runner.repository()), root)?;
+        }
+        let files =
+            || self.files.iter().map(|(name, pair)| (name, pair.along(direction).1.as_ref()));
+        let (stay, leave): (Vec<_>, Vec<_>) = files().partition(|(_, copy)| copy.is_some());
+        for (name, copy) in leave.into_iter().chain(stay) {
+            copies.put(copy, &name.in_repository(runner.repository()), root)?;
         }
         self.apply_references(direction, runner)?;
         if let Some((from, to)) = self.stashes.as_ref().map(|pair| pair.along(direction)) {
@@ -279,6 +416,21 @@ impl Delta {
             }
             runner.run_with(["update-index", "-z", "--index-info"], &input)?;
         }
+        let come = self.moved(direction).filter(|(_, _, comes)| *comes);
+        let come: Vec<u8> = come.flat_map(|(name, _, _)| [name.bytes(), b"\0"].concat()).collect();
+        if !come.is_empty() {
+            let arguments = ["checkout-index", "--force", "--index", "-z", "--stdin"];
+            runner.run_with(arguments, &come)?;
+        }
+        for (name, pair) in &self.branches {
+            let (from, to) = pair.along(direction);
+            if from.is_some() {
+                runner.run(["config", "--local", "--unset-all", name])?;
+            }
+            for value in to.iter().flatten() {
+                runner.run(["config", "--local", "--add", name, value])?;
+            }
+        }
         Ok(())
     }
 
@@ -287,17 +439,25 @@ impl Delta {
         direction: Direction,
         runner: &mut Runner<'_>,
     ) -> Result<(), GitError> {
-        let lines: String = self
-            .references
-            .iter()
-            .filter_map(|(name, pair)| match pair.along(direction) {
-                (Some(from), Some(to)) => Some(format!("update {name} {to} {from}\n")),
-                (None, Some(to)) => Some(format!("create {name} {to}\n")),
-                (Some(from), None) => Some(format!("delete {name} {from}\n")),
-                (None, None) => None,
-            })
-            .collect();
-        if !lines.is_empty() {
+        let (mut leave, mut others) = (String::new(), String::new());
+        for (name, pair) in &self.references {
+            match pair.along(direction) {
+                (Some(from), Some(to)) => others += &format!("update {name} {to} {from}\n"),
+                (None, Some(to)) => others += &format!("create {name} {to}\n"),
+                (Some(from), None) => leave += &format!("delete {name} {from}\n"),
+                (None, None) => {}
+            }
+        }
+        // `a` has to leave before `a/b` comes, and Git does not see to it in a single go.
+        let is_folder = self.references.iter().any(|(name, _)| {
+            let folder = format!("{name}/");
+            self.references.iter().any(|(other, _)| other.starts_with(&folder))
+        });
+        let steps = match is_folder {
+            true => vec![leave, others],
+            false => vec![leave + &others],
+        };
+        for lines in steps.iter().filter(|lines| !lines.is_empty()) {
             runner.run_with(["update-ref", "-m", REASON, "--stdin"], lines.as_bytes())?;
         }
         match self.head.as_ref().map(|pair| pair.along(direction).1) {

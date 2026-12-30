@@ -86,6 +86,15 @@ impl Repository {
         }
     }
 
+    /// How many commits would have no branch or tag without this one.
+    pub fn only_in_branch(&self, name: &str) -> Result<usize, GitError> {
+        let (branch, exclude) = (format!("refs/heads/{name}"), format!("--exclude={name}"));
+        let arguments = ["rev-list", "--count", &branch, "--not", &exclude, "--branches"];
+        let count = self.run(arguments.into_iter().chain(["--remotes", "--tags"]))?;
+        let count = String::from_utf8_lossy(&count).trim().to_owned();
+        count.parse().map_err(|_| GitError::Unexpected(count))
+    }
+
     /// Changes whenever a branch, a tag, a stash or what is checked out does. Cheaper than reading them,
     /// because it does not compare each branch with its server.
     pub fn references_state(&self) -> Result<String, GitError> {

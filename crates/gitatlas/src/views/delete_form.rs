@@ -1,0 +1,98 @@
+//! The question before something is deleted.
+
+use gpui_kit::{
+    Context, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Window,
+    component::{
+        Disableable as _,
+        button::{Button, ButtonVariants as _},
+        checkbox::Checkbox,
+        v_flex,
+    },
+    div,
+};
+
+use crate::{
+    theme::ui,
+    views::forms::{footer, problem},
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeleteFormEvent {
+    /// `also_there` is on the server too.
+    Delete {
+        also_there: bool,
+    },
+    Close,
+}
+
+pub struct DeleteForm {
+    about: SharedString,
+    /// The question about the server, when it is there too.
+    server: Option<SharedString>,
+    submit: SharedString,
+    also_there: bool,
+    is_busy: bool,
+    problem: Option<SharedString>,
+}
+
+impl EventEmitter<DeleteFormEvent> for DeleteForm {}
+
+impl DeleteForm {
+    pub fn new(
+        about: impl Into<SharedString>,
+        server: Option<SharedString>,
+        submit: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            about: about.into(),
+            server,
+            submit: submit.into(),
+            also_there: false,
+            is_busy: false,
+            problem: None,
+        }
+    }
+
+    pub fn submit(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.is_busy, true) {
+            cx.emit(DeleteFormEvent::Delete { also_there: self.also_there });
+            cx.notify();
+        }
+    }
+
+    /// It is still there.
+    pub fn failed(&mut self, problem: String, cx: &mut Context<Self>) {
+        self.is_busy = false;
+        self.problem = Some(problem.into());
+        cx.notify();
+    }
+}
+
+impl Render for DeleteForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let label = if self.is_busy { "Excluindo...".into() } else { self.submit.clone() };
+        let server = self.server.clone().map(|label| {
+            Checkbox::new("also-there").label(label).checked(self.also_there).on_click(cx.listener(
+                |this, checked: &bool, _, cx| {
+                    this.also_there = *checked;
+                    cx.notify();
+                },
+            ))
+        });
+        v_flex()
+            .gap(ui(12.))
+            .child(div().child(self.about.clone()))
+            .children(server)
+            .children(problem(self.problem.as_ref(), cx))
+            .child(footer(
+                cx.listener(|_, _, _, cx| cx.emit(DeleteFormEvent::Close)),
+                Button::new("delete-submit")
+                    .danger()
+                    .label(label.clone())
+                    .accessibility_label(label)
+                    .disabled(self.is_busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
+            ))
+    }
+}

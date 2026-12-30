@@ -64,6 +64,7 @@ app_icons! {
     Pin => "pin",
     PinOff => "pin-off",
     Redo => "arrow-redo",
+    Rename => "rename",
     Search => "search",
     Settings => "settings",
     SplitHorizontal => "split-horizontal",

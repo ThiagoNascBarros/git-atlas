@@ -24,10 +24,17 @@ impl RepositoryView {
         };
         let colors = colors(cx);
         let status = &self.status;
-        let distance = status
-            .upstream
-            .is_some()
-            .then(|| format!("{} à frente, {} atrás", status.ahead, status.behind));
+        let current = self.references.read(cx).references().current();
+        let server = current.map(|branch| match &branch.upstream {
+            None => "Só neste computador".to_owned(),
+            Some(upstream) if branch.upstream_gone => format!("{upstream} foi apagada no remoto"),
+            Some(upstream) if (branch.ahead, branch.behind) == (0, 0) => {
+                format!("Igual a {upstream}")
+            }
+            Some(upstream) => {
+                format!("{} para enviar, {} para puxar de {upstream}", branch.ahead, branch.behind)
+            }
+        });
         let changed = match status.changed_files() {
             0 => "Nenhum arquivo alterado".to_owned(),
             changed => count(changed, "arquivo alterado", "arquivos alterados"),
@@ -60,7 +67,10 @@ impl RepositoryView {
                     .child(div().truncate().child(branch(status)))
                     .test_support(),
             )
-            .children(distance.map(|text| div().flex_none().child(text)))
+            .children(server.map(|text| {
+                let label = div().id("server-distance").aria_label(text.clone());
+                label.min_w_0().truncate().child(text).test_support()
+            }))
             .child(div().flex_none().child(changed))
             .children(read_only)
             .child(div().flex_1())

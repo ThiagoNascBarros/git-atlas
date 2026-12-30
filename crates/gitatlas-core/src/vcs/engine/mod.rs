@@ -1,6 +1,7 @@
 //! Everything that writes in a repository goes through here: one write at a time, with a journal of
 //! the exact commands and with what it takes to go back.
 
+mod branches;
 mod copies;
 mod ignore;
 mod journal;
@@ -26,6 +27,7 @@ use self::{
 use super::git::{Change, ChangeKind, DiffSource, GitError, LineAction, Lines, Repository};
 
 pub use self::{
+    branches::{Carry, Place},
     ignore::{IGNORE_FILE, Ignore},
     journal::{Entry, EntryKind, Failure},
     runner::{Command, Runner},
@@ -62,13 +64,41 @@ impl Engine {
         files: &[PathBuf],
         act: impl FnOnce(&mut Runner<'_>) -> Result<(), GitError>,
     ) -> Result<Entry, GitError> {
+        self.perform_with(label.into(), files, false, act)
+    }
+
+    /// The same, for what goes to another commit: what changes in the index also changes in the work
+    /// tree. Only the files with changes of the user have to be in `files`.
+    pub fn perform_moving(
+        &self,
+        label: impl Into<String>,
+        files: &[PathBuf],
+        act: impl FnOnce(&mut Runner<'_>) -> Result<(), GitError>,
+    ) -> Result<Entry, GitError> {
+        self.perform_with(label.into(), files, true, act)
+    }
+
+    fn perform_with(
+        &self,
+        label: String,
+        files: &[PathBuf],
+        moves: bool,
+        act: impl FnOnce(&mut Runner<'_>) -> Result<(), GitError>,
+    ) -> Result<Entry, GitError> {
         self.alone(|journal, copies| {
             let before = State::read(&self.repository, files, copies)?;
             let mut runner = Runner::new(&self.repository);
             let result = act(&mut runner);
-            let after = State::read(&self.repository, files, copies)?;
-            let delta = before.delta(&after);
-            let (kind, label) = (EntryKind::Do, label.into());
+            let (result, after) = match State::read_after(&self.repository, files, copies) {
+                Ok(after) => (result, after),
+                // Without knowing what became of the files, all of them go back.
+                Err(error) => {
+                    let after = State::read(&self.repository, &[], copies)?;
+                    (result.and(Err(error)), after)
+                }
+            };
+            let delta = before.delta(&after, moves);
+            let kind = EntryKind::Do;
             let mut entry = Entry {
                 id: journal.next_id(),
                 time: Timestamp::now(),
@@ -136,7 +166,7 @@ impl Engine {
                 Direction::Forward => (&target.before, &target.after),
             };
             let now = State::read(&self.repository, &[], copies)?;
-            if now.digest() != *from || !target.delta.files_match(direction, &self.repository)? {
+            if now.digest() != *from || !target.delta.is_as_left(direction, &self.repository)? {
                 return Err(GitError::ChangedOutside(target.label));
             }
             let mut runner = Runner::new(&self.repository);
