@@ -11,7 +11,24 @@ Thanks for your interest. Bug reports, ideas and pull requests are welcome.
 
 ## Setting up
 
-Follow "Build from source" in the [README](README.md). Then:
+This part is for people who want to change GitAtlas. To only use it, follow "Install" in the [README](README.md#install).
+
+You need a Wayland session with a Vulkan driver, Git 2.20 or newer, [Rust](https://rustup.rs) and, on Ubuntu:
+
+```bash
+sudo apt install build-essential pkg-config libwayland-dev libxkbcommon-dev libfontconfig-dev
+```
+
+Build and open the app:
+
+```bash
+cargo run --release
+```
+
+The first build takes a while because it includes the UI framework. `rustup` downloads the Rust version the project uses
+by itself.
+
+Before sending a change, run what CI runs:
 
 ```bash
 cargo fmt --all
@@ -19,8 +36,13 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace
 ```
 
-CI runs the same three commands. The workspace forbids `unsafe` code, and Clippy denies `unwrap` and
-`expect` outside tests.
+The tests in `crates/gitatlas/tests` open the whole window without needing a screen. To save a screenshot of each step:
+
+```bash
+GITATLAS_SHOTS=/tmp/gitatlas cargo test -p gitatlas --test ui
+```
+
+The workspace forbids `unsafe` code, and Clippy denies `unwrap` and `expect` outside tests.
 
 ## The rules
 
@@ -29,7 +51,7 @@ before your first pull request.
 
 ## Code layout
 
-- `crates/gitatlas-core` is the backend and must not depend on the UI.
+- `crates/gitatlas-core` is the backend: everything the app knows about Git. It must not depend on the UI.
 - `crates/gitatlas/src/views` only shows data and emits events.
 - `crates/gitatlas/src/workspace` connects the views to the backend.
 
@@ -51,7 +73,8 @@ Open pull requests against `develop`. Commit messages follow
 
 ## Releasing
 
-1. In `release/<version>`, update `version` in `Cargo.toml` and the `CHANGELOG.md`
+1. In `release/<version>`, update `version` in `Cargo.toml`, the `CHANGELOG.md` and the
+   download link, file name and version table in both READMEs
 2. Merge into `main` and tag it `v<version>`
 3. GitHub Actions builds, tests the installation and publishes the `.deb` to Releases
 4. Merge back into `develop`
