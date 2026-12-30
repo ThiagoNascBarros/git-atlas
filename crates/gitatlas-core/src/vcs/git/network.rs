@@ -3,7 +3,7 @@
 use std::{
     io::{self, Read as _},
     path::Path,
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
     sync::{Arc, Mutex, PoisonError, mpsc},
     thread,
     time::Duration,
@@ -95,12 +95,27 @@ impl Network {
 
     /// Runs Git in a session of its own: nothing it starts can ask in the terminal the app came from.
     pub(crate) fn run(&self, git: &Command) -> Result<(), GitError> {
-        let mut detached = Command::new("setsid");
-        detached.arg("--wait").arg(git.get_program());
         // A server that goes silent does not hold the operation forever.
-        detached.args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60"]);
-        detached.args(git.get_args());
-        for (name, value) in git.get_envs() {
+        let limits = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60"];
+        let (status, said) = self.listen(git, &limits)?;
+        // For Git that is not a failure.
+        let is_gone = |line: &String| line.contains("deleting a non-existent ref");
+        match status.success() {
+            true if said.iter().any(is_gone) => Err(GitError::AlreadyGone),
+            true => Ok(()),
+            false => Err(explain(&said)),
+        }
+    }
+
+    /// Runs another program the same way, and tells how it ended and what it said.
+    pub(crate) fn listen(
+        &self,
+        program: &Command,
+        first: &[&str],
+    ) -> Result<(ExitStatus, Vec<String>), GitError> {
+        let mut detached = Command::new("setsid");
+        detached.arg("--wait").arg(program.get_program()).args(first).args(program.get_args());
+        for (name, value) in program.get_envs() {
             match value {
                 Some(value) => detached.env(name, value),
                 None => detached.env_remove(name),
@@ -108,7 +123,7 @@ impl Network {
         }
         // The progress and the reasons for a failure are recognized by their text.
         detached.env("LC_ALL", "C.UTF-8").env_remove("LANGUAGE").stdin(Stdio::null());
-        detached.current_dir(git.get_current_dir().unwrap_or(Path::new("/")));
+        detached.current_dir(program.get_current_dir().unwrap_or(Path::new("/")));
         match &self.askpass {
             Some(askpass) => askpass.apply(&mut detached),
             None => ask_nothing(&mut detached),
@@ -157,21 +172,17 @@ impl Network {
             running.group = None;
             running.stopped
         });
-        match (status?.success(), stopped) {
-            // For Git that is not a failure.
-            (true, _) if said.iter().any(|it| it.contains("deleting a non-existent ref")) => {
-                Err(GitError::AlreadyGone)
-            }
-            (true, _) => Ok(()),
-            (false, Some(Reason::Cancelled)) => Err(GitError::Cancelled),
-            (false, Some(Reason::Silent)) => Err(GitError::TimedOut),
-            (false, None) => Err(explain(&said)),
+        let status = status?;
+        match stopped.filter(|_| !status.success()) {
+            Some(Reason::Cancelled) => Err(GitError::Cancelled),
+            Some(Reason::Silent) => Err(GitError::TimedOut),
+            None => Ok((status, said)),
         }
     }
 }
 
 /// The common reasons for a failure, or what Git said.
-fn explain(said: &[String]) -> GitError {
+pub(crate) fn explain(said: &[String]) -> GitError {
     let text = said.join("\n");
     let has = |part: &str| text.contains(part);
     let any = |parts: &[&str]| parts.iter().any(|part| text.contains(part));

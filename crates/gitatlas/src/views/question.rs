@@ -1,15 +1,19 @@
 //! What Git and SSH ask in the middle of an operation: the user and the password, the passphrase
 //! of a key or whether to trust a server.
 
-use gitatlas_core::vcs::git::{Keeper, Question};
+use gitatlas_core::{
+    accounts::Place,
+    vcs::git::{Keeper, Question},
+};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, Window,
     component::{
-        ActiveTheme as _, Disableable as _,
+        ActiveTheme as _, Disableable as _, Icon,
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
+        h_flex,
         input::{Input, InputEvent, InputState},
         v_flex,
     },
@@ -17,6 +21,7 @@ use gpui_kit::{
 };
 
 use crate::{
+    assets::AppIcon,
     theme::{colors, ui},
     views::forms::{footer, labeled, problem},
 };
@@ -35,6 +40,8 @@ pub enum QuestionEvent {
     Answer(Answer),
     /// The server is who it says it is.
     Trust,
+    /// Connect an account there instead.
+    UseSsh(Place),
     Cancel,
 }
 
@@ -192,6 +199,29 @@ impl QuestionView {
         fields
     }
 
+    /// A key takes the place of the password for good.
+    fn render_ssh(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (Question::Username { url } | Question::Password { url, .. }) = &self.question else {
+            return None;
+        };
+        // The port of the pages is not the one of SSH.
+        let host = server(url).split(':').next().filter(|_| url.starts_with("http"))?;
+        let place = Place::new(host, "")?;
+        let button = Button::new("use-ssh")
+            .icon(Icon::new(AppIcon::PersonKey).size(ui(16.)))
+            .label("Usar SSH")
+            .accessibility_label("Usar SSH")
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(QuestionEvent::UseSsh(place.clone()));
+            }));
+        let about = "Com uma chave, este servidor não pede mais senha.";
+        let row = h_flex()
+            .gap(ui(12.))
+            .child(div().flex_1().min_w_0().text_color(colors(cx).secondary).child(about))
+            .child(button);
+        Some(row.into_any_element())
+    }
+
     /// Only Git keeps passwords, and only the ones of an address of the web.
     fn render_keep(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (Question::Username { url } | Question::Password { url, .. }) = &self.question else {
@@ -257,6 +287,7 @@ impl Render for QuestionView {
             .children(self.render_fields(cx))
             .children(problem(again.as_ref(), cx))
             .children(self.render_keep(cx))
+            .children(self.render_ssh(cx))
             .child(footer(cancel, submit))
     }
 }

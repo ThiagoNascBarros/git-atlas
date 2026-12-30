@@ -2,7 +2,7 @@
 
 use gitatlas_core::config::{AutoFetch, Settings, ThemeChoice};
 use gpui_kit::{
-    AnyElement, App, Context, Div, EventEmitter, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
     component::{
@@ -14,7 +14,7 @@ use gpui_kit::{
     px,
 };
 
-use super::widgets::choice;
+use super::{accounts::AccountsView, widgets::choice};
 use crate::{
     assets::{AppIcon, SYMBOL},
     theme::{colors, ui},
@@ -36,16 +36,18 @@ pub enum SettingsEvent {
 enum Section {
     Appearance,
     Git,
+    Accounts,
     About,
 }
 
 impl Section {
-    const ALL: [Self; 3] = [Self::Appearance, Self::Git, Self::About];
+    const ALL: [Self; 4] = [Self::Appearance, Self::Git, Self::Accounts, Self::About];
 
     fn name(self) -> &'static str {
         match self {
             Self::Appearance => "Aparência",
             Self::Git => "Git",
+            Self::Accounts => "Contas",
             Self::About => "Sobre",
         }
     }
@@ -54,6 +56,7 @@ impl Section {
         match self {
             Self::Appearance => AppIcon::Moon,
             Self::Git => AppIcon::Branch,
+            Self::Accounts => AppIcon::Person,
             Self::About => AppIcon::Info,
         }
     }
@@ -64,13 +67,23 @@ pub struct SettingsView {
     settings: Settings,
     /// The Git in use, such as `Git 2.43.0, em /usr/bin/git`.
     git: SharedString,
+    accounts: Entity<AccountsView>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
-    pub fn new(settings: Settings, git: SharedString) -> Self {
-        Self { section: Section::Appearance, settings, git }
+    pub fn new(settings: Settings, git: SharedString, accounts: Entity<AccountsView>) -> Self {
+        Self { section: Section::Appearance, settings, git, accounts }
+    }
+
+    pub fn accounts(&self) -> &Entity<AccountsView> {
+        &self.accounts
+    }
+
+    pub fn show_accounts(&mut self, cx: &mut Context<Self>) {
+        self.section = Section::Accounts;
+        cx.notify();
     }
 
     pub fn update(&mut self, settings: Settings, git: SharedString, cx: &mut Context<Self>) {
@@ -199,7 +212,7 @@ fn group(cx: &App) -> Div {
 }
 
 /// One setting: its name, what it does and the control that changes it.
-fn row(
+pub(super) fn row(
     name: &'static str,
     note: impl Into<SharedString>,
     is_last: bool,
@@ -232,8 +245,11 @@ impl Render for SettingsView {
         let content = match self.section {
             Section::Appearance => self.render_appearance(cx),
             Section::Git => self.render_git(cx),
+            Section::Accounts => div().child(self.accounts.clone()),
             Section::About => self.render_about(cx),
         };
+        // The way to connect an account has a title of its own.
+        let is_flow = self.section == Section::Accounts && self.accounts.read(cx).flow().is_some();
         let border = cx.theme().border;
         h_flex()
             .size_full()
@@ -264,13 +280,15 @@ impl Render for SettingsView {
                     .py(ui(40.))
                     .gap(ui(20.))
                     .overflow_y_scrollbar()
-                    .child(
-                        div()
-                            .text_size(ui(28.))
-                            .line_height(ui(36.))
-                            .font_semibold()
-                            .child(self.section.name()),
-                    )
+                    .when(!is_flow, |it| {
+                        it.child(
+                            div()
+                                .text_size(ui(28.))
+                                .line_height(ui(36.))
+                                .font_semibold()
+                                .child(self.section.name()),
+                        )
+                    })
                     .child(content),
             )
     }

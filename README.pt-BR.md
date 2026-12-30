@@ -90,8 +90,10 @@ observável. Não contém código nem recursos visuais do GitKraken e não tem l
 GitKraken é marca de seus donos.
 
 A interface usa o [GPUI Kit](https://github.com/longbridge/gpui-kit) (Apache-2.0), os ícones
-[Fluent](https://github.com/microsoft/fluentui-system-icons) (MIT) e as fontes Inter e Cascadia Code
-(OFL). As licenças ficam ao lado dos arquivos, em `crates/gitatlas/assets`.
+[Fluent](https://github.com/microsoft/fluentui-system-icons) (MIT), os logos do
+[Simple Icons](https://github.com/simple-icons/simple-icons) (CC0) e as fontes Inter e Cascadia Code
+(OFL). As licenças ficam ao lado dos arquivos, em `crates/gitatlas/assets`. Os logos do GitHub, do
+GitLab e do Bitbucket são marcas de seus donos e só identificam cada serviço.
 
 ## Licença
 

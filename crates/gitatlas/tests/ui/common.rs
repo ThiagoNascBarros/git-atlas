@@ -17,6 +17,7 @@ use gitatlas::{
     workspace::Workspace,
 };
 use gitatlas_core::{
+    accounts,
     config::{AppDirs, AutoFetch, Startup, ThemeChoice},
     vcs::git::{Git, testing::Sandbox},
 };
@@ -78,14 +79,14 @@ impl Ui {
     }
 
     pub fn open(dir: tempfile::TempDir, git: Git, width: f32) -> Self {
-        Self::open_with(dir, git, width, None)
+        Self::open_with(dir, git, width, |_| {})
     }
 
     pub fn open_with(
         dir: tempfile::TempDir,
         git: Git,
         width: f32,
-        folder: Option<PathBuf>,
+        change: impl FnOnce(&mut Startup),
     ) -> Self {
         let shots = std::env::var_os("GITATLAS_SHOTS").map(PathBuf::from);
         let draws = shots.is_some();
@@ -101,10 +102,12 @@ impl Ui {
         cx.update(gitatlas::init).unwrap();
         let dirs = AppDirs::inside(dir.path());
         let mut startup = Startup::load(dirs.clone());
-        startup.open = folder;
         // It would bring things before the tests ask for them.
         startup.settings.auto_fetch = AutoFetch::Never;
+        // Not the keys and the configuration of who runs the tests.
+        startup.computer = accounts::testing::computer(&dirs.home);
         startup.program = Some(env!("CARGO_BIN_EXE_gitatlas").into());
+        change(&mut startup);
         let mut workspace = None;
         let window = cx
             .open_window(size(px(width), px(900.)), |window, cx| {
