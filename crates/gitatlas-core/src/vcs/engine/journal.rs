@@ -58,6 +58,9 @@ pub struct Entry {
     /// the middle of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) since: Option<u64>,
+    /// There was still something to finish after it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_halfway: bool,
     /// Why Git stopped in the middle, when it was not for a conflict.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
@@ -190,6 +193,7 @@ impl Entry {
         id: u64,
         label: String,
         commands: Vec<Command>,
+        is_halfway: bool,
         result: &Result<(), GitError>,
     ) -> Self {
         Self {
@@ -200,6 +204,7 @@ impl Entry {
             commands,
             can_undo: false,
             since: None,
+            is_halfway,
             notice: None,
             error: result.as_ref().err().map(Failure::from),
             before: String::new(),

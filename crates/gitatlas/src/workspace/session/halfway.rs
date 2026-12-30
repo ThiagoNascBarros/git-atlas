@@ -82,7 +82,7 @@ impl RepositorySession {
                 match done {
                     Ok(entry) => {
                         cx.emit(SessionEvent::CommitSolved);
-                        this.stepped(name, entry, cx);
+                        this.stepped(format!("O {name} foi concluído."), entry, cx);
                     }
                     Err(error) => cx.emit(SessionEvent::CommitFailed(error.to_string().into())),
                 }
@@ -91,16 +91,16 @@ impl RepositorySession {
         );
     }
 
-    /// It ended or stopped again. For a conflict, the strip already tells.
-    fn stepped(&mut self, name: &str, entry: Entry, cx: &mut Context<Self>) {
+    /// Something that may stop went on. If it stopped at a conflict, the strip tells.
+    pub(super) fn stepped(&mut self, text: String, entry: Entry, cx: &mut Context<Self>) {
         if let Some(notice) = entry.notice {
-            return cx.emit(SessionEvent::Problem(notice.into()));
+            cx.emit(SessionEvent::Problem(notice.into()));
         }
-        if !entry.ends_operation() {
+        if entry.is_halfway {
             return;
         }
         self.leave_conflicts(cx);
-        let text = format!("O {name} foi concluído.").into();
+        let text = text.into();
         cx.emit(match entry.can_undo {
             true => SessionEvent::Done { text, entry: entry.id },
             false => SessionEvent::Told(text),

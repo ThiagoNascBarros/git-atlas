@@ -11,9 +11,9 @@ use std::{
 
 use gitatlas_core::vcs::git::{Blame, FileRevision, FileVersion};
 use gpui_kit::{
-    Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    UniformListScrollHandle, Window,
+    AnyElement, Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, UniformListScrollHandle, Window,
     component::{
         Icon, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
@@ -396,6 +396,14 @@ fn lines_name(lines: &RangeInclusive<usize>) -> String {
     }
 }
 
+impl FileView {
+    /// What is there while there are no lines. It holds the keyboard, that would go elsewhere if
+    /// what has it left the screen.
+    pub(super) fn waiting(&self, text: impl IntoElement) -> AnyElement {
+        div().size_full().track_focus(&self.focus_handle).child(text).into_any_element()
+    }
+}
+
 impl Render for FileView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(subject) = self.subject.clone() else { return div().into_any_element() };
@@ -404,8 +412,8 @@ impl Render for FileView {
         }
         let content = match self.tab {
             FileTab::Blame => match self.text.as_ref().map(BlameText::problem) {
-                None => empty("Lendo o arquivo...", cx).into_any_element(),
-                Some(Some(problem)) => notice(problem, cx),
+                None => self.waiting(empty("Lendo o arquivo...", cx)),
+                Some(Some(problem)) => self.waiting(notice(problem, cx)),
                 Some(None) => self.render_blame(cx),
             },
             FileTab::History => self.render_history(cx),
@@ -418,7 +426,7 @@ impl Render for FileView {
     }
 }
 
-fn notice(text: &'static str, cx: &gpui_kit::App) -> gpui_kit::AnyElement {
+fn notice(text: &'static str, cx: &gpui_kit::App) -> AnyElement {
     div()
         .id("file-notice")
         .aria_label(text)

@@ -9,8 +9,9 @@ mod whole;
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
-use gitatlas_core::vcs::git::{
-    Change, ConflictFile, ConflictKind, Merge, MergeSide, RegionKind, Status,
+use gitatlas_core::{
+    tools::Tool,
+    vcs::git::{Change, ConflictFile, ConflictKind, Merge, MergeSide, RegionKind, Status},
 };
 use gpui_kit::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable as _, InteractiveElement as _,
@@ -23,6 +24,7 @@ use gpui_kit::{
         checkbox::Checkbox,
         h_flex,
         input::{self, EditorState},
+        menu::{DropdownMenu as _, PopupMenuItem},
         v_flex,
     },
     div,
@@ -38,6 +40,7 @@ use self::{
 };
 use crate::{
     actions::{NextConflict, PreviousConflict, Undo},
+    assets::AppIcon,
     text::count,
     theme::{colors, ui},
     views::widgets::{card, empty, icon_button},
@@ -59,6 +62,10 @@ pub enum ConflictsEvent {
     /// The whole file as this side has it.
     TakeSide(PathBuf, MergeSide),
     Delete(PathBuf),
+    /// Solve it in this program.
+    OpenIn(PathBuf, Tool),
+    /// Choose the programs.
+    Tools,
     /// Go back to the history.
     Leave,
 }
@@ -86,6 +93,8 @@ pub struct ConflictsView {
     shows_base: bool,
     is_read_only: bool,
     is_solving: bool,
+    /// The programs of the user that also solve conflicts.
+    tools: Vec<Tool>,
     scroll: UniformListScrollHandle,
     /// How far the lines went to the left, in all of the sides.
     across: ScrollHandle,
@@ -107,6 +116,7 @@ impl ConflictsView {
             shows_base: false,
             is_read_only: false,
             is_solving: false,
+            tools: Vec::new(),
             scroll: UniformListScrollHandle::new(),
             across: ScrollHandle::new(),
             files_scroll: UniformListScrollHandle::new(),
@@ -127,6 +137,11 @@ impl ConflictsView {
 
     pub fn set_read_only(&mut self, is_read_only: bool, cx: &mut Context<Self>) {
         self.is_read_only = is_read_only;
+        cx.notify();
+    }
+
+    pub fn set_tools(&mut self, tools: Vec<Tool>, cx: &mut Context<Self>) {
+        self.tools = tools;
         cx.notify();
     }
 
@@ -454,6 +469,7 @@ impl ConflictsView {
                         .text_color(colors(cx).secondary)
                         .child("Marque o trecho inteiro ou só as linhas que quer"),
                 )
+                .children(self.render_tools(is_locked, cx))
                 .child(
                     Button::new("restart-file")
                         .ghost()
@@ -472,6 +488,31 @@ impl ConflictsView {
                         .on_click(cx.listener(|this, _, _, cx| this.solve(cx))),
                 ),
         )
+    }
+
+    fn render_tools(
+        &self,
+        is_locked: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let path = self.open.as_ref()?.file.path.clone();
+        let (tools, this) = (self.tools.clone(), cx.weak_entity());
+        let button = Button::new("open-in").ghost().small().label("Abrir em…").disabled(is_locked);
+        Some(button.dropdown_menu(move |menu, _, _| {
+            let item = |icon: AppIcon, label: String, event: ConflictsEvent| {
+                let this = this.clone();
+                PopupMenuItem::new(label).icon(icon).on_click(move |_, _, cx| {
+                    this.update(cx, |_, cx| cx.emit(event.clone())).ok();
+                })
+            };
+            let menu = tools.iter().fold(menu, |menu, tool| {
+                let event = ConflictsEvent::OpenIn(path.clone(), tool.clone());
+                menu.item(item(AppIcon::WindowNew, tool.name().to_owned(), event))
+            });
+            let menu = if tools.is_empty() { menu } else { menu.separator() };
+            let label = "Escolher a ferramenta".to_owned();
+            menu.item(item(AppIcon::Wrench, label, ConflictsEvent::Tools))
+        }))
     }
 
     /// Another program changed the file, so what is on screen can't be saved.

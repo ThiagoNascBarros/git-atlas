@@ -3,6 +3,7 @@
 #![expect(clippy::unwrap_used, reason = "tests")]
 
 mod accounts;
+mod arrange;
 mod auto_fetch;
 mod avatars;
 mod bisect;
@@ -28,9 +29,11 @@ mod hooks;
 mod ignore;
 mod large_files;
 mod merge;
+mod rebase;
 mod references;
 mod reflog;
 mod refresh;
+mod remake;
 mod remote;
 mod remotes;
 mod search;
@@ -44,6 +47,7 @@ mod submodules;
 mod tabs;
 mod tags;
 mod templates;
+mod tools;
 mod undo;
 mod window;
 mod worktrees;

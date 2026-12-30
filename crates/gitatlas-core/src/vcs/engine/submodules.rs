@@ -93,8 +93,8 @@ impl Engine {
         }
         let result = result.map_err(|error| why_not(error, new, &path));
         self.alone(|journal, copies| {
-            let mut entry =
-                Entry::without_way_back(journal.next_id(), label, vec![command], &result);
+            let (next, stopped) = (journal.next_id(), self.repository().operation()?.is_some());
+            let mut entry = Entry::without_way_back(next, label, vec![command], stopped, &result);
             if result.is_ok() {
                 let after = State::read(self.repository(), &[LIST.into()], copies)?;
                 entry.delta = before.delta(&after, false);

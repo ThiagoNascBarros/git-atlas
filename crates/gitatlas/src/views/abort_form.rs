@@ -4,9 +4,9 @@ use gpui_kit::{
     Context, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Window,
     component::{
-        Disableable as _, Icon,
+        Disableable as _,
         button::{Button, ButtonVariants as _},
-        h_flex, v_flex,
+        v_flex,
     },
     div,
 };
@@ -14,7 +14,7 @@ use gpui_kit::{
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
-    views::forms::{footer_with, problem},
+    views::forms::{footer_with, note, problem},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,18 +64,7 @@ impl Render for AbortForm {
         v_flex()
             .gap(ui(12.))
             .child(div().child(self.about.clone()))
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap(ui(8.))
-                    .child(
-                        Icon::new(AppIcon::Warning)
-                            .flex_none()
-                            .size(ui(16.))
-                            .text_color(colors(cx).warning),
-                    )
-                    .child(div().flex_1().min_w_0().child(warning)),
-            )
+            .child(note(AppIcon::Warning, colors(cx).warning, warning))
             .children(problem(self.problem.as_ref(), cx))
             .child(footer_with(
                 format!("Continuar no {}", self.name),

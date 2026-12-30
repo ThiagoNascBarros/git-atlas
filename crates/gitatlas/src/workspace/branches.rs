@@ -11,7 +11,7 @@ use gpui_kit::{
 
 use super::{
     Workspace,
-    session::{RepositorySession, SessionEvent, Trip},
+    session::{ArrangeAt, RepositorySession, SessionEvent, Trip},
 };
 use crate::{
     theme::ui_px,
@@ -61,12 +61,22 @@ impl Workspace {
                 let view = session.read(cx).view().clone();
                 view.update(cx, |view, cx| view.ask_branch(from, window, cx));
             }
+            Request::Rebase(onto) => Self::ask_rebase(session, onto, window, cx),
+            Request::Arrange(onto) => {
+                Self::arrange(session, ArrangeAt::Onto(onto), window, cx);
+            }
+            Request::ArrangeFrom(commit) => {
+                Self::arrange(session, ArrangeAt::From(commit), window, cx);
+            }
             Request::CreateTag(target) => Self::ask_tag(&session, target, window, cx),
             Request::SendTag { remote, name } => {
                 session.update(cx, |it, cx| it.send_tag(remote, name, cx));
             }
             Request::DeleteTag(name) => Self::ask_delete_tag(session, name, window, cx),
             Request::Rename(name) => Self::ask_rename(&session, name, window, cx),
+            Request::Reword(commit) => Self::ask_message(session, vec![commit], window, cx),
+            Request::JoinCommits(commits) => Self::ask_message(session, commits, window, cx),
+            Request::Split(commit) => Self::ask_split(session, commit, window, cx),
             Request::Delete(name) => Self::ask_delete(session, name, window, cx),
             Request::DeleteRemote { remote, name } => {
                 Self::ask_delete_remote(session, remote, name, window, cx);

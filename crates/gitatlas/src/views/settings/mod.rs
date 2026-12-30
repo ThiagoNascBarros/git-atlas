@@ -1,6 +1,11 @@
 //! Settings: how the app looks, which Git it uses and what it is.
 
-use gitatlas_core::config::{AutoFetch, Settings, ThemeChoice};
+mod tools;
+
+use gitatlas_core::{
+    config::{AutoFetch, Settings, ThemeChoice},
+    tools::{Purpose, ToolSetting, Toolbox},
+};
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -14,6 +19,7 @@ use gpui_kit::{
     px,
 };
 
+use self::tools::Commands;
 use super::{accounts::AccountsView, widgets::choice};
 use crate::{
     assets::{AppIcon, SYMBOL},
@@ -25,6 +31,7 @@ pub enum SettingsEvent {
     Theme(ThemeChoice),
     ReduceMotion(bool),
     AuthorPhotos(bool),
+    Tool(Purpose, ToolSetting),
     AutoFetch(AutoFetch),
     /// The user wants to pick another `git` program.
     ChooseGit,
@@ -33,20 +40,22 @@ pub enum SettingsEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Section {
+pub enum Section {
     Appearance,
     Git,
     Accounts,
+    Tools,
     About,
 }
 
 impl Section {
-    const ALL: [Self; 4] = [Self::Appearance, Self::Git, Self::Accounts, Self::About];
+    const ALL: [Self; 5] = [Self::Appearance, Self::Git, Self::Accounts, Self::Tools, Self::About];
 
     fn name(self) -> &'static str {
         match self {
             Self::Appearance => "Aparência",
             Self::Git => "Git",
+            Self::Tools => "Ferramentas externas",
             Self::Accounts => "Contas",
             Self::About => "Sobre",
         }
@@ -56,9 +65,16 @@ impl Section {
         match self {
             Self::Appearance => AppIcon::Moon,
             Self::Git => AppIcon::Branch,
+            Self::Tools => AppIcon::Wrench,
             Self::Accounts => AppIcon::Person,
             Self::About => AppIcon::Info,
         }
+    }
+
+    /// Where what is here is used, when it is not plain.
+    fn about(self) -> Option<&'static str> {
+        (self == Self::Tools)
+            .then_some("Usadas em Abrir em…, no editor de conflitos e no menu de cada arquivo.")
     }
 }
 
@@ -67,6 +83,10 @@ pub struct SettingsView {
     settings: Settings,
     /// The Git in use, such as `Git 2.43.0, em /usr/bin/git`.
     git: SharedString,
+    /// The other programs. `None` until they are found.
+    tools: Option<Toolbox>,
+    /// Made when they are first drawn, because they need the window.
+    commands: Option<Commands>,
     accounts: Entity<AccountsView>,
 }
 
@@ -74,7 +94,7 @@ impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
     pub fn new(settings: Settings, git: SharedString, accounts: Entity<AccountsView>) -> Self {
-        Self { section: Section::Appearance, settings, git, accounts }
+        Self { section: Section::Appearance, settings, git, tools: None, commands: None, accounts }
     }
 
     pub fn accounts(&self) -> &Entity<AccountsView> {
@@ -89,6 +109,11 @@ impl SettingsView {
     pub fn update(&mut self, settings: Settings, git: SharedString, cx: &mut Context<Self>) {
         self.settings = settings;
         self.git = git;
+        cx.notify();
+    }
+
+    pub fn show(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.section = section;
         cx.notify();
     }
 
@@ -114,8 +139,7 @@ impl SettingsView {
             })
             .focus_visible(|row| row.border_color(colors.focus))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.section = section;
-                cx.notify();
+                this.show(section, cx);
             }))
             .child(Icon::new(section.icon()).size(ui(16.)).text_color(colors.secondary))
             .child(section.name())
@@ -240,11 +264,12 @@ pub(super) fn row(
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sections = Section::ALL.map(|section| self.render_section(section, cx));
         let content = match self.section {
             Section::Appearance => self.render_appearance(cx),
             Section::Git => self.render_git(cx),
+            Section::Tools => self.render_tools(window, cx),
             Section::Accounts => div().child(self.accounts.clone()),
             Section::About => self.render_about(cx),
         };
@@ -282,11 +307,17 @@ impl Render for SettingsView {
                     .overflow_y_scrollbar()
                     .when(!is_flow, |it| {
                         it.child(
-                            div()
-                                .text_size(ui(28.))
-                                .line_height(ui(36.))
-                                .font_semibold()
-                                .child(self.section.name()),
+                            v_flex()
+                                .child(
+                                    div()
+                                        .text_size(ui(28.))
+                                        .line_height(ui(36.))
+                                        .font_semibold()
+                                        .child(self.section.name()),
+                                )
+                                .children(self.section.about().map(|about| {
+                                    div().text_color(colors(cx).secondary).child(about)
+                                })),
                         )
                     })
                     .child(content),

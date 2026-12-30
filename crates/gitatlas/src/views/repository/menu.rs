@@ -141,6 +141,12 @@ pub enum Request {
     Remotes,
     /// From here or, without it, from what is checked out.
     CreateBranch(Option<Origin>),
+    /// Ask whether to take what is checked out to the top of this.
+    Rebase(Origin),
+    /// Arrange the commits before taking them there.
+    Arrange(Origin),
+    /// Arrange this commit and the ones after it, where they are.
+    ArrangeFrom(String),
     /// On this commit or, without it, on the one that is checked out.
     CreateTag(Option<String>),
     SendTag {
@@ -149,6 +155,12 @@ pub enum Request {
     },
     DeleteTag(String),
     Rename(String),
+    /// Write the message of this commit again.
+    Reword(String),
+    /// Make a single commit of these. The newest comes first.
+    JoinCommits(Vec<String>),
+    /// Choose what goes to each of the two commits that this one becomes.
+    Split(String),
     Delete(String),
     DeleteRemote {
         remote: String,
@@ -234,7 +246,7 @@ pub struct Menu {
     pub keys: bool,
 }
 
-/// Where a new branch comes from.
+/// Where a new branch comes from, or where a rebase goes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
     /// As Git knows it.
@@ -276,6 +288,9 @@ pub enum Shortcut {
     Pin,
     Good,
     Bad,
+    Arrange,
+    /// Several commits in one.
+    Join,
 }
 
 impl Shortcut {
@@ -293,6 +308,8 @@ impl Shortcut {
             Self::Pin => Box::new(actions::Pin),
             Self::Good => Box::new(actions::Good),
             Self::Bad => Box::new(actions::Bad),
+            Self::Arrange => Box::new(actions::Arrange),
+            Self::Join => Box::new(actions::Join),
         }
     }
 }
@@ -449,7 +466,9 @@ pub fn with_shortcuts<V: 'static, E: InteractiveElement>(
         Hide,
         Pin,
         Good,
-        Bad
+        Bad,
+        Arrange,
+        Join
     )
 }
 

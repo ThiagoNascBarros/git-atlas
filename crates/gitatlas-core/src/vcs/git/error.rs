@@ -277,8 +277,33 @@ pub enum GitError {
     EmptyStep,
     #[error("Há alterações que não estão preparadas. Prepare ou descarte antes de continuar.")]
     UnstagedLeft,
+    #[error("O commit {0} não faz parte da branch atual. Mude para a branch dele antes.")]
+    NotInBranch(String),
+    #[error("Este é o primeiro commit do repositório, e não há um anterior de onde partir.")]
+    FirstCommit,
+    /// What was arranged is about commits that are not there any more.
+    #[error("A branch mudou enquanto você escolhia. Abra outra vez para ver os commits de agora.")]
+    BranchMoved,
+    #[error("O commit mais antigo não tem outro abaixo dele para se juntar.")]
+    NothingToJoin,
+    #[error("Só dá para juntar commits seguidos, um logo depois do outro.")]
+    NotTogether,
+    #[error("Um commit de merge não pode ser dividido.")]
+    MergeCommit,
+    /// Dividing a commit left one of the two with nothing.
+    #[error("Os dois commits precisam ter alguma alteração. Marque uma parte para o primeiro.")]
+    EmptyPart,
+    #[error("A mensagem do commit não pode ficar sem título.")]
+    NoTitle,
     #[error("{0} não tem mais conflitos.")]
     NoConflict(PathBuf),
+    #[error("{0} não tem linhas para juntar em outro programa. Escolha uma das versões.")]
+    NotLines(PathBuf),
+    #[error("{0} não é um arquivo que outro programa possa abrir.")]
+    NotForTools(PathBuf),
+    /// Where it would open, as in `no Meld`, and what it said.
+    #[error("Não foi possível abrir {place}. {said}")]
+    ToolFailed { place: String, said: String },
     /// The ones that failed among several.
     #[error("{}", each_server(.0))]
     Servers(Vec<(String, GitError)>),
@@ -440,7 +465,18 @@ impl GitError {
             Self::NoOperation => "no-operation",
             Self::EmptyStep => "empty-step",
             Self::UnstagedLeft => "unstaged-left",
+            Self::NotInBranch(_) => "not-in-branch",
+            Self::FirstCommit => "first-commit",
+            Self::BranchMoved => "branch-moved",
+            Self::NothingToJoin => "nothing-to-join",
+            Self::NotTogether => "not-together",
+            Self::MergeCommit => "merge-commit",
+            Self::EmptyPart => "empty-part",
+            Self::NoTitle => "no-title",
             Self::NoConflict(_) => "no-conflict",
+            Self::NotLines(_) => "not-lines",
+            Self::NotForTools(_) => "not-for-tools",
+            Self::ToolFailed { .. } => "tool-failed",
             Self::Servers(failures) => match failures.first() {
                 Some((_, error)) => error.code(),
                 None => "git-failed",

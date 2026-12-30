@@ -7,6 +7,7 @@ mod commit;
 mod commits;
 mod compare;
 mod conflicts;
+mod diff;
 mod file;
 mod flow;
 mod graph;
@@ -16,11 +17,14 @@ mod look;
 mod merge;
 mod network;
 mod operations;
+mod rebase;
 mod reflog;
+mod remake;
 mod remotes;
 mod search;
 mod submodules;
 mod tags;
+mod tools;
 mod worktrees;
 
 use std::{
@@ -31,11 +35,12 @@ use std::{
 
 use gitatlas_core::{
     config::{GraphFilter, Layout},
+    tools::Toolbox,
     vcs::{
         engine::{Engine, Entry},
         git::{
-            Cancel, Change, ChangeKind, Changed, DiffSource, GitError, Repository, SigningProblem,
-            Status, Watcher,
+            Cancel, Change, Changed, DiffSource, GitError, Repository, SigningProblem, Status,
+            Watcher,
         },
     },
 };
@@ -47,16 +52,18 @@ use self::{
     look::{HistoryOf, News, look},
     network::Running,
 };
-pub use self::{branches::Trip, commit::AskedCommit, flow::Finish, tags::NewTag};
+pub use self::{
+    branches::Trip, commit::AskedCommit, flow::Finish, rebase::ArrangeAt, tags::NewTag,
+};
 use super::questions::Asker;
 use crate::views::repository::{
     RepositoryEvent, RepositoryView, Side,
     comparison::ComparisonView,
     conflicts::ConflictsView,
     details::{DetailsEvent, DetailsView},
-    diff::{DiffContent, DiffPanelEvent, DiffView},
-    file::{FileTab, FileView},
-    files::{FilesView, SectionKind},
+    diff::DiffView,
+    file::FileView,
+    files::FilesView,
     history::{HistoryEvent, HistoryView, Selection},
     references::ReferencesEvent,
     reflog::ReflogView,
@@ -156,6 +163,9 @@ pub struct RepositorySession {
     reading_submodules: Task<()>,
     /// The one on the panel.
     chosen_submodule: Option<PathBuf>,
+    /// The other programs of the user.
+    tools: Toolbox,
+    reading_tools: Task<()>,
     /// Dropping it stops the search.
     searching: Task<()>,
     is_searching: bool,
@@ -280,6 +290,8 @@ impl RepositorySession {
             reading_submodules: Task::ready(()),
             chosen_submodule: None,
             waiting: None,
+            tools: Toolbox::default(),
+            reading_tools: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,
             committing: None,
@@ -323,102 +335,6 @@ impl RepositorySession {
         let view = view.read(cx);
         let of_commit = view.details().read(cx).files().clone();
         [view.files().clone(), of_commit, view.comparison().read(cx).files().clone()]
-    }
-
-    fn open_file(
-        &mut self,
-        list: &Entity<FilesView>,
-        kind: SectionKind,
-        change: &Change,
-        cx: &mut Context<Self>,
-    ) {
-        // There is one file open, so there is one file selected.
-        for other in Self::file_lists(&self.view, cx).iter().filter(|it| *it != list) {
-            other.update(cx, |it, cx| it.unselect(cx));
-        }
-        if let Some(source) = self.source_of(kind, change, cx) {
-            self.read_diff(source, cx);
-        }
-    }
-
-    fn source_of(&self, kind: SectionKind, change: &Change, cx: &App) -> Option<DiffSource> {
-        let change = change.clone();
-        Some(match kind {
-            SectionKind::Staged => DiffSource::Staged(change),
-            SectionKind::Unstaged | SectionKind::Conflicts => DiffSource::Unstaged(change),
-            SectionKind::Compared => {
-                let (_, it) = self.comparison.read(cx).ready()?;
-                DiffSource::Between { old: it.old.clone(), new: it.new.clone(), change }
-            }
-            SectionKind::Commit => {
-                let details = self.details.read(cx).details()?;
-                match &details.new_files {
-                    // In the commit that has them, they came as any other.
-                    Some(hash) if change.kind == ChangeKind::Untracked => DiffSource::Commit {
-                        hash: hash.clone(),
-                        change: Change { kind: ChangeKind::Added, ..change },
-                    },
-                    _ => DiffSource::Commit { hash: details.commit.hash.clone(), change },
-                }
-            }
-        })
-    }
-
-    fn read_diff(&mut self, source: DiffSource, cx: &mut Context<Self>) {
-        let repository = self.repository.clone();
-        let ignore_spaces = self.diff.read(cx).ignores_spaces();
-        let content = cx.background_spawn(async move {
-            let diff = repository.file_diff(&source, ignore_spaces)?;
-            let content = DiffContent::new(diff, &source.change().path);
-            Ok::<_, GitError>((source, content))
-        });
-        self.reading_diff = cx.spawn(async move |this, cx| {
-            let content = content.await;
-            this.update(cx, |this, cx| match content {
-                Ok((source, content)) => {
-                    this.diff.update(cx, |it, cx| it.show(source, content, cx));
-                }
-                Err(error) => report(&error, cx),
-            })
-            .ok();
-        });
-    }
-
-    fn close_diff(&mut self, cx: &mut Context<Self>) {
-        self.reading_diff = Task::ready(());
-        self.diff.update(cx, |it, cx| it.close(cx));
-        for list in Self::file_lists(&self.view, cx) {
-            list.update(cx, |it, cx| it.unselect(cx));
-        }
-    }
-
-    fn on_diff_event(
-        &mut self,
-        _: Entity<DiffView>,
-        event: &DiffPanelEvent,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            DiffPanelEvent::Close => self.close_diff(cx),
-            DiffPanelEvent::History(source) => {
-                self.look_at_file(source, FileTab::History, cx);
-            }
-            DiffPanelEvent::Split(split) => self.view.update(cx, |view, cx| {
-                view.change_layout(|layout| layout.diff_split = *split, cx);
-            }),
-            DiffPanelEvent::Apply { source, action, shown, lines } => {
-                self.apply_lines(source.clone(), *action, shown.clone(), lines.clone(), cx);
-            }
-            DiffPanelEvent::IgnoreSpaces(ignore) => {
-                let source = self.diff.update(cx, |diff, cx| {
-                    diff.set_ignore_spaces(*ignore, cx);
-                    diff.source().cloned()
-                });
-                if let Some(source) = source {
-                    self.read_diff(source, cx);
-                }
-            }
-        }
     }
 
     fn show_selection(&mut self, selection: &Selection, cx: &mut Context<Self>) {

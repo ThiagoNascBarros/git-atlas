@@ -5,4 +5,5 @@ pub mod config;
 pub mod photos;
 mod support;
 pub mod system;
+pub mod tools;
 pub mod vcs;

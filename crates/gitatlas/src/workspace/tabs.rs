@@ -156,6 +156,8 @@ impl Workspace {
         let asker = self.asker.clone();
         let session =
             cx.new(|cx| RepositorySession::new(engine, asker, status, layout, graph, window, cx));
+        let tools = self.settings.tools.clone();
+        session.update(cx, |it, cx| it.read_tools(tools, cx));
         let view = session.read(cx).view().clone();
         let pull = self.settings.pull;
         view.update(cx, |view, cx| view.set_pull(pull, cx));

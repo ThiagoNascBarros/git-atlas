@@ -75,6 +75,17 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
         let label = format!("Mesclar em {into}");
         Some(item(AppIcon::Merge, label, Request::Merge { from, into }))
     };
+    let rebase = |revision: String, name: String| {
+        let label = format!("Rebasear {} aqui", around.current.as_ref()?);
+        Some(item(AppIcon::ArrowSwap, label, Request::Rebase(Origin { revision, name })))
+    };
+    let arrange = |label: &str, request: Request| {
+        let is_in_branch = around.current.is_some();
+        is_in_branch.then(|| item(AppIcon::List, label, request).on(Shortcut::Arrange))
+    };
+    let arrange_onto = |revision: String, name: String| {
+        arrange("Rebase interativo até aqui", Request::Arrange(Origin { revision, name }))
+    };
     // The same as dragging it over another.
     let merge_in_other = |from: Place| {
         let is_other = |name: &&String| {
@@ -115,6 +126,9 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             let go = switch("Mudar para esta branch", Place::Branch(name.clone()));
             let delete = item(AppIcon::Delete, "Excluir branch", Request::Delete(name.clone()));
             let rename = item(AppIcon::Rename, "Renomear", Request::Rename(name.clone()));
+            let full = format!("refs/heads/{name}");
+            let rebases = rebase(full.clone(), name.clone());
+            let rebases = rebases.into_iter().chain(arrange_onto(full, name.clone())).collect();
             let pull = item(AppIcon::ArrowDown, "Puxar", Request::Pull(name.clone()));
             let push = item(AppIcon::ArrowUp, "Enviar", Request::Push(name.clone()));
             let server = can_pull.then_some(pull).into_iter().chain([push]).collect();
@@ -135,6 +149,7 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
                     .chain(compare(Origin::of_branch(name)))
                     // Not with itself.
                     .filter(|item| !*is_current || matches!(item.does, Does::Open(..)))
+                    .chain(others(rebases))
                     .collect(),
                 vec![
                     create("Criar branch daqui", format!("refs/heads/{name}"), name.clone()),
@@ -152,6 +167,8 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
                 vec![switch("Mudar para esta branch", place.clone()).on(Shortcut::Switch)];
             let origin = Origin::of_place(&place);
             first.extend(merges(place).chain(compare(origin)));
+            first.extend(rebase(format!("refs/remotes/{full}"), full.clone()));
+            first.extend(arrange_onto(format!("refs/remotes/{full}"), full.clone()));
             let label = format!("Excluir do {remote}");
             let delete = item(AppIcon::Delete, label, Request::DeleteRemote { remote, name });
             vec![
@@ -171,6 +188,7 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             .into_iter()
             .chain(compare(Origin { revision: format!("refs/tags/{name}"), name: name.clone() }))
             .collect(),
+            rebase(format!("refs/tags/{name}"), name.clone()).into_iter().collect(),
             vec![send(name)].into_iter().flatten().chain([copy_name(name)]).collect(),
             vec![
                 item(AppIcon::Delete, "Excluir tag", Request::DeleteTag(name.clone()))
@@ -183,6 +201,7 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
                 item(icon, label, Request::Bisect(BisectStep::Mark(mark, hash.clone())))
             };
             let is_head = around.head.as_ref() == Some(hash);
+            let named = format!("commit {}", Origin::of_commit(hash).name);
             let one = || vec![hash.clone()];
             // What is already the last one has nowhere to go.
             let apply = around.current.as_ref().filter(|_| !is_head).map(|branch| {
@@ -199,6 +218,13 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
                 let does = Does::Open(Some("Os commits depois deste"), ways);
                 item_that(AppIcon::History, "Voltar a branch até aqui", does)
             });
+            let again = around.current.as_ref().map(|_| {
+                let reword = Request::Reword(hash.clone());
+                let reword = item(AppIcon::Edit, "Editar mensagem", reword).on(Shortcut::Rename);
+                let split = Request::Split(hash.clone());
+                vec![reword, item(AppIcon::SplitHorizontal, "Dividir commit", split)]
+            });
+            let again = again.unwrap_or_default();
             let revert = around
                 .current
                 .as_ref()
@@ -206,15 +232,19 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             vec![
                 vec![
                     switch("Mudar para este commit", Place::Commit(hash.clone())),
-                    create(
-                        "Criar branch aqui",
-                        hash.clone(),
-                        format!("commit {}", Origin::of_commit(hash).name),
-                    ),
+                    create("Criar branch aqui", hash.clone(), named.clone()),
                     item(AppIcon::Tag, "Criar tag aqui", Request::CreateTag(Some(hash.clone())))
                         .on(Shortcut::CreateTag),
                 ],
                 apply.into_iter().chain(revert).chain(back).collect(),
+                again,
+                rebase(hash.clone(), named)
+                    .into_iter()
+                    .chain(arrange(
+                        "Rebase interativo a partir daqui",
+                        Request::ArrangeFrom(hash.clone()),
+                    ))
+                    .collect(),
                 vec![
                     item(
                         AppIcon::Compare,
@@ -240,10 +270,14 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             let on_branch = around.current.as_ref().map(|branch| {
                 let apply = format!("Aplicar {number} em {branch}");
                 let revert = format!("Reverter {number} commits");
-                vec![
+                let join = format!("Juntar {number} commits");
+                let joins = Request::JoinCommits(hashes.clone());
+                let join = item(AppIcon::SubtractMultiple, join, joins).on(Shortcut::Join);
+                let others = vec![
                     item(AppIcon::Paste, apply, Request::Apply(hashes.clone())),
                     item(AppIcon::Undo, revert, Request::Revert(hashes.clone())),
-                ]
+                ];
+                [vec![join], others]
             });
             let copy = copy("Copiar hashes", &hashes.join("\n"), "Hashes copiados");
             // From the oldest to the newest.
@@ -255,7 +289,8 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
                 }
                 _ => None,
             };
-            vec![on_branch.unwrap_or_default(), compare.into_iter().chain([copy]).collect()]
+            let copies = compare.into_iter().chain([copy]).collect();
+            on_branch.into_iter().flatten().chain([copies]).collect()
         }
         Target::Stash(hash) => {
             let of = |action: StashAction| {
@@ -347,8 +382,14 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
     groups
 }
 
-/// What can be done with a branch that was let go over another.
-pub fn dropped(from: &Place, into: &str, preview: &MergePreview) -> Vec<Vec<Item>> {
+/// What can be done with a branch that was let go over another. Only `current`, that is checked out,
+/// can be made again.
+pub fn dropped(
+    from: &Place,
+    into: &str,
+    current: Option<&str>,
+    preview: &MergePreview,
+) -> Vec<Vec<Item>> {
     let name = from.full_name();
     let merge = Request::Merge { from: from.clone(), into: into.to_owned() };
     let way = MergeWay::OnlyForward;
@@ -356,10 +397,14 @@ pub fn dropped(from: &Place, into: &str, preview: &MergePreview) -> Vec<Vec<Item
     let forward = item(AppIcon::ArrowRight, format!("Avançar {into} até {name}"), forward);
     let (old, new) = (Origin::of_branch(into), Some(Origin::of_place(from)));
     let compare = Request::Compare { old, new };
+    let rebase = Request::Rebase(Origin::of_branch(into));
+    let rebase = item(AppIcon::ArrowSwap, format!("Rebasear {name} sobre {into}"), rebase);
+    let is_current = matches!(from, Place::Branch(name) if Some(name.as_str()) == current);
     vec![
         vec![
             item(AppIcon::Merge, format!("Mesclar {name} em {into}"), merge),
             Item { is_disabled: !preview.can_forward(), ..forward },
+            Item { is_disabled: !is_current, ..rebase },
             item(AppIcon::Compare, "Comparar as duas", compare),
         ],
         vec![item_that(AppIcon::Dismiss, "Não fazer nada", Does::Nothing)],

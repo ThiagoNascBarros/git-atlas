@@ -148,8 +148,8 @@ impl FileView {
 
     pub(super) fn render_history(&self, cx: &mut Context<Self>) -> AnyElement {
         let count = match self.listed() {
-            None => return empty("Lendo o histórico...", cx).into_any_element(),
-            Some([]) => return notice("Nenhum commit tem este arquivo ainda.", cx),
+            None => return self.waiting(empty("Lendo o histórico...", cx)),
+            Some([]) => return self.waiting(notice("Nenhum commit tem este arquivo ainda.", cx)),
             Some(revisions) => revisions.len(),
         };
         let this = cx.weak_entity();

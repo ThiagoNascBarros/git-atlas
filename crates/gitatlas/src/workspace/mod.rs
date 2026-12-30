@@ -11,7 +11,9 @@ mod notice;
 mod photos;
 mod push;
 mod questions;
+mod rebase;
 mod refused;
+mod remake;
 mod remotes;
 mod saver;
 mod session;
@@ -59,7 +61,7 @@ use crate::{
         ignore_form::{IgnoreForm, IgnoreFormEvent},
         journal::JournalView,
         repository::{RepositoryEvent, RepositoryView, menu::Request},
-        settings::SettingsView,
+        settings::{Section, SettingsView},
         start::StartView,
         stash_form::{StashForm, StashFormEvent},
         tabs::TabsView,
@@ -82,6 +84,7 @@ pub struct Workspace {
     start: Entity<StartView>,
     /// Over the tabs while it is open.
     settings_view: Option<Entity<SettingsView>>,
+    reading_tools: Task<()>,
     focus_handle: FocusHandle,
     opening: Task<()>,
     reading_recents: Task<()>,
@@ -118,6 +121,8 @@ impl Workspace {
                     theme::apply(ThemeChoice::System, window, cx);
                 }
             }),
+            // Without this, shortcuts stop working when what had the keyboard leaves the screen.
+            cx.on_focus_lost(window, |this, window, cx| this.focus_handle.focus(window, cx)),
             cx.on_app_quit(|this, _| {
                 // Git cleans up what did not finish.
                 this.cloning.iter().for_each(Cancel::cancel);
@@ -139,6 +144,7 @@ impl Workspace {
             strip,
             start,
             settings_view: None,
+            reading_tools: Task::ready(()),
             focus_handle: cx.focus_handle(),
             opening: Task::ready(()),
             reading_recents: Task::ready(()),
@@ -245,6 +251,12 @@ impl Workspace {
                 self.save(move || layout.save(&file), cx);
             }
             RepositoryEvent::Settings => self.open_settings(window, cx),
+            RepositoryEvent::Tools => {
+                self.open_settings(window, cx);
+                if let Some(view) = &self.settings_view {
+                    view.update(cx, |view, cx| view.show(Section::Tools, cx));
+                }
+            }
             RepositoryEvent::Undo => self.go(Direction::Back, cx),
             RepositoryEvent::Redo => self.go(Direction::Forward, cx),
             RepositoryEvent::Stash => self.ask_stash(window, cx),
@@ -407,7 +419,7 @@ impl Render for Workspace {
         for notice in std::mem::take(&mut self.notices) {
             window.defer(cx, move |window, cx| window.push_notification(notice.toast(), cx));
         }
-        // Without this, shortcuts stop working once the focused element leaves the screen.
+        // The same when nothing has it yet.
         if window.focused(cx).is_none() {
             self.focus_handle.focus(window, cx);
         }

@@ -28,6 +28,8 @@ actions!(
         Pin,
         Good,
         Bad,
+        Arrange,
+        Join,
         NextConflict,
         PreviousConflict,
         Quit
@@ -66,6 +68,10 @@ pub fn bind_keys(cx: &mut App) {
         // Bom and ruim, in the search for the commit with an error.
         KeyBinding::new("b", Good, Some("History")),
         KeyBinding::new("r", Bad, Some("History")),
+        KeyBinding::new("f2", Rename, Some("History")),
+        KeyBinding::new("ctrl-j", Join, Some("History")),
+        KeyBinding::new("ctrl-shift-r", Arrange, Some("References")),
+        KeyBinding::new("ctrl-shift-r", Arrange, Some("History")),
         KeyBinding::new("alt-down", NextConflict, Some("Conflicts")),
         KeyBinding::new("alt-up", PreviousConflict, Some("Conflicts")),
         KeyBinding::new("ctrl-q", Quit, None),

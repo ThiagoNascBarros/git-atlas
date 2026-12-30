@@ -89,6 +89,13 @@ impl Sandbox {
         self.git(&["rev-parse", "HEAD"]).trim().to_owned()
     }
 
+    /// A program that Git runs at some moment.
+    pub fn hook(&self, path: &str, script: &str) {
+        self.write(path, &format!("#!/bin/sh\n{script}\n"));
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+        std::fs::set_permissions(self.path().join(path), mode).unwrap();
+    }
+
     /// A bare repository as `origin`, with `main` pushed.
     pub fn with_server(&self) -> tempfile::TempDir {
         let server = tempfile::tempdir().unwrap();

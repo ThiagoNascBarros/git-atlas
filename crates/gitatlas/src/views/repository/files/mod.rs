@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use gitatlas_core::tools::Toolbox;
 use gitatlas_core::vcs::{
     engine::Ignore,
     git::{Change, ChangeKind, MergeSide},
@@ -59,6 +60,11 @@ pub enum SectionKind {
 }
 
 impl SectionKind {
+    /// Of the files as they are now, and not of the history.
+    fn is_local(self) -> bool {
+        !matches!(self, Self::Commit | Self::Compared)
+    }
+
     fn title(self) -> &'static str {
         match self {
             Self::Commit => "Arquivos",
@@ -98,6 +104,12 @@ pub enum FilesEvent {
     EditIgnore,
     /// Show the commits that changed this file, or who wrote each of its lines.
     Look(FileTab, SectionKind, Change),
+    /// Solve the conflicts of this file in the program for that.
+    Merge(PathBuf),
+    /// Compare its versions in the program for that.
+    Compare(SectionKind, Change),
+    /// Open it as it is in the folder, in the editor of the user.
+    Edit(PathBuf),
 }
 
 pub struct FilesView {
@@ -107,6 +119,8 @@ pub struct FilesView {
     rows: Vec<Row>,
     selection: Selection,
     is_read_only: bool,
+    /// The other programs of the user.
+    tools: Toolbox,
     /// The tooltip of a row would be over its menu.
     has_menu: bool,
     scroll: UniformListScrollHandle,
@@ -124,6 +138,7 @@ impl FilesView {
             rows: Vec::new(),
             selection: Selection::default(),
             is_read_only: false,
+            tools: Toolbox::default(),
             has_menu: false,
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
@@ -151,6 +166,11 @@ impl FilesView {
             self.as_tree = as_tree;
             self.update_rows(cx);
         }
+    }
+
+    pub fn set_tools(&mut self, tools: Toolbox, cx: &mut Context<Self>) {
+        self.tools = tools;
+        cx.notify();
     }
 
     pub fn unselect(&mut self, cx: &mut Context<Self>) {
@@ -191,7 +211,7 @@ impl FilesView {
 
     /// Whether the files of this section can go to the other one.
     fn can_move(&self, kind: SectionKind) -> bool {
-        !matches!(kind, SectionKind::Commit | SectionKind::Compared) && !self.is_read_only
+        kind.is_local() && !self.is_read_only
     }
 
     /// Stages what is not, and the other way around.
@@ -474,10 +494,12 @@ impl FilesView {
             .test_support();
         let Some(content) = self.sections.get(section) else { return row.into_any_element() };
         let (this, files) = (cx.weak_entity(), self.selection.with(content, change));
-        let (writes, change) = (self.can_move(kind), change.clone());
+        let (tools, can_write) = (self.tools.clone(), !self.is_read_only);
+        if menu::items(kind, &files, &tools, can_write).is_empty() {
+            return row.into_any_element();
+        }
         row.context_menu(move |menu, _, _| {
-            let menu = menu::look(menu, kind, &change, &this);
-            if writes { menu::build(menu, &files, &this) } else { menu }
+            menu::build(menu, menu::items(kind, &files, &tools, can_write), &this)
         })
         .into_any_element()
     }

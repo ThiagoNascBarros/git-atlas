@@ -69,6 +69,23 @@ fn a_label_of_the_graph_goes_over_a_branch_of_the_list() {
 }
 
 #[test]
+fn the_current_branch_is_rebased_over_the_other() {
+    let (mut ui, sandbox, _server) = open();
+    drag(&mut ui, "main, atual, 1 para enviar", "tema, só aqui");
+    ui.wait_until("o menu abrir", |ui| ui.shows("Rebasear main sobre tema"));
+    ui.shot("arrastar-rebasear");
+    // Without the mouse, from the first one: joining, which cannot only move, is next.
+    ui.press("down");
+    ui.press("down");
+    ui.press("enter");
+    ui.wait_until("a pergunta abrir", |ui| ui.shows("Rebase interativo"));
+    ui.press("enter");
+    ui.wait_until("a mensagem aparecer", |ui| ui.shows("1 commit refeito sobre tema."));
+    assert_eq!(title(&sandbox, "main"), "Principal");
+    assert_eq!(title(&sandbox, "main~1"), "Tema");
+}
+
+#[test]
 fn escape_closes_the_menu_and_a_branch_does_not_go_over_itself() {
     let (mut ui, sandbox, _server) = open();
     drag(&mut ui, "tema, só aqui", "velha, só aqui");

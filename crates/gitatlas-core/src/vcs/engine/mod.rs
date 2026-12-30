@@ -13,8 +13,11 @@ mod journal;
 mod lfs;
 mod merge;
 mod operation;
+mod rebase;
+mod remake;
 mod remote;
 mod remotes;
+mod rewrite;
 mod runner;
 mod settings;
 mod stash;
@@ -50,6 +53,8 @@ pub use self::{
     ignore::{IGNORE_FILE, Ignore},
     journal::{Entry, EntryKind, Failure},
     merge::{Joining, MergeWay},
+    rebase::{Step, StepAction},
+    remake::{Part, Remade},
     remote::{Pulled, Sent},
     runner::{Command, Runner},
     state::Direction,
@@ -144,6 +149,7 @@ impl Engine {
                 can_undo: before.operation == after.operation
                     && (after.operation.is_none() || before.commit() == after.commit()),
                 since: None,
+                is_halfway: after.operation.is_some(),
                 notice: runner.take_notice(),
                 error: None,
                 before: before.digest(),
@@ -205,7 +211,8 @@ impl Engine {
         let result = join(results);
         self.alone(|journal, copies| {
             let label = label.to_owned();
-            let entry = Entry::without_way_back(journal.next_id(), label, commands, &result);
+            let (id, stopped) = (journal.next_id(), self.repository.operation()?.is_some());
+            let entry = Entry::without_way_back(id, label, commands, stopped, &result);
             Ok(journal.add(entry, copies)?)
         })?;
         result
@@ -290,6 +297,7 @@ impl Engine {
                 commands: runner.into_commands(),
                 can_undo: false,
                 since: None,
+                is_halfway: now.operation.is_some(),
                 error: result.as_ref().err().map(Failure::from),
                 before: from.clone(),
                 after: to.clone(),

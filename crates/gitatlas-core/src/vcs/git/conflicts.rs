@@ -62,7 +62,7 @@ pub(crate) struct Stage {
 }
 
 impl Stage {
-    fn is_file(&self) -> bool {
+    pub(super) fn is_file(&self) -> bool {
         self.mode.starts_with("100")
     }
 
