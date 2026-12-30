@@ -2,7 +2,12 @@
 
 use std::path::PathBuf;
 
-use gitatlas_core::{config::AutoFetch, system, vcs::git::Git};
+use gitatlas_core::{
+    config::AutoFetch,
+    system,
+    tools::{Purpose, Toolbox},
+    vcs::git::Git,
+};
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, PathPromptOptions, SharedString, Window,
     component::{WindowExt as _, notification::NotificationType},
@@ -26,6 +31,8 @@ impl Workspace {
         let view = cx.new(|_| SettingsView::new(settings, git, accounts));
         cx.subscribe_in(&view, window, Self::on_settings).detach();
         self.settings_view = Some(view);
+        // Some may have been installed since the last time.
+        self.read_tools(cx);
         self.read_accounts(cx);
         self.focus_handle.focus(window, cx);
         cx.notify();
@@ -77,10 +84,44 @@ impl Workspace {
                 self.settings_changed(cx);
                 self.save_settings(cx);
             }
+            SettingsEvent::Tool(purpose, ref setting) => {
+                let tools = &mut self.settings.tools;
+                match purpose {
+                    Purpose::Merge => tools.merge = setting.clone(),
+                    Purpose::Compare => tools.compare = setting.clone(),
+                }
+                self.settings_changed(cx);
+                self.save_settings(cx);
+                self.read_tools(cx);
+            }
             SettingsEvent::AutoFetch(every) => self.set_auto_fetch(every, cx),
             SettingsEvent::ChooseGit => self.choose_git(window, cx),
             SettingsEvent::CopyReport => self.copy_report(window, cx),
         }
+    }
+
+    /// Finds the other programs again, for the open repositories and for the settings.
+    fn read_tools(&mut self, cx: &mut Context<Self>) {
+        for tab in &self.tabs {
+            if let Content::Ready(session) = &tab.content {
+                let settings = self.settings.tools.clone();
+                session.update(cx, |it, cx| it.read_tools(settings, cx));
+            }
+        }
+        // A repository can have its own.
+        let folder = self.session().map(|it| it.read(cx).root().to_path_buf());
+        let folder = folder.unwrap_or_else(|| self.dirs.home.clone());
+        let (git, settings) = (self.git.clone(), self.settings.tools.clone());
+        let tools = cx.background_spawn(async move { Toolbox::read(&git, &folder, &settings) });
+        self.reading_tools = cx.spawn(async move |this, cx| {
+            let tools = tools.await;
+            this.update(cx, |this, cx| {
+                if let Some(view) = &this.settings_view {
+                    view.update(cx, |view, cx| view.set_tools(tools, cx));
+                }
+            })
+            .ok();
+        });
     }
 
     fn set_auto_fetch(&mut self, every: AutoFetch, cx: &mut Context<Self>) {

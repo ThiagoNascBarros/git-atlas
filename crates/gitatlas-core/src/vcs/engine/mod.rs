@@ -10,8 +10,11 @@ mod ignore;
 mod journal;
 mod merge;
 mod operation;
+mod rebase;
+mod remake;
 mod remote;
 mod remotes;
+mod rewrite;
 mod runner;
 mod settings;
 mod stash;
@@ -43,6 +46,8 @@ pub use self::{
     ignore::{IGNORE_FILE, Ignore},
     journal::{Entry, EntryKind, Failure},
     merge::{Joining, MergeWay},
+    rebase::{Step, StepAction},
+    remake::{Part, Remade},
     remote::{Pulled, Sent},
     runner::{Command, Runner},
     state::Direction,
@@ -133,6 +138,7 @@ impl Engine {
                 can_undo: before.operation == after.operation
                     && (after.operation.is_none() || before.commit() == after.commit()),
                 since: None,
+                is_halfway: after.operation.is_some(),
                 notice: runner.take_notice(),
                 error: None,
                 before: before.digest(),
@@ -201,6 +207,7 @@ impl Engine {
                 commands,
                 can_undo: false,
                 since: None,
+                is_halfway: self.repository.operation()?.is_some(),
                 notice: None,
                 error,
                 before: String::new(),
@@ -271,6 +278,7 @@ impl Engine {
                 commands: runner.into_commands(),
                 can_undo: false,
                 since: None,
+                is_halfway: now.operation.is_some(),
                 error: result.as_ref().err().map(Failure::from),
                 before: from.clone(),
                 after: to.clone(),

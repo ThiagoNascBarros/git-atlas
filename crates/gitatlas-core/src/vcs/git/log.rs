@@ -82,10 +82,15 @@ impl Repository {
         limit: usize,
     ) -> Result<Vec<Commit>, GitError> {
         let (skip, limit) = (format!("--skip={skip}"), format!("--max-count={limit}"));
-        let mut arguments = vec!["log", "--date-order", "-z", &skip, &limit, FORMAT];
+        let mut arguments = vec!["--date-order", &skip, &limit];
         arguments.extend(revisions);
-        arguments.push("--");
-        Ok(parse_all(&self.run(arguments)?))
+        self.commits(&arguments)
+    }
+
+    /// The commits that `git log` tells with these arguments.
+    pub(crate) fn commits(&self, arguments: &[&str]) -> Result<Vec<Commit>, GitError> {
+        let output = self.run([&["log", "-z", FORMAT], arguments, &["--"]].concat())?;
+        Ok(parse_all(&output))
     }
 }
 

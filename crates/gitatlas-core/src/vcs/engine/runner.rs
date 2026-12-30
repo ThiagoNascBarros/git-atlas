@@ -1,11 +1,21 @@
-use std::ffi::OsStr;
+use std::{ffi::OsStr, os::unix::fs::PermissionsExt as _, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use super::super::git::{GitError, Repository, without_password};
+use super::{
+    super::git::{GitError, GitVersion, Repository, without_password},
+    rebase::newest_stash,
+    rewrite::Author,
+};
+
+/// The first one that runs a hook when asked.
+const CAN_RUN_HOOKS: GitVersion = GitVersion::new(2, 36, 0);
 
 /// The journal keeps the start of what a command reads. The rest would only fill the disk.
 const MOST_INPUT: usize = 4_000;
+
+const STASH_LEFT: &str = "Suas alterações locais não couberam de volta sem conflitos. Há uma cópia \
+                          delas em um stash.";
 
 /// One command, as someone could type it in the folder of the repository.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,8 +72,14 @@ impl<'a> Runner<'a> {
             Ok::<_, GitError>((repository.operation()?, commit))
         };
         let repository = self.repository;
-        let before = place(repository)?;
+        let (before, stash) = (place(repository)?, newest_stash(repository));
         let error = match act(self) {
+            Ok(()) => {
+                // The changes that a rebase puts away come back by themselves, unless they conflict.
+                let is_left = newest_stash(repository) != stash;
+                self.notice = is_left.then(|| STASH_LEFT.to_owned());
+                return Ok(());
+            }
             Err(error @ (GitError::Failed(_) | GitError::Busy(_))) => error,
             other => return other,
         };
@@ -88,7 +104,7 @@ impl<'a> Runner<'a> {
         self.start(self.repository.command(), arguments, None)
     }
 
-    /// Tells what was written without Git.
+    /// Tells what was written without Git, or by a Git that did not go through here.
     pub(super) fn note(&mut self, line: &str, input: &[u8]) {
         self.commands.push(Command { line: line.to_owned(), input: Some(start_of(input)) });
     }
@@ -110,21 +126,100 @@ impl<'a> Runner<'a> {
         arguments: impl IntoIterator<Item = S>,
         message: &str,
     ) -> Result<Vec<u8>, GitError> {
-        let folder = tempfile::tempdir()?;
-        let file = folder.path().join("message");
-        std::fs::write(&file, message)?;
-        let file = quoted(&file.to_string_lossy());
         let mut command = self.repository.command();
-        // Git adds the file that it wants to be edited at the end.
-        let editor = format!("answer() {{ [ ! -e {file} ] || mv -f -- {file} \"$1\"; }}; answer");
-        command.env("GIT_EDITOR", editor);
         // A line of the user may start with `#`.
         command.args(["-c", "commit.cleanup=whitespace"]);
+        self.start_editing(command, "GIT_EDITOR", arguments, message)
+    }
+
+    /// Asks the `commit-msg` hook of the user about a message, for a commit made in a way that does
+    /// not. Returns the message as the hook left it.
+    pub(super) fn check_message(&mut self, message: &str) -> Result<String, GitError> {
+        let has_command = self.repository.git().version()? >= CAN_RUN_HOOKS;
+        self.check_message_with(message, has_command)
+    }
+
+    fn check_message_with(&mut self, message: &str, has_command: bool) -> Result<String, GitError> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("COMMIT_EDITMSG");
+        std::fs::write(&file, format!("{message}\n"))?;
+        if has_command {
+            let hook = ["hook", "run", "--ignore-missing", "commit-msg", "--"].map(OsStr::new);
+            self.run(hook.into_iter().chain([file.as_os_str()]))?;
+        } else {
+            let hook = self.repository.run(["rev-parse", "--git-path", "hooks/commit-msg"])?;
+            let hook = String::from_utf8_lossy(&hook);
+            let hook = self.repository.root().join(hook.trim_end_matches('\n'));
+            let is_there = hook
+                .metadata()
+                .is_ok_and(|it| it.is_file() && it.permissions().mode() & 0o111 != 0);
+            if !is_there {
+                return Ok(message.to_owned());
+            }
+            // As an alias, it runs where Git runs the hooks, and with the same variables.
+            let hook = format!("alias.commit-msg=!{} >&2", quoted(&hook.to_string_lossy()));
+            let arguments = ["-c", &hook, "commit-msg"].map(OsStr::new);
+            self.run(arguments.into_iter().chain([file.as_os_str()]))?;
+        }
+        Ok(String::from_utf8_lossy(&std::fs::read(&file)?).into_owned())
+    }
+
+    /// Runs a rebase that does these steps.
+    pub fn run_with_steps<S: AsRef<OsStr>>(
+        &mut self,
+        arguments: impl IntoIterator<Item = S>,
+        steps: &str,
+    ) -> Result<Vec<u8>, GitError> {
+        self.start_editing(self.repository.command(), "GIT_SEQUENCE_EDITOR", arguments, steps)
+    }
+
+    /// Answers with this text, once, in place of the editor in this variable.
+    fn start_editing<S: AsRef<OsStr>>(
+        &mut self,
+        mut command: std::process::Command,
+        editor: &str,
+        arguments: impl IntoIterator<Item = S>,
+        text: &str,
+    ) -> Result<Vec<u8>, GitError> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("text");
+        std::fs::write(&file, text)?;
+        let file = quoted(&file.to_string_lossy());
+        // Git adds the file that it wants to be edited at the end.
+        let answer = format!("answer() {{ [ ! -e {file} ] || mv -f -- {file} \"$1\"; }}; answer");
+        command.env(editor, answer);
         let result = self.start(command, arguments, None);
         if let Some(command) = self.commands.last_mut() {
-            command.input = Some(start_of(message.as_bytes()));
+            command.input = Some(start_of(text.as_bytes()));
         }
         result
+    }
+
+    /// Runs as if this person was doing it, with this in the standard input.
+    pub(super) fn run_as<S: AsRef<OsStr>>(
+        &mut self,
+        author: &Author,
+        arguments: impl IntoIterator<Item = S>,
+        input: &[u8],
+    ) -> Result<Vec<u8>, GitError> {
+        let mut command = self.repository.command();
+        command
+            .env("GIT_AUTHOR_NAME", &author.name)
+            .env("GIT_AUTHOR_EMAIL", &author.email)
+            .env("GIT_AUTHOR_DATE", &author.date);
+        self.start(command, arguments, Some(input))
+    }
+
+    /// Runs with another index, to make a tree without touching the one of the user.
+    pub(super) fn run_in_index<S: AsRef<OsStr>>(
+        &mut self,
+        index: &Path,
+        arguments: impl IntoIterator<Item = S>,
+        input: &[u8],
+    ) -> Result<Vec<u8>, GitError> {
+        let mut command = self.repository.command();
+        command.env("GIT_INDEX_FILE", index);
+        self.start(command, arguments, Some(input))
     }
 
     /// Runs with this in the standard input.
@@ -180,7 +275,29 @@ fn quoted(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::quoted;
+    use super::{Runner, quoted};
+    use crate::vcs::git::testing::Sandbox;
+
+    #[test]
+    fn a_message_goes_through_the_hook_with_any_git() {
+        for (has_command, folder) in [(true, ".git/hooks"), (false, ".git/hooks"), (false, "meus")]
+        {
+            let sandbox = Sandbox::new();
+            if folder == "meus" {
+                sandbox.git(&["config", "core.hooksPath", folder]);
+            }
+            let ask = |message: &str| {
+                Runner::new(&sandbox.repository).check_message_with(message, has_command)
+            };
+            assert_eq!(ask("Um").unwrap().trim(), "Um");
+            sandbox.hook(
+                &format!("{folder}/commit-msg"),
+                "grep -q Atlas- \"$1\" || { echo falta o ticket; exit 1; }\necho Visto >> \"$1\"",
+            );
+            assert!(ask("Um").unwrap_err().to_string().contains("falta o ticket"));
+            assert_eq!(ask("Atlas-1: um").unwrap(), "Atlas-1: um\nVisto\n");
+        }
+    }
 
     #[test]
     fn quotes_only_what_needs_it() {

@@ -6,9 +6,12 @@ use std::{
     sync::Arc,
 };
 
-use gitatlas_core::vcs::{
-    engine::Engine,
-    git::{Changed, ConflictFile, GitError, MergeSide},
+use gitatlas_core::{
+    tools::Errand,
+    vcs::{
+        engine::Engine,
+        git::{Changed, ConflictFile, GitError, MergeSide},
+    },
 };
 use gpui_kit::{AppContext as _, Context, Entity, Task};
 
@@ -78,6 +81,11 @@ impl RepositorySession {
                 let files = [path.clone()];
                 self.operate_and(move |engine| engine.delete_conflicted(&files), done(text), cx);
             }
+            ConflictsEvent::OpenIn(path, tool) => {
+                self.open_in(Some(tool.clone()), Some(Errand::Merge(path.clone())), cx);
+            }
+            // For who has the window.
+            ConflictsEvent::Tools => {}
             ConflictsEvent::Leave => self.leave_conflicts(cx),
         }
     }
@@ -218,6 +226,6 @@ impl RepositorySession {
     }
 }
 
-fn name(path: &Path) -> String {
+pub(super) fn name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }

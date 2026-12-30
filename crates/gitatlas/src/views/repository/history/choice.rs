@@ -1,6 +1,6 @@
 //! Which commits are chosen: one, that is open, or several to do something with all of them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{Context, KeyDownEvent, ScrollStrategy, Window, point};
 
@@ -24,6 +24,15 @@ impl HistoryView {
         };
         self.chosen = self.anchor.iter().cloned().collect();
         self.open(selection, cx);
+    }
+
+    /// These commits were made again and have other hashes, so what is open is one of the new ones.
+    pub fn follow(&mut self, commits: &HashMap<String, String>, cx: &mut Context<Self>) {
+        if let Some(Selection::Commit(old)) = &self.selected
+            && let Some(new) = commits.get(old)
+        {
+            self.select(Selection::Commit(new.clone()), cx);
+        }
     }
 
     fn open(&mut self, selection: Selection, cx: &mut Context<Self>) {
