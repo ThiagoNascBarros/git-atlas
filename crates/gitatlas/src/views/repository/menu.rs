@@ -1,10 +1,16 @@
 //! What a right click offers on a branch, a tag, a commit or the local changes. The shortcuts of the
 //! lists come from here too, so that both always do the same.
 
-use gitatlas_core::vcs::{engine::Place, git::References};
+use gitatlas_core::vcs::{
+    engine::{Joining, MergeWay, Place},
+    git::{MergePreview, References},
+};
 use gpui_kit::{
-    Action, App, ClipboardItem, Context, InteractiveElement,
-    component::menu::{PopupMenu, PopupMenuItem},
+    Action, App, ClipboardItem, Context, InteractiveElement, Pixels, Point, Window,
+    component::{
+        Icon,
+        menu::{PopupMenu, PopupMenuItem},
+    },
 };
 
 use super::StashAction;
@@ -38,12 +44,15 @@ pub struct Around {
     pub is_read_only: bool,
     /// The branch that is checked out.
     pub current: Option<String>,
+    /// All the ones that are here.
+    pub branches: Vec<String>,
 }
 
 impl Around {
     pub fn set_references(&mut self, references: &References) {
         let current = references.local.iter().find(|branch| branch.is_current);
         self.current = current.map(|branch| branch.name.clone());
+        self.branches = references.local.iter().map(|branch| branch.name.clone()).collect();
     }
 }
 
@@ -63,12 +72,32 @@ pub enum Request {
         from: Place,
         into: String,
     },
+    /// The same, without asking how.
+    Join(Joining),
+    /// One was let go over another: ask what to do with the two.
+    Drop {
+        from: Place,
+        into: String,
+        at: Point<Pixels>,
+    },
+    /// Show this menu.
+    Open(Menu),
     Stash(StashAction, String),
     StageAll,
     DiscardAll,
     /// Ask what to put away.
     PutAway,
     Copied(&'static str),
+}
+
+/// A menu that does not come from a right click.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Menu {
+    pub title: Option<String>,
+    pub groups: Vec<Vec<Item>>,
+    pub at: Point<Pixels>,
+    /// The shortcuts of the list are about the same thing.
+    pub keys: bool,
 }
 
 /// Where a new branch comes from.
@@ -107,6 +136,9 @@ enum Does {
     Ask(Request),
     /// Copies this and says so.
     Copy(String, &'static str),
+    /// Shows others beside it.
+    Open(Vec<Item>),
+    Nothing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,22 +147,21 @@ pub struct Item {
     label: String,
     shortcut: Option<Shortcut>,
     is_danger: bool,
+    is_disabled: bool,
     does: Does,
 }
 
 fn item(icon: AppIcon, label: impl Into<String>, request: Request) -> Item {
-    let does = Does::Ask(request);
-    Item { icon, label: label.into(), shortcut: None, is_danger: false, does }
+    item_that(icon, label, Does::Ask(request))
+}
+
+fn item_that(icon: AppIcon, label: impl Into<String>, does: Does) -> Item {
+    let label = label.into();
+    Item { icon, label, shortcut: None, is_danger: false, is_disabled: false, does }
 }
 
 fn copy(label: &str, text: &str, told: &'static str) -> Item {
-    Item {
-        icon: AppIcon::Copy,
-        label: label.to_owned(),
-        shortcut: Some(Shortcut::Copy),
-        is_danger: false,
-        does: Does::Copy(text.to_owned(), told),
-    }
+    item_that(AppIcon::Copy, label, Does::Copy(text.to_owned(), told)).on(Shortcut::Copy)
 }
 
 impl Item {
@@ -143,14 +174,15 @@ impl Item {
     }
 
     /// What there is to ask for, once what this module does by itself is done.
-    fn act(&self, cx: &mut App) -> Request {
-        match &self.does {
+    fn act(&self, cx: &mut App) -> Option<Request> {
+        Some(match &self.does {
             Does::Ask(request) => request.clone(),
             Does::Copy(text, told) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                 Request::Copied(told)
             }
-        }
+            Does::Open(_) | Does::Nothing => return None,
+        })
     }
 }
 
@@ -167,6 +199,20 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
         let label = format!("Mesclar em {into}");
         Some(item(AppIcon::Merge, label, Request::Merge { from, into }))
     };
+    // The same as dragging it over another.
+    let merge_in_other = |from: Place| {
+        let is_other = |name: &&String| {
+            Some(*name) != around.current.as_ref() && from != Place::Branch((*name).clone())
+        };
+        let others = around.branches.iter().filter(is_other).map(|into| {
+            let request = Request::Merge { from: from.clone(), into: into.clone() };
+            item(AppIcon::Branch, into.as_str(), request)
+        });
+        let others: Vec<_> = others.collect();
+        let label = "Mesclar em outra branch";
+        (!others.is_empty()).then(|| item_that(AppIcon::Merge, label, Does::Open(others)))
+    };
+    let merges = |from: Place| merge(from.clone()).into_iter().chain(merge_in_other(from));
     let copy_name = |name: &str| copy("Copiar nome", name, "Nome copiado");
     let mut groups = match target {
         Target::Branch { name, is_current } => {
@@ -176,7 +222,10 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             let others = |items: Vec<Item>| if *is_current { Vec::new() } else { items };
             vec![
                 others(vec![go.on(Shortcut::Switch)]),
-                others(merge(Place::Branch(name.clone())).into_iter().collect()),
+                merges(Place::Branch(name.clone()))
+                    // Not in itself.
+                    .filter(|item| !*is_current || matches!(item.does, Does::Open(_)))
+                    .collect(),
                 vec![
                     create("Criar branch daqui", format!("refs/heads/{name}"), name.clone()),
                     rename.on(Shortcut::Rename),
@@ -191,7 +240,7 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             let place = Place::Remote { remote: remote.clone(), name: name.clone() };
             let mut first =
                 vec![switch("Mudar para esta branch", place.clone()).on(Shortcut::Switch)];
-            first.extend(merge(place));
+            first.extend(merges(place));
             let label = format!("Excluir do {remote}");
             let delete = item(AppIcon::Delete, label, Request::DeleteRemote { remote, name });
             vec![
@@ -251,17 +300,60 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
     groups
 }
 
+/// What can be done with a branch that was let go over another.
+pub fn dropped(from: &Place, into: &str, preview: &MergePreview) -> Vec<Vec<Item>> {
+    let name = from.full_name();
+    let merge = Request::Merge { from: from.clone(), into: into.to_owned() };
+    let way = MergeWay::OnlyForward;
+    let forward = Request::Join(Joining { from: from.clone(), into: into.to_owned(), way });
+    let forward = item(AppIcon::ArrowRight, format!("Avançar {into} até {name}"), forward);
+    vec![
+        vec![
+            item(AppIcon::Merge, format!("Mesclar {name} em {into}"), merge),
+            Item { is_disabled: !preview.can_forward(), ..forward },
+        ],
+        vec![item_that(AppIcon::Dismiss, "Não fazer nada", Does::Nothing)],
+    ]
+}
+
+/// What can be joined with the branch that is checked out, from the toolbar.
+pub fn to_merge(references: &References, into: &str) -> Vec<Vec<Item>> {
+    let request = |from| Request::Merge { from, into: into.to_owned() };
+    let local = references.local.iter().filter(|it| it.name != into);
+    let local = local
+        .map(|it| item(AppIcon::Branch, it.name.as_str(), request(Place::Branch(it.name.clone()))));
+    let remote = references.remote.iter().map(|it| {
+        let (remote, name) = (it.remote.clone(), it.name.clone());
+        item(AppIcon::Globe, it.full_name(), request(Place::Remote { remote, name }))
+    });
+    let mut groups = vec![local.collect::<Vec<_>>(), remote.collect()];
+    groups.retain(|items| !items.is_empty());
+    groups
+}
+
 /// Fills the menu. `keys` is for when the shortcuts of the list are about the same thing.
 pub fn build(
     menu: PopupMenu,
     groups: &[Vec<Item>],
     keys: bool,
     ask: impl Fn(Request, &mut App) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     groups.iter().enumerate().fold(menu, |menu, (at, items)| {
         let menu = if at > 0 { menu.separator() } else { menu };
         items.iter().fold(menu, |menu, item| {
-            let mut row = PopupMenuItem::new(item.label.clone()).icon(item.icon);
+            if let Does::Open(others) = &item.does {
+                let (icon, others, ask) = (Icon::new(item.icon), others.clone(), ask.clone());
+                return menu.submenu_with_icon(Some(icon), &item.label, window, cx, {
+                    move |menu, window, cx| {
+                        let groups = std::slice::from_ref(&others);
+                        build(menu.scrollable(true), groups, false, ask.clone(), window, cx)
+                    }
+                });
+            }
+            let mut row =
+                PopupMenuItem::new(item.label.clone()).icon(item.icon).disabled(item.is_disabled);
             if item.is_danger {
                 row = row.danger();
             }
@@ -270,8 +362,9 @@ pub fn build(
             }
             let (item, ask) = (item.clone(), ask.clone());
             menu.item(row.on_click(move |_, _, cx| {
-                let request = item.act(cx);
-                ask(request, cx);
+                if let Some(request) = item.act(cx) {
+                    ask(request, cx);
+                }
             }))
         })
     })
@@ -286,7 +379,7 @@ pub fn request_for(
 ) -> Option<Request> {
     let groups = items(target, around);
     let item = groups.iter().flatten().find(|item| item.shortcut == Some(shortcut))?;
-    Some(item.act(cx))
+    item.act(cx)
 }
 
 /// Listens to the shortcuts. `act` tells whether they did something: if not, they go on to who is
@@ -312,8 +405,13 @@ pub fn with_shortcuts<V: 'static, E: InteractiveElement>(
 mod tests {
     use super::*;
 
+    fn around(is_read_only: bool) -> Around {
+        let branches = ["main", "x"].map(str::to_owned).to_vec();
+        Around { is_read_only, current: Some("main".into()), branches }
+    }
+
     fn labels(target: &Target, is_read_only: bool) -> Vec<String> {
-        let groups = items(target, &Around { is_read_only, current: Some("main".into()) });
+        let groups = items(target, &around(is_read_only));
         let line = |items: &Vec<Item>| {
             let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
             labels.join(", ")
@@ -346,5 +444,37 @@ mod tests {
         }
         assert!(labels(&Target::Changes, true).is_empty());
         assert!(labels(&Target::Stash("a1".into()), true).is_empty());
+    }
+
+    #[test]
+    fn a_branch_let_go_over_another_only_moves_it_when_it_can() {
+        let from = Place::Remote { remote: "origin".into(), name: "x".into() };
+        let preview = |own| MergePreview { own, incoming: 1, conflicts: None };
+        for own in [0, 1] {
+            let groups = dropped(&from, "main", &preview(own));
+            let items: Vec<_> = groups.iter().flatten().collect();
+            assert_eq!(items[0].label, "Mesclar origin/x em main");
+            assert_eq!(items[1].label, "Avançar main até origin/x");
+            assert_eq!(items[1].is_disabled, own > 0);
+        }
+    }
+
+    #[test]
+    fn any_two_branches_can_be_joined_without_dragging() {
+        let branches = ["main", "x", "y"].map(str::to_owned).to_vec();
+        let around = Around { branches, ..around(false) };
+        let others = |target| {
+            let groups = items(&target, &around);
+            let opens = |item: &Item| match &item.does {
+                Does::Open(items) => Some(items.iter().map(|it| it.label.clone()).collect()),
+                _ => None,
+            };
+            groups.iter().flatten().find_map(opens).unwrap_or(Vec::new())
+        };
+        let branch = |name: &str| Target::Branch { name: name.into(), is_current: name == "main" };
+        assert_eq!(others(branch("x")), ["y"]);
+        assert_eq!(others(branch("main")), ["x", "y"]);
+        let remote = Target::Remote { remote: "origin".into(), name: "x".into() };
+        assert_eq!(others(remote), ["x", "y"]);
     }
 }

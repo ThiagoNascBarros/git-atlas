@@ -5,7 +5,7 @@ use gitatlas_core::vcs::{
     git::MergePreview,
 };
 use gpui_kit::{
-    AppContext as _, Context, Entity, ParentElement as _, SharedString, Window,
+    AppContext as _, Context, Entity, ParentElement as _, Pixels, Point, SharedString, Window,
     component::{WindowExt as _, notification::NotificationType},
 };
 
@@ -14,6 +14,7 @@ use crate::{
     theme::ui_px,
     views::{
         merge_form::{MergeForm, MergeFormEvent},
+        repository::menu::{Menu, dropped},
         widgets::toast,
     },
 };
@@ -27,6 +28,47 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        Self::look_at_merge(session, from, into, window, cx, Self::open_merge);
+    }
+
+    /// The same, for a branch that was let go over another.
+    pub(super) fn ask_dropped(
+        session: Entity<RepositorySession>,
+        from: Place,
+        into: String,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = move |session: Entity<RepositorySession>,
+                         from: Place,
+                         into: String,
+                         preview: MergePreview,
+                         window: &mut Window,
+                         cx: &mut Context<Self>| {
+            let title = Some(format!("{} sobre {into}", from.full_name()));
+            let menu = Menu { title, groups: dropped(&from, &into, &preview), at, keys: false };
+            let view = session.read(cx).view().clone();
+            view.update(cx, |view, cx| view.open_menu(menu, window, cx));
+        };
+        Self::look_at_merge(session, from, into, window, cx, open);
+    }
+
+    fn look_at_merge(
+        session: Entity<RepositorySession>,
+        from: Place,
+        into: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(
+            Entity<RepositorySession>,
+            Place,
+            String,
+            MergePreview,
+            &mut Window,
+            &mut Context<Self>,
+        ) + 'static,
+    ) {
         let preview = session.read(cx).merge_preview(&from, &into, cx);
         cx.spawn_in(window, async move |this, cx| {
             let preview = preview.await;
@@ -35,7 +77,7 @@ impl Workspace {
                     let text = format!("{into} já tem todos os commits de {}.", from.full_name());
                     window.push_notification(toast(NotificationType::Info, text), cx);
                 }
-                Ok(preview) => Self::open_merge(session, from, into, preview, window, cx),
+                Ok(preview) => then(session, from, into, preview, window, cx),
                 Err(error) => this.report(error.to_string(), cx),
             })
             .ok();

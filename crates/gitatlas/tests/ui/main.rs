@@ -11,6 +11,7 @@ mod conflicts;
 mod details;
 mod diff;
 mod discard;
+mod drag;
 mod halfway;
 mod history;
 mod ignore;

@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, ClickEvent, ElementId, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    StatefulInteractiveElement as _, Styled as _, Transformation, Window,
+    InteractiveElement, Interactivity, IntoElement, ParentElement as _, RenderOnce,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Transformation, Window,
     base::animation::cubic_bezier,
-    component::{Disableable, Icon, Selectable, button::Button, h_flex},
+    component::{Disableable, Icon, Selectable, button::Button, h_flex, menu::DropdownMenu},
     div, point,
     prelude::FluentBuilder as _,
     px, radians, size,
@@ -263,6 +263,20 @@ impl Selectable for IconButton {
         self.button.is_selected()
     }
 }
+
+impl Styled for IconButton {
+    fn style(&mut self) -> &mut StyleRefinement {
+        Styled::style(&mut self.button)
+    }
+}
+
+impl InteractiveElement for IconButton {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.button.interactivity()
+    }
+}
+
+impl DropdownMenu for IconButton {}
 
 impl RenderOnce for IconButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
