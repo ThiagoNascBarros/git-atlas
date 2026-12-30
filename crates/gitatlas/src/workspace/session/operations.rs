@@ -26,10 +26,29 @@ impl RepositorySession {
     }
 
     /// The same, and then tells what was done, if it worked.
-    fn operate_and(
+    pub(super) fn operate_and(
         &mut self,
         act: impl FnOnce(&Engine) -> Result<Entry, GitError> + Send + 'static,
         then: impl FnOnce(&mut Self, Option<Entry>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.perform(
+            act,
+            |this, done, cx| {
+                if let Err(error) = &done {
+                    report(error, cx);
+                }
+                then(this, done.ok(), cx);
+            },
+            cx,
+        );
+    }
+
+    /// The same, for who also wants to know what went wrong.
+    pub(super) fn perform<T: Send + 'static>(
+        &mut self,
+        act: impl FnOnce(&Engine) -> Result<T, GitError> + Send + 'static,
+        then: impl FnOnce(&mut Self, Result<T, GitError>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         let engine = self.engine.clone();
@@ -37,16 +56,27 @@ impl RepositorySession {
         cx.spawn(async move |this, cx| {
             let done = done.await;
             this.update(cx, |this, cx| {
-                if let Err(error) = &done {
-                    report(error, cx);
-                }
-                then(this, done.ok(), cx);
+                then(this, done, cx);
                 // The watcher would also tell, but later.
                 this.refresh(Changed::everything(), cx).detach();
             })
             .ok();
         })
         .detach();
+    }
+
+    pub fn stage_all(&mut self, cx: &mut Context<Self>) {
+        let files = self.view.read(cx).status().changes.clone();
+        if !files.is_empty() {
+            self.stage(&files, cx);
+        }
+    }
+
+    pub fn discard_all(&mut self, cx: &mut Context<Self>) {
+        let files = self.view.read(cx).status().changes.clone();
+        if !files.is_empty() {
+            self.discard(files, cx);
+        }
     }
 
     pub(super) fn on_files_event(
@@ -69,6 +99,10 @@ impl RepositorySession {
                 let files: Vec<_> = files.iter().map(|it| it.path.clone()).collect();
                 let text = "O Git deixou de rastrear, e o que está na pasta ficou.".to_owned();
                 self.operate_and(move |engine| engine.untrack(&files), done(text), cx);
+            }
+            FilesEvent::Resolve(path) => self.open_conflict(path.clone(), cx),
+            FilesEvent::TakeSide(files, side) => {
+                self.take_side(files.iter().map(|it| it.path.clone()).collect(), *side, cx);
             }
             // For who has the window.
             FilesEvent::EditIgnore => {}
@@ -152,7 +186,7 @@ impl RepositorySession {
         self.operate_and(act, done(text), cx);
     }
 
-    pub(super) fn on_stash(&mut self, action: StashAction, hash: String, cx: &mut Context<Self>) {
+    pub fn on_stash(&mut self, action: StashAction, hash: String, cx: &mut Context<Self>) {
         let remove = match action {
             StashAction::Drop => {
                 let text = "O stash foi descartado.".to_owned();
@@ -252,6 +286,10 @@ impl RepositorySession {
         match event {
             CommitEvent::Commit { message, amend } => {
                 let (message, amend) = (message.clone(), *amend);
+                let operation = &self.view.read(cx).status().operation;
+                if !amend && operation.as_ref().is_some_and(|it| !it.is_paused) {
+                    return self.end_step(message, cx);
+                }
                 self.operate_and(
                     move |engine| engine.commit(&message, amend),
                     move |_, done, cx| {
@@ -309,7 +347,7 @@ fn file_name(change: &Change) -> String {
 }
 
 /// Says that it was done, with a way back.
-fn done(
+pub(super) fn done(
     text: String,
 ) -> impl FnOnce(&mut RepositorySession, Option<Entry>, &mut Context<RepositorySession>) {
     move |_, entry, cx| {
