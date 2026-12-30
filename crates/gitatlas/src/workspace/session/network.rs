@@ -4,7 +4,7 @@ use std::thread;
 
 use gitatlas_core::vcs::{
     engine::{Engine, Pulled, Sent},
-    git::{Cancel, Changed, GitError, Network, OnlyThere, Progress, PullMode, Repository},
+    git::{Askpass, Cancel, Changed, GitError, Network, OnlyThere, Progress, PullMode, Repository},
 };
 use gpui_kit::{App, AppContext as _, Context, Task};
 
@@ -69,6 +69,18 @@ impl Online {
             | Self::Push(branch)
             | Self::PullAndPush(branch)
             | Self::ForcePush(branch, _) => Some(branch),
+        }
+    }
+
+    /// For who is asked something in the middle of it.
+    fn purpose(&self, name: &str) -> String {
+        match self {
+            Self::Fetch => format!("Para buscar em {name}."),
+            Self::PullAll => format!("Para puxar as branches de {name}."),
+            Self::Pull(branch) => format!("Para puxar {branch} em {name}."),
+            Self::Push(branch) | Self::PullAndPush(branch) | Self::ForcePush(branch, _) => {
+                format!("Para enviar {branch} de {name}.")
+            }
         }
     }
 
@@ -162,6 +174,17 @@ impl RepositorySession {
         cx.background_spawn(async move { repository.only_on_server(&branch) })
     }
 
+    fn askpass(&self, purpose: String, cancel: &Cancel) -> Option<Askpass> {
+        self.asker.askpass(purpose, self.repository.root().to_path_buf(), cancel.clone())
+    }
+
+    /// For what has a place of its own to tell how it went.
+    pub(super) fn network(&self, purpose: String) -> Network {
+        let mut network = Network::silent();
+        network.askpass = self.askpass(purpose, &network.cancel);
+        network
+    }
+
     fn go_online(&mut self, what: Online, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
@@ -169,13 +192,15 @@ impl RepositorySession {
         let cancel = Cancel::default();
         let (sender, receiver) = async_channel::unbounded();
         let (engine, pull) = (self.engine.clone(), self.view.read(cx).pull());
+        let askpass = self.askpass(what.purpose(&self.repository.name()), &cancel);
         let started = thread::Builder::new().name("network".into()).spawn({
             let (what, cancel) = (what.clone(), cancel.clone());
             move || {
                 let tell = sender.clone();
-                let network = Network::new(cancel, move |progress| {
+                let mut network = Network::new(cancel, move |progress| {
                     tell.try_send(Message::Progress(progress)).ok();
                 });
+                network.askpass = askpass;
                 let outcome = what.run(&engine, &network, pull);
                 sender.try_send(Message::Ended(Box::new(outcome))).ok();
             }

@@ -11,6 +11,8 @@
 - Sends to the fork when Git is configured that way, and pulls the first commits of a server that had none (Atlas-030)
 - Enter in the message of a stash puts the changes away also with "Reduzir movimento" on. Before, it only closed the
   window (Atlas-030)
+- Asks for the user and the password or token, for the passphrase of an SSH key and whether to trust a new server, in a
+  window of its own. What is typed only goes to Git or SSH, and Git keeps a password only when asked to (Atlas-031)
 
 ## 0.4.0 - 2026-12-29
 

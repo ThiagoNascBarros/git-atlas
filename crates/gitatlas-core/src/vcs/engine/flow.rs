@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, path::PathBuf};
 
 use super::{
-    super::git::{FinishPlan, Flow, GitError, Receiver, ReceiverState},
+    super::git::{FinishPlan, Flow, GitError, Network, Receiver, ReceiverState},
     Engine, Entry, Runner,
     branches::Changes,
 };
@@ -76,18 +76,18 @@ impl Engine {
     /// All of it goes, or nothing does. There is no way back from this one.
     pub fn push_flow(
         &self,
+        network: &Network,
         remote: &str,
         branches: &[String],
         tag: Option<&str>,
-    ) -> Result<Entry, GitError> {
+    ) -> Result<(), GitError> {
         let names: Vec<_> = branches.iter().map(String::as_str).chain(tag).collect();
         let label = format!("Enviar {} para {remote}", names.join(", "));
-        self.perform(label, &[], |runner| {
-            let branches = branches.iter().map(|it| format!("refs/heads/{it}"));
-            let all: Vec<_> = branches.chain(tag.map(|it| format!("refs/tags/{it}"))).collect();
-            let push = ["push", "-q", "--atomic", remote];
-            runner.run(push.into_iter().chain(all.iter().map(String::as_str))).map(|_| ())
-        })
+        let branches = branches.iter().map(|it| format!("refs/heads/{it}"));
+        let all: Vec<_> = branches.chain(tag.map(|it| format!("refs/tags/{it}"))).collect();
+        let mut arguments = vec!["push", "--progress", "--atomic", remote];
+        arguments.extend(all.iter().map(String::as_str));
+        self.online(network, &label, &arguments)
     }
 
     /// Only for this repository.

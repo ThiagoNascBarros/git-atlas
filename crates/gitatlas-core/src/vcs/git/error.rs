@@ -87,6 +87,9 @@ pub enum GitError {
     Unreachable,
     #[error("O servidor não aceitou o seu acesso. Confira a sua conta, a senha ou a chave SSH.")]
     AccessDenied,
+    /// What was to be deleted there.
+    #[error("O servidor já não tem o que era para excluir.")]
+    AlreadyGone,
     #[error("O servidor não tem este repositório, ou a sua conta não pode vê-lo.")]
     RepositoryMissing,
     #[error("Este computador ainda não conhece o servidor, então o SSH não se conectou.")]
@@ -226,6 +229,7 @@ impl GitError {
             Self::TimedOut => "timed-out",
             Self::Unreachable => "unreachable",
             Self::AccessDenied => "access-denied",
+            Self::AlreadyGone => "already-gone",
             Self::RepositoryMissing => "repository-missing",
             Self::ServerUnknown => "server-unknown",
             Self::ServerChanged => "server-changed",

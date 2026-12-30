@@ -102,6 +102,7 @@ impl Ui {
         let dirs = AppDirs::inside(dir.path());
         let mut startup = Startup::load(dirs.clone());
         startup.open = folder;
+        startup.program = Some(env!("CARGO_BIN_EXE_gitatlas").into());
         let mut workspace = None;
         let window = cx
             .open_window(size(px(width), px(900.)), |window, cx| {

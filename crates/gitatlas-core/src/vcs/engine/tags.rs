@@ -1,6 +1,9 @@
 //! Tags: making them, deleting them, and the same on a server.
 
-use super::{super::git::GitError, Engine, Entry};
+use super::{
+    super::git::{GitError, Network},
+    Engine, Entry,
+};
 
 impl Engine {
     /// Marks a commit. With a message, the tag also keeps who made it and when.
@@ -39,21 +42,25 @@ impl Engine {
     }
 
     /// There is no way back from this one: others may already have it.
-    pub fn push_tag(&self, remote: &str, name: &str) -> Result<Entry, GitError> {
-        self.perform(format!("Enviar tag {name} para {remote}"), &[], |runner| {
-            let tag = format!("refs/tags/{name}");
-            runner.run(["push", "-q", remote, &tag]).map(|_| ())
-        })
+    pub fn push_tag(&self, network: &Network, remote: &str, name: &str) -> Result<(), GitError> {
+        let tag = format!("refs/tags/{name}");
+        let label = format!("Enviar tag {name} para {remote}");
+        self.online(network, &label, &["push", "--progress", remote, &tag])
     }
 
     /// Nor from this one. Fails with [`GitError::TagNotThere`] when the server does not have it.
-    pub fn delete_remote_tag(&self, remote: &str, name: &str) -> Result<Entry, GitError> {
+    pub fn delete_remote_tag(
+        &self,
+        network: &Network,
+        remote: &str,
+        name: &str,
+    ) -> Result<(), GitError> {
         let tag = format!("refs/tags/{name}");
-        if self.repository().run(["ls-remote", "--tags", remote, &tag])?.is_empty() {
-            return Err(GitError::TagNotThere(name.to_owned(), remote.to_owned()));
-        }
-        self.perform(format!("Excluir tag {name} de {remote}"), &[], |runner| {
-            runner.run(["push", "-q", "--delete", remote, &tag]).map(|_| ())
+        let label = format!("Excluir tag {name} de {remote}");
+        let arguments = ["push", "--progress", "--delete", remote, &tag];
+        self.online(network, &label, &arguments).map_err(|error| match error {
+            GitError::AlreadyGone => GitError::TagNotThere(name.to_owned(), remote.to_owned()),
+            error => error,
         })
     }
 }

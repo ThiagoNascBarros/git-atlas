@@ -15,6 +15,21 @@ pub struct Repository {
     root: PathBuf,
 }
 
+/// Runs a command to the end with this in its input.
+pub(super) fn finish(mut command: Command, input: &[u8]) -> Result<Vec<u8>, GitError> {
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(spawn_error)?;
+    let stdin = child.stdin.take();
+    thread::scope(|scope| {
+        // On the side, or else both could wait for each other forever.
+        scope.spawn(move || {
+            // If the command left without reading it all, its answer tells why.
+            stdin.map(|mut stdin| stdin.write_all(input));
+        });
+        check(child.wait_with_output())
+    })
+}
+
 impl Repository {
     /// The repository that contains `folder`. `None` if there is none.
     pub fn find(git: &Git, folder: &Path) -> Result<Option<Self>, GitError> {
@@ -67,19 +82,8 @@ impl Repository {
         check(self.command().args(arguments).output())
     }
 
-    /// Runs a command to the end with this in its input.
-    pub(crate) fn finish(&self, mut command: Command, input: &[u8]) -> Result<Vec<u8>, GitError> {
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(spawn_error)?;
-        let stdin = child.stdin.take();
-        thread::scope(|scope| {
-            // On the side, or else both could wait for each other forever.
-            scope.spawn(move || {
-                // If the command left without reading it all, its answer tells why.
-                stdin.map(|mut stdin| stdin.write_all(input));
-            });
-            check(child.wait_with_output())
-        })
+    pub(crate) fn finish(&self, command: Command, input: &[u8]) -> Result<Vec<u8>, GitError> {
+        finish(command, input)
     }
 
     pub fn status(&self) -> Result<Status, GitError> {

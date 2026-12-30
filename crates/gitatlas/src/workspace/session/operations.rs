@@ -1,6 +1,6 @@
 //! What changes the repository: each thing runs in the background, through the engine.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, thread};
 
 use gitatlas_core::vcs::{
     engine::{Direction, Engine, Entry},
@@ -52,7 +52,32 @@ impl RepositorySession {
         cx: &mut Context<Self>,
     ) {
         let engine = self.engine.clone();
-        let done = cx.background_spawn(async move { act(&engine) });
+        Self::finish(cx.background_spawn(async move { act(&engine) }), then, cx);
+    }
+
+    /// The same, on a thread of its own: it may wait for minutes, for a server or for the user.
+    pub(super) fn perform_online<T: Send + 'static>(
+        &mut self,
+        act: impl FnOnce(&Engine) -> Result<T, GitError> + Send + 'static,
+        then: impl FnOnce(&mut Self, Result<T, GitError>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let (engine, (sender, receiver)) = (self.engine.clone(), async_channel::bounded(1));
+        let started = thread::Builder::new().name("network".into()).spawn(move || {
+            sender.try_send(act(&engine)).ok();
+        });
+        let done = async move {
+            started?;
+            receiver.recv().await.unwrap_or(Err(GitError::Cancelled))
+        };
+        Self::finish(done, then, cx);
+    }
+
+    fn finish<T: 'static>(
+        done: impl Future<Output = Result<T, GitError>> + 'static,
+        then: impl FnOnce(&mut Self, Result<T, GitError>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
             let done = done.await;
             this.update(cx, |this, cx| {

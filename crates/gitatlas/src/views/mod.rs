@@ -13,6 +13,7 @@ pub mod ignore_form;
 pub mod journal;
 pub mod merge_form;
 pub mod motion;
+pub mod question;
 pub mod repository;
 pub mod settings;
 pub mod start;

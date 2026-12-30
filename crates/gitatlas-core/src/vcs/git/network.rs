@@ -12,7 +12,8 @@ use std::{
 use rustix::process::{Pid, Signal, kill_process_group};
 
 use super::{
-    GitError,
+    Askpass, GitError,
+    askpass::ask_nothing,
     progress::{Lines, Progress},
     spawn_error,
 };
@@ -72,18 +73,24 @@ impl Cancel {
 /// How an operation talks to who asked for it.
 pub struct Network {
     pub cancel: Cancel,
+    /// Without it, what needs a password fails.
+    pub askpass: Option<Askpass>,
     pub on_progress: Box<dyn Fn(Progress) + Send + Sync>,
     silence: Duration,
 }
 
 impl Network {
     pub fn new(cancel: Cancel, on_progress: impl Fn(Progress) + Send + Sync + 'static) -> Self {
-        Self { cancel, on_progress: Box::new(on_progress), silence: SILENCE }
+        Self { cancel, askpass: None, on_progress: Box::new(on_progress), silence: SILENCE }
     }
 
-    /// Progress goes nowhere.
+    /// Progress goes nowhere and nothing can be asked.
     pub fn silent() -> Self {
         Self::new(Cancel::default(), |_| {})
+    }
+
+    fn is_with_user(&self) -> bool {
+        self.askpass.as_ref().is_some_and(|askpass| askpass.is_with_user(self.silence))
     }
 
     /// Runs Git in a session of its own: nothing it starts can ask in the terminal the app came from.
@@ -102,6 +109,10 @@ impl Network {
         // The progress and the reasons for a failure are recognized by their text.
         detached.env("LC_ALL", "C.UTF-8").env_remove("LANGUAGE").stdin(Stdio::null());
         detached.current_dir(git.get_current_dir().unwrap_or(Path::new("/")));
+        match &self.askpass {
+            Some(askpass) => askpass.apply(&mut detached),
+            None => ask_nothing(&mut detached),
+        }
         let (mut reader, writer) = io::pipe()?;
         detached.stdout(writer.try_clone()?).stderr(writer);
         let mut child = self.cancel.with(|running| {
@@ -122,6 +133,8 @@ impl Network {
                 loop {
                     match heard.recv_timeout(self.silence) {
                         Ok(()) => {}
+                        // It is the user who is taking long.
+                        Err(mpsc::RecvTimeoutError::Timeout) if self.is_with_user() => {}
                         Err(mpsc::RecvTimeoutError::Timeout) => self.cancel.stop(Reason::Silent),
                         Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     }
@@ -145,6 +158,10 @@ impl Network {
             running.stopped
         });
         match (status?.success(), stopped) {
+            // For Git that is not a failure.
+            (true, _) if said.iter().any(|it| it.contains("deleting a non-existent ref")) => {
+                Err(GitError::AlreadyGone)
+            }
             (true, _) => Ok(()),
             (false, Some(Reason::Cancelled)) => Err(GitError::Cancelled),
             (false, Some(Reason::Silent)) => Err(GitError::TimedOut),
@@ -218,7 +235,10 @@ fn answer(said: &[String]) -> String {
 mod tests {
     use std::time::Instant;
 
-    use super::{super::testing::Sandbox, *};
+    use super::{
+        super::{ask, testing::Sandbox},
+        *,
+    };
 
     fn code(text: &str) -> &'static str {
         explain(&text.lines().map(str::to_owned).collect::<Vec<_>>()).code()
@@ -271,6 +291,42 @@ mod tests {
         let started = Instant::now();
         assert_eq!(network.run(&git).unwrap_err().code(), "timed-out");
         assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn it_waits_for_who_was_asked() {
+        let sandbox = Sandbox::new();
+        let place = sandbox.path().join("place");
+        let alias =
+            format!("alias.wait=!printf %s \"$GITATLAS_ASKPASS\" > '{}'; sleep 2", place.display());
+        let mut git = sandbox.repository.command();
+        git.args(["-c", &alias, "wait"]);
+        let (sender, receiver) = mpsc::channel();
+        let askpass = Askpass::start("/x".into(), move |it| sender.send(it).unwrap()).unwrap();
+        let silence = Duration::from_millis(600);
+        let network = Network { silence, askpass: Some(askpass), ..Network::silent() };
+        let running = thread::spawn(move || network.run(&git));
+        let socket = loop {
+            match std::fs::read_to_string(&place) {
+                Ok(socket) if !socket.is_empty() => break socket,
+                _ => thread::sleep(Duration::from_millis(10)),
+            }
+        };
+        let asking = thread::spawn(move || ask(socket.as_ref(), "Username for 'https://x': "));
+        let request = receiver.recv().unwrap();
+        thread::sleep(Duration::from_millis(1600));
+        request.reply.send("ana");
+        assert_eq!(asking.join().unwrap().as_deref(), Some("ana"));
+        running.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn without_a_window_nothing_is_asked() {
+        let sandbox = Sandbox::new();
+        let mut git = sandbox.repository.command();
+        let alias = "alias.look=![ -z \"$GIT_ASKPASS\" ] && [ \"$SSH_ASKPASS_REQUIRE\" = never ]";
+        git.args(["-c", alias, "look"]);
+        Network::silent().run(&git).unwrap();
     }
 
     #[test]
