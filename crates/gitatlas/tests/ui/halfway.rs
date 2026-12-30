@@ -1,5 +1,7 @@
 //! Going on with what stopped, or throwing it away (Atlas-035).
 
+use std::{fs, os::unix::fs::PermissionsExt as _};
+
 use gitatlas_core::vcs::git::testing::Sandbox;
 
 use crate::common::Ui;
@@ -52,6 +54,24 @@ fn a_merge_from_the_terminal_is_finished_here() {
     ui.wait_until("concluir", |ui| ui.shows("O merge foi concluído."));
     assert_eq!(title(&sandbox), "Merge branch 'fix/abas'");
     ui.wait_until("a faixa sair", |ui| !ui.shows("Abortar merge"));
+}
+
+#[test]
+fn what_kept_the_merge_from_ending_is_told_until_it_ends() {
+    let sandbox = apart();
+    sandbox.git_stops(&["merge", "fix/abas"]);
+    sandbox.write("a.txt", "os dois\n");
+    sandbox.git(&["add", "a.txt"]);
+    sandbox.write(".git/hooks/commit-msg", "#!/bin/sh\necho faltou o teste >&2\nexit 1\n");
+    let hook = sandbox.path().join(".git/hooks/commit-msg");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut ui = open(&sandbox);
+    ui.click("Concluir merge de fix/abas");
+    ui.wait_until("o aviso aparecer", |ui| ui.shows("faltou o teste"));
+    fs::remove_file(hook).unwrap();
+    ui.click("Concluir merge de fix/abas");
+    ui.wait_until("concluir", |ui| ui.shows("O merge foi concluído."));
+    ui.wait_until("o aviso sair", |ui| !ui.shows("faltou o teste"));
 }
 
 #[test]

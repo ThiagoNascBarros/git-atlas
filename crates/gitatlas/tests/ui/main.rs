@@ -28,6 +28,7 @@ mod refresh;
 mod remote;
 mod remotes;
 mod search;
+mod send;
 mod settings;
 mod stage;
 mod start;

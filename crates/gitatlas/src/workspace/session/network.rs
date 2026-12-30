@@ -178,6 +178,14 @@ impl RepositorySession {
         self.go_online(Online::Push(branch), cx);
     }
 
+    /// Waits for what is running, such as a fetch.
+    pub(super) fn push_when_free(&mut self, branch: String, cx: &mut Context<Self>) {
+        match self.running {
+            Some(_) => self.to_push = Some(branch),
+            None => self.push(branch, cx),
+        }
+    }
+
     pub fn pull_and_push(&mut self, branch: String, cx: &mut Context<Self>) {
         self.go_online(Online::PullAndPush(branch), cx);
     }
@@ -331,6 +339,9 @@ impl RepositorySession {
             (Some(Ok(_)), None) => {}
         }
         self.refresh(Changed::everything(), cx).detach();
+        if let Some(branch) = self.to_push.take() {
+            self.push(branch, cx);
+        }
     }
 }
 

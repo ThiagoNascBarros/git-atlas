@@ -2,9 +2,10 @@
 
 use gitatlas_core::vcs::git::GitError;
 use gpui_kit::{
-    IntoElement as _, ParentElement as _, SharedString, Styled as _, WeakEntity,
+    App, EntityId, IntoElement as _, ParentElement as _, SharedString, Styled as _, WeakEntity,
+    Window,
     component::{
-        Sizable as _,
+        Sizable as _, WindowExt as _,
         button::Button,
         h_flex,
         notification::{Notification, NotificationType},
@@ -22,6 +23,12 @@ use crate::{
 /// A message over the window.
 pub enum Notice {
     Problem(SharedString),
+    /// A commit that was not made. There is one for each repository, and it leaves with the next
+    /// commit that works.
+    CommitFailed {
+        problem: SharedString,
+        session: EntityId,
+    },
     /// Something that was done, and has no way back.
     Told(SharedString),
     /// Something that was done and now waits for the user.
@@ -47,10 +54,21 @@ pub enum Notice {
     },
 }
 
+/// Tells the message of a failed commit from the others.
+struct CommitProblem;
+
 impl Notice {
+    /// The commit of this repository has no problem any more.
+    pub fn take_back_commit(session: EntityId, window: &mut Window, cx: &mut App) {
+        window.remove_notification1::<CommitProblem>(("commit", session), cx);
+    }
+
     pub fn toast(self) -> Notification {
         match self {
             Self::Problem(text) => toast(NotificationType::Error, text).autohide(false),
+            Self::CommitFailed { problem, session } => toast(NotificationType::Error, problem)
+                .id1::<CommitProblem>(("commit", session))
+                .autohide(false),
             Self::Told(text) => toast(NotificationType::Success, text),
             Self::Attention(text) => toast(NotificationType::Warning, text).autohide(false),
             Self::Done { text, entry, session } => toast(NotificationType::Success, text)

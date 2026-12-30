@@ -135,3 +135,23 @@ fn what_the_user_asks_for_goes_first() {
     ui.click("Buscar");
     ui.wait_until("o commit aparecer", |ui| ui.shows("Puxar main, 1 commit"));
 }
+
+#[test]
+fn sending_a_commit_does_not_wait_for_it() {
+    let (mut ui, ana, _bruno, server) = on_server();
+    ana.write("a.txt", "dois\n");
+    ana.git(&["add", "a.txt"]);
+    ui.wait_until("a alteração aparecer", |ui| ui.shows("Alterações locais"));
+    ui.click("Alterações locais");
+    // Accepts and never answers.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("git://127.0.0.1:{}/x", silent.local_addr().unwrap().port());
+    ana.git(&["remote", "set-url", "origin", &address]);
+    choose(&mut ui, "5 min");
+    let _connection = silent.accept().unwrap();
+    ana.git(&["remote", "set-url", "origin", server.path().to_str().unwrap()]);
+    ui.fill("commit-title", "Meu");
+    ui.click("Confirmar 1 arquivo e enviar");
+    ui.wait_until("ir", |ui| ui.shows("main foi enviada para origin."));
+    assert_eq!(ana.git(&["rev-parse", "main"]), ana.git(&["rev-parse", "origin/main"]));
+}

@@ -27,6 +27,9 @@
 - Accounts of GitHub, GitLab and Bitbucket by SSH: creates the key, helps to send the public part, shows what changes in
   `~/.ssh/config` and keeps a copy of it, and tests the connection. The key can be changed and the account disconnected.
   The private key never leaves the computer, and a new one only goes to `~/.ssh/config` after it gets in (Atlas-076)
+- Makes a commit and sends it in one go, with "Confirmar e enviar" or Ctrl+Shift+Enter. When the server refuses it, the
+  commit stays and the way out is the same as with any other push (Atlas-079)
+- What kept a commit from being made leaves the screen when the commit is made (Atlas-079)
 
 ## 0.4.0 - 2026-12-29
 

@@ -323,16 +323,25 @@ impl RepositorySession {
         cx: &mut Context<Self>,
     ) {
         match event {
-            CommitEvent::Commit { message, amend } => {
+            CommitEvent::Commit { message, amend, send } => {
                 let (message, amend) = (message.clone(), *amend);
-                let operation = &self.view.read(cx).status().operation;
+                let status = self.view.read(cx).status();
+                let operation = &status.operation;
                 if !amend && operation.as_ref().is_some_and(|it| !it.is_paused) {
                     return self.end_step(message, cx);
                 }
-                self.operate_and(
+                let send_to = status.branch.clone().filter(|_| *send);
+                self.perform(
                     move |engine| engine.commit(&message, amend),
-                    move |_, done, cx| {
-                        commit_box.update(cx, |it, cx| it.finished(done.is_some(), cx));
+                    move |this, done, cx| {
+                        cx.emit(match &done {
+                            Ok(_) => SessionEvent::CommitSolved,
+                            Err(error) => SessionEvent::CommitFailed(error.to_string().into()),
+                        });
+                        commit_box.update(cx, |it, cx| it.finished(done.is_ok(), cx));
+                        if let Some(branch) = send_to.filter(|_| done.is_ok()) {
+                            this.push_when_free(branch, cx);
+                        }
                     },
                     cx,
                 );
