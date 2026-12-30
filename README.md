@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="CONSTITUTION.md">Constitution (Portuguese)</a> ·
+  <a href="#install">Install</a> ·
   <a href="#versions">Versions</a> ·
-  <a href="#build-from-source">Build</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a> ·
   <a href="README.pt-BR.md">Leia em português</a>
 </p>
 
@@ -27,6 +27,38 @@ system, with your configuration and your hooks.
 
 It is a sibling of [Olaria](https://github.com/ThiagoNascBarros/olaria), the C# and .NET IDE for
 Linux, and shares its stack, code layout and process.
+
+## Install
+
+This is all you need to use GitAtlas. There is nothing to compile and no account to create.
+
+It runs on **Ubuntu 24.04 or newer**, on 64-bit Intel or AMD computers.
+
+1. [**Download GitAtlas 0.3.0**](https://github.com/ThiagoNascBarros/git-atlas/releases/download/v0.3.0/gitatlas_0.3.0_amd64.deb) (18 MB). The file goes to your
+   Downloads folder.
+2. Open the terminal with <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd>, paste this line and press <kbd>Enter</kbd>. It
+   asks for your computer's password:
+
+   ```bash
+   sudo apt install ~/Downloads/gitatlas_0.3.0_amd64.deb
+   ```
+
+3. Open **GitAtlas** from your applications menu and choose a folder that has a Git repository.
+
+**To update**, do the same with the newest file from the [releases page](https://github.com/ThiagoNascBarros/git-atlas/releases). Your settings stay.
+**To remove it**, run `sudo apt remove gitatlas`.
+
+<details>
+<summary>Something went wrong?</summary>
+
+- **`Unsupported file`**: the file is in another folder. Change `~/Downloads` to where it is.
+- **`Depends: libc6`**: your Ubuntu is older than 24.04.
+- **It installs but does not open**: GitAtlas needs a Wayland session, which is Ubuntu's default, and a graphics driver
+  with Vulkan. On the login screen, click the gear and choose "Ubuntu", not "Ubuntu on Xorg".
+- **Anything else**: [open an issue](https://github.com/ThiagoNascBarros/git-atlas/issues/new) and tell us what
+  happened.
+
+</details>
 
 ## Versions
 
@@ -46,43 +78,10 @@ Linux, and shares its stack, code layout and process.
 
 Until 0.9, the app's interface is in Portuguese.
 
-## Build from source
+## Contributing
 
-You need a Wayland session with a Vulkan driver, Git 2.20 or newer, [Rust](https://rustup.rs) and,
-on Ubuntu:
-
-```bash
-sudo apt install build-essential pkg-config libwayland-dev libxkbcommon-dev libfontconfig-dev
-```
-
-```bash
-cargo run --release
-```
-
-The first build takes a while because it includes the UI framework. `rustup` downloads the Rust
-version the project uses by itself.
-
-## Development
-
-| Folder | Contents |
-|---|---|
-| `crates/gitatlas-core` | Backend: everything the app knows about Git. Knows nothing about the UI |
-| `crates/gitatlas/src/views` | Screens: show the data they receive and emit events |
-| `crates/gitatlas/src/workspace` | Wiring: carries screen events to the backend |
-
-```bash
-cargo test --workspace
-```
-
-The tests in `crates/gitatlas/tests` open the whole window without needing a screen. To save a
-screenshot of each step:
-
-```bash
-GITATLAS_SHOTS=/tmp/gitatlas cargo test -p gitatlas --test ui
-```
-
-The project's rules are in the [constitution](CONSTITUTION.md). Branches, releases and how to send a
-change are in [CONTRIBUTING.md](CONTRIBUTING.md).
+Want to change GitAtlas or build it yourself? [CONTRIBUTING.md](CONTRIBUTING.md) has the tools, the code layout and how
+to send a change. The project's rules are in the [constitution](CONSTITUTION.md), in Portuguese.
 
 ## Origin
 

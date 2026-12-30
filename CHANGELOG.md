@@ -38,6 +38,7 @@
 - Git Flow from the toolbar and from the menu of a branch: starts features, releases and hotfixes with the next number
   already written, and finishes them with every step in sight, the tag of the version included. All of it is undone in a
   single go. The names are the ones of the `git-flow` tool and can be changed (Atlas-028)
+- The README starts with how to install the app, in three steps. Building it is now in CONTRIBUTING (Atlas-077)
 
 ## 0.3.0 - 2026-12-28
 
