@@ -24,14 +24,24 @@ pub fn footer(
     close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     submit: Button,
 ) -> impl IntoElement {
+    footer_with("Cancelar", close, submit)
+}
+
+/// The same, when the way out has a name of its own.
+pub fn footer_with(
+    cancel: impl Into<SharedString>,
+    close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    submit: Button,
+) -> impl IntoElement {
+    let cancel = cancel.into();
     h_flex()
         .gap(ui(8.))
         .child(div().flex_1())
         .child(
             Button::new("cancel")
                 .ghost()
-                .label("Cancelar")
-                .accessibility_label("Cancelar")
+                .label(cancel.clone())
+                .accessibility_label(cancel)
                 .on_click(close),
         )
         .child(submit)

@@ -67,12 +67,20 @@ impl CommitBox {
         let suggested = |status: &Status| status.operation.as_ref()?.message.clone();
         let (before, now) = (suggested(&self.status), suggested(&status));
         self.status = status;
-        // Git already has the message of a merge.
-        if before != now
-            && let Some(message) = now
-            && self.is_untouched(cx)
-        {
-            self.fill(Message::parse(&message), cx);
+        if self.is_halfway() && self.amend {
+            self.set_amend(false, cx);
+        }
+        // Git already has the message of a merge, and of each step of a rebase.
+        let is_old = before.as_ref().is_some_and(|it| {
+            let suggested = trimmed(&Message::parse(it));
+            suggested == self.message(cx)
+        });
+        if before != now && (is_old || self.is_untouched(cx)) {
+            match now {
+                Some(message) => self.fill(Message::parse(&message), cx),
+                None if is_old => self.start_over(cx),
+                None => {}
+            }
         }
         cx.notify();
     }
@@ -107,6 +115,20 @@ impl CommitBox {
     fn is_untouched(&self, cx: &App) -> bool {
         let message = self.message(cx);
         message.is_empty() || self.applied.as_ref().is_some_and(|it| trimmed(it) == message)
+    }
+
+    /// Its commit is the end of a merge, or of a step of a rebase.
+    fn is_halfway(&self) -> bool {
+        self.status.operation.as_ref().is_some_and(|it| !it.is_paused)
+    }
+
+    /// Goes on with the operation, if its commit is made here.
+    pub fn end_step(&mut self, cx: &mut Context<Self>) -> bool {
+        let can_end = self.is_halfway() && self.can_commit(cx);
+        if can_end {
+            self.commit(cx);
+        }
+        can_end
     }
 
     /// The fields for a new message.
@@ -148,6 +170,8 @@ impl CommitBox {
             self.amend = false;
             self.last = None;
             self.coauthors.clear();
+            // The next step may suggest the same.
+            self.status.operation = None;
             self.start_over(cx);
         }
         cx.notify();
@@ -183,11 +207,7 @@ impl CommitBox {
 
     /// There is something for a commit to be made of.
     fn has_what(&self) -> bool {
-        self.amend || self.ends_merge() || !self.status.staged.is_empty()
-    }
-
-    fn ends_merge(&self) -> bool {
-        matches!(&self.status.operation, Some(it) if it.kind == OperationKind::Merge)
+        self.amend || self.is_halfway() || !self.status.staged.is_empty()
     }
 
     /// How many letters the title and the description have over their limits.
@@ -269,11 +289,19 @@ impl CommitBox {
             1 => Some("1 arquivo".to_owned()),
             count => Some(format!("{count} arquivos")),
         };
+        if self.is_committing {
+            return "Confirmando...".into();
+        }
+        if let Some(operation) = self.status.operation.as_ref().filter(|it| !it.is_paused) {
+            let name = operation.kind.name();
+            return match operation.kind {
+                OperationKind::Merge => format!("Concluir {name}"),
+                _ => format!("Continuar {name}"),
+            };
+        }
         match (self.amend, staged) {
-            _ if self.is_committing => "Confirmando...".into(),
             (true, Some(staged)) => format!("Corrigir com {staged}"),
             (true, None) => "Corrigir só a mensagem".into(),
-            (false, _) if self.ends_merge() => "Concluir a junção".into(),
             (false, Some(staged)) => format!("Confirmar {staged}"),
             (false, None) => "Confirmar".into(),
         }

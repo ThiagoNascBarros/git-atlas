@@ -1,6 +1,7 @@
 //! Wiring: carries screen events to the backend and its answers back.
 
 mod branches;
+mod merge;
 mod notice;
 mod photos;
 mod saver;
@@ -220,6 +221,12 @@ impl Workspace {
                     session.update(cx, |it, cx| it.create_branch(name, from, switch, cx));
                 }
             }
+            // For the session.
+            RepositoryEvent::Abort => self.ask_abort(window, cx),
+            RepositoryEvent::Resolve
+            | RepositoryEvent::LeaveConflicts
+            | RepositoryEvent::Continue
+            | RepositoryEvent::Skip => {}
         }
     }
 

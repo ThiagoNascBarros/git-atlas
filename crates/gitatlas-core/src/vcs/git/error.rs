@@ -72,6 +72,32 @@ pub enum GitError {
         "Há uma operação pela metade neste repositório. Termine ou cancele antes de continuar."
     )]
     OperationLeft,
+    #[error("Há arquivos preparados. Faça o commit ou retire-os antes de juntar os dois lados.")]
+    StagedLeft,
+    #[error("\"{0}\" já tem todos estes commits.")]
+    NothingToMerge(String),
+    #[error("\"{0}\" tem commits próprios, então não dá para só avançar. Crie um commit de merge.")]
+    CannotForward(String),
+    #[error(
+        "As duas branches não têm nenhum commit em comum, então não dá para mesclar. Confira se \
+         escolheu a branch certa."
+    )]
+    Unrelated,
+    /// Nothing was changed.
+    #[error(
+        "Os dois lados mudaram as mesmas linhas em {} ({}). Nada mudou. Crie um commit de merge \
+         para resolver.",
+        files_of(.0), names(.0).trim_end_matches('.')
+    )]
+    MergeConflicts(Vec<PathBuf>),
+    #[error("Não há mais uma operação parada neste repositório.")]
+    NoOperation,
+    #[error("Este commit ficou sem nenhuma alteração. Use \"Pular commit\" para deixá-lo de fora.")]
+    EmptyStep,
+    #[error("Há alterações que não estão preparadas. Prepare ou descarte antes de continuar.")]
+    UnstagedLeft,
+    #[error("{0} não tem mais conflitos.")]
+    NoConflict(PathBuf),
     /// What Git said.
     #[error("{0}")]
     Failed(String),
@@ -119,6 +145,15 @@ impl GitError {
             Self::NoCommits => "no-commits",
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
+            Self::StagedLeft => "staged-left",
+            Self::NothingToMerge(_) => "nothing-to-merge",
+            Self::CannotForward(_) => "cannot-forward",
+            Self::Unrelated => "unrelated",
+            Self::MergeConflicts(_) => "merge-conflicts",
+            Self::NoOperation => "no-operation",
+            Self::EmptyStep => "empty-step",
+            Self::UnstagedLeft => "unstaged-left",
+            Self::NoConflict(_) => "no-conflict",
             Self::Failed(_) => "git-failed",
         }
     }

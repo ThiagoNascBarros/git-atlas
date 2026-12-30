@@ -15,6 +15,15 @@
 - The message of a commit in its own box, with who helped beside the author and the rest under "Mais detalhes", and
   always a way back to what was not committed (Atlas-078)
 - Icons only move in the toolbar (Atlas-078)
+- Solves conflicts with the two sides, the base and the result on screen: by block, by line or writing. What was solved
+  in part is kept for later without touching the repository, and files deleted on one side or that are not text are a
+  choice of the whole file (Atlas-034)
+- Goes on with a merge, a rebase, a cherry-pick or a revert that stopped, also when it started in the terminal: a strip
+  tells the operation and the step, with buttons to go on, skip the commit or abort. What started here is undone in a
+  single go once it ends (Atlas-035)
+- Messages show up at the bottom of the window, away from the buttons (Atlas-035)
+- Joins a branch with another from its menu: says which files will have conflicts before anything changes, and makes a
+  merge commit, a single commit or only moves forward (Atlas-023)
 
 ## 0.3.0 - 2026-12-28
 

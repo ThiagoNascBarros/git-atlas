@@ -32,6 +32,23 @@ impl Place {
             Self::Commit(hash) => hash.get(..7).unwrap_or(hash).to_owned(),
         }
     }
+
+    /// With the server that it is on.
+    pub fn full_name(&self) -> String {
+        match self {
+            Self::Remote { remote, name } => format!("{remote}/{name}"),
+            _ => self.name(),
+        }
+    }
+
+    /// As Git knows it, without mistaking it for a tag of the same name.
+    pub fn reference(&self) -> String {
+        match self {
+            Self::Branch(name) => format!("refs/heads/{name}"),
+            Self::Remote { remote, name } => format!("refs/remotes/{remote}/{name}"),
+            Self::Commit(hash) => hash.clone(),
+        }
+    }
 }
 
 /// What to do with the changes that no commit has.
@@ -47,18 +64,22 @@ pub enum Carry {
 }
 
 /// The changes there are, and which of them are in the way.
-struct Changes {
+pub(super) struct Changes {
     /// The ones that Git knows.
-    known: Vec<PathBuf>,
+    pub known: Vec<PathBuf>,
     new: Vec<PathBuf>,
-    in_the_way: Vec<PathBuf>,
+    pub in_the_way: Vec<PathBuf>,
     /// Among those, the ones that Git does not know. It would write over them or stop halfway.
     unknown_in_the_way: Vec<PathBuf>,
 }
 
 impl Changes {
     /// `target` is the commit to go to. It is relative to what is checked out.
-    fn find(repository: &Repository, target: &str) -> Result<Self, GitError> {
+    pub fn find(repository: &Repository, target: &str) -> Result<Self, GitError> {
+        Self::between(repository, &format!("HEAD..{target}"))
+    }
+
+    pub fn between(repository: &Repository, range: &str) -> Result<Self, GitError> {
         let status = repository.status()?;
         if status.operation.is_some() || !status.conflicts.is_empty() {
             return Err(GitError::OperationLeft);
@@ -74,7 +95,7 @@ impl Changes {
         if repository.head()?.is_some() {
             let compare = |filter| {
                 let (names, renames) = ("--name-only", "--no-renames");
-                repository.paths(["diff", names, renames, "-z", filter, "HEAD", target, "--"])
+                repository.paths(["diff", names, renames, "-z", filter, range, "--"])
             };
             differ = compare("--diff-filter=MDT")?;
             come = compare("--diff-filter=A")?;
@@ -85,6 +106,7 @@ impl Changes {
             unknown_in_the_way.extend(in_the_place_of(repository, file)?);
         }
         if !unknown_in_the_way.is_empty() {
+            // Both sides may have made the same file. Then it is not lost, and Git joins the two.
             let clean: BTreeSet<_> = repository.paths(["ls-files", "-z"])?.into_iter().collect();
             unknown_in_the_way.retain(|it| !clean.contains(it) && !known.contains(it));
         }

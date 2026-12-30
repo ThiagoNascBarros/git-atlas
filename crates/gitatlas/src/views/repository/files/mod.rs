@@ -12,7 +12,7 @@ use std::{
 
 use gitatlas_core::vcs::{
     engine::Ignore,
-    git::{Change, ChangeKind},
+    git::{Change, ChangeKind, MergeSide},
 };
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Hsla, InteractiveElement as _,
@@ -85,6 +85,10 @@ pub enum FilesEvent {
     Ignore(Vec<Ignore>),
     /// Take these out of the repository, but not out of the folder.
     Untrack(Vec<Change>),
+    /// Solve the conflicts of this file.
+    Resolve(PathBuf),
+    /// These files, whole, as this side has them.
+    TakeSide(Vec<Change>, MergeSide),
     /// Show the whole `.gitignore`.
     EditIgnore,
 }
@@ -205,6 +209,13 @@ impl FilesView {
         }
     }
 
+    /// The first of them is what shows.
+    fn resolve(&self, kind: SectionKind, files: &[Change], cx: &mut Context<Self>) {
+        if let (SectionKind::Conflicts, Some(file)) = (kind, files.first()) {
+            cx.emit(FilesEvent::Resolve(file.path.clone()));
+        }
+    }
+
     /// The selected files and where they are.
     pub fn selected_files(&self) -> Option<(SectionKind, Vec<Change>)> {
         let (kind, _) = self.selection.lead()?;
@@ -231,10 +242,11 @@ impl FilesView {
         let goes_down = match event.keystroke.key.as_str() {
             "up" => false,
             "down" => true,
-            key @ ("space" | "delete") => {
+            key @ ("space" | "delete" | "enter") => {
                 cx.stop_propagation();
                 let Some((kind, files)) = self.selected_files() else { return };
                 return match key {
+                    "enter" => self.resolve(kind, &files, cx),
                     "space" => self.move_files(kind, files, cx),
                     _ => self.discard(kind, files, cx),
                 };
@@ -428,6 +440,11 @@ impl FilesView {
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus_handle.focus(window, cx);
                 this.open(section, index, event.modifiers().into(), cx);
+                // The arrows only show the differences: this is another screen.
+                let selected = this.selected_files().filter(|(_, files)| files.len() == 1);
+                if let Some((kind, files)) = selected {
+                    this.resolve(kind, &files, cx);
+                }
             }))
             .when(!self.has_menu, |row| {
                 row.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
@@ -479,7 +496,7 @@ impl FilesView {
     }
 }
 
-fn file_name(path: &Path) -> String {
+pub(super) fn file_name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
@@ -496,7 +513,7 @@ fn move_icon(kind: SectionKind) -> AppIcon {
 }
 
 /// The letter of a change is short, so its name goes to who listens to the screen.
-fn kind_name(kind: ChangeKind) -> &'static str {
+pub(super) fn kind_name(kind: ChangeKind) -> &'static str {
     match kind {
         ChangeKind::Modified => "Modificado",
         ChangeKind::Added | ChangeKind::Untracked => "Novo",
@@ -506,7 +523,7 @@ fn kind_name(kind: ChangeKind) -> &'static str {
     }
 }
 
-fn kind_color(kind: ChangeKind, cx: &App) -> Hsla {
+pub(super) fn kind_color(kind: ChangeKind, cx: &App) -> Hsla {
     let colors = colors(cx);
     match kind {
         ChangeKind::Modified => colors.warning,

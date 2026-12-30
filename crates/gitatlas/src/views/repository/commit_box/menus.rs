@@ -186,7 +186,7 @@ impl CommitBox {
         let templates = self.templates.items.clone();
         let this = cx.weak_entity();
         let amend = self.amend;
-        let can_amend = self.status.has_commits && !self.is_committing;
+        let can_amend = self.status.has_commits && !self.is_committing && !self.is_halfway();
         tools_button("commit-tools", "Ferramentas do commit", cx).dropdown_menu(
             move |menu, window, cx| {
                 let icon = |icon: AppIcon| Some(Icon::new(icon));

@@ -16,6 +16,7 @@ use super::{
 use crate::{
     theme::ui_px,
     views::{
+        abort_form::{AbortForm, AbortFormEvent},
         branch_form::{RenameForm, RenameFormEvent},
         delete_form::{DeleteForm, DeleteFormEvent},
         repository::menu::Request,
@@ -60,6 +61,7 @@ impl Workspace {
             Request::DeleteRemote { remote, name } => {
                 Self::ask_delete_remote(session, remote, name, window, cx);
             }
+            Request::Merge { from, into } => Self::ask_merge(session, from, into, window, cx),
             Request::Stash(action, hash) => {
                 session.update(cx, |it, cx| it.on_stash(action, hash, cx));
             }
@@ -198,6 +200,34 @@ impl Workspace {
         });
     }
 
+    /// Whether to throw away what stopped halfway.
+    pub(super) fn ask_abort(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session().cloned() else { return };
+        let Some((kind, branch)) = session.read(cx).halfway(cx) else { return };
+        let title = SharedString::from(format!("Abortar o {}?", kind.name()));
+        let form = cx.new(|_| AbortForm::new(kind.name(), &branch));
+        cx.subscribe_in(&form, window, move |_, form, event, window, cx| {
+            if *event == AbortFormEvent::Close {
+                return window.close_dialog(cx);
+            }
+            let form = form.clone();
+            let then = close_or(window.window_handle(), move |problem, cx| {
+                form.update(cx, |form, cx| form.failed(problem, cx));
+            });
+            session.update(cx, |it, cx| it.abort_operation(then, cx));
+        })
+        .detach();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let submits = form.clone();
+            dialog.w(ui_px(480., cx)).title(title.clone()).child(form.clone()).on_ok(
+                move |_, _, cx| {
+                    submits.update(cx, |form, cx| form.submit(cx));
+                    false
+                },
+            )
+        });
+    }
+
     /// Some changes are in the way of a trip.
     pub(super) fn ask_carry(
         session: &Entity<RepositorySession>,
@@ -230,7 +260,7 @@ impl Workspace {
 type Then = dyn FnOnce(Option<String>, &mut App);
 
 /// Closes the question once it is done. With a problem, the question stays and shows it.
-fn close_or(
+pub(super) fn close_or(
     window: AnyWindowHandle,
     failed: impl FnOnce(String, &mut App) + 'static,
 ) -> impl FnOnce(Option<String>, &mut App) + 'static {
