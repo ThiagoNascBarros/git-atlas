@@ -22,6 +22,8 @@
 - With several servers, a fetch goes on after one that fails and tells which one it was (Atlas-032)
 - A copy that only missed its files, as when Git LFS is not installed, stays and opens (Atlas-029)
 - The arrows go around the commits as soon as a repository opens (Atlas-029)
+- Looks for news in the servers every 5 or 15 minutes, or never. It never asks for a password, gives way to what the
+  user asks for and stops when the server refuses it, without stopping the other servers (Atlas-033)
 
 ## 0.4.0 - 2026-12-29
 

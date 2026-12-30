@@ -20,6 +20,12 @@ use crate::{
 /// Closing the repository stops what is running.
 pub(super) struct Running(Cancel);
 
+impl Running {
+    pub(super) fn new(cancel: Cancel) -> Self {
+        Self(cancel)
+    }
+}
+
 impl Drop for Running {
     fn drop(&mut self) {
         self.0.cancel();
@@ -202,6 +208,7 @@ impl RepositorySession {
         if self.running.is_some() {
             return;
         }
+        let wait = self.stop_auto_fetch();
         let cancel = Cancel::default();
         let (sender, receiver) = async_channel::unbounded();
         let (engine, pull) = (self.engine.clone(), self.view.read(cx).pull());
@@ -214,6 +221,7 @@ impl RepositorySession {
                     tell.try_send(Message::Progress(progress)).ok();
                 });
                 network.askpass = askpass;
+                wait();
                 let outcome = what.run(&engine, &network, pull);
                 sender.try_send(Message::Ended(Box::new(outcome))).ok();
             }
@@ -275,6 +283,9 @@ impl RepositorySession {
         let view = self.view.read(cx);
         let current = view.status().branch.clone();
         let branch = what.branch();
+        if matches!(outcome, Some(Ok(_))) {
+            self.trust_server_again(cx);
+        }
         match (outcome, branch) {
             // The user asked for it to stop, and a thread that broke has nothing to tell.
             (Some(Ok(Outcome::Fetched)) | Some(Err(GitError::Cancelled)) | None, _) => {}

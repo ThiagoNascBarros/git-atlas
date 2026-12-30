@@ -1,6 +1,6 @@
 //! Settings: how the app looks, which Git it uses and what it is.
 
-use gitatlas_core::config::{Settings, ThemeChoice};
+use gitatlas_core::config::{AutoFetch, Settings, ThemeChoice};
 use gpui_kit::{
     AnyElement, App, Context, Div, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -25,6 +25,7 @@ pub enum SettingsEvent {
     Theme(ThemeChoice),
     ReduceMotion(bool),
     AuthorPhotos(bool),
+    AutoFetch(AutoFetch),
     /// The user wants to pick another `git` program.
     ChooseGit,
     /// Copy what a problem report needs.
@@ -143,7 +144,18 @@ impl SettingsView {
         let choose = Button::new("choose-git")
             .label("Escolher outro")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ChooseGit)));
-        group(cx).child(row("Programa", self.git.clone(), true, choose.into_any_element(), cx))
+        let times = [
+            (AutoFetch::Never, "Nunca"),
+            (AutoFetch::FiveMinutes, "5 min"),
+            (AutoFetch::FifteenMinutes, "15 min"),
+        ];
+        let fetch = choice("Buscar sozinho", &times, self.settings.auto_fetch, cx, |every, cx| {
+            cx.emit(SettingsEvent::AutoFetch(every));
+        });
+        let note = "Procura novidades nos remotos enquanto o app está aberto. Nunca pede senha.";
+        group(cx)
+            .child(row("Programa", self.git.clone(), false, choose.into_any_element(), cx))
+            .child(row("Buscar sozinho", note, true, fetch, cx))
     }
 
     fn render_about(&self, cx: &mut Context<Self>) -> Div {

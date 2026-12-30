@@ -29,9 +29,11 @@ impl RepositorySession {
             Some(current) => engine.edit_remote(&current, &remote),
             None => engine.add_remote(&remote),
         };
-        let then = move |_: &mut Self, result: Result<Entry, GitError>, cx: &mut Context<Self>| {
-            then(result.err().map(|error| error.to_string()), cx);
-        };
+        let then =
+            move |this: &mut Self, result: Result<Entry, GitError>, cx: &mut Context<Self>| {
+                this.trust_server_again(cx);
+                then(result.err().map(|error| error.to_string()), cx);
+            };
         self.perform(act, then, cx);
     }
 

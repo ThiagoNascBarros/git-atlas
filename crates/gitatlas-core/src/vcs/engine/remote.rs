@@ -1,7 +1,9 @@
 //! Fetching, pulling and pushing. What talks to the server runs without the lock, as it may take
 //! minutes. Only joining what came with what is here can be undone.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
+
+use jiff::Timestamp;
 
 use super::{
     super::git::{
@@ -81,6 +83,45 @@ impl Engine {
     pub fn fetch_from(&self, network: &Network, remote: &str) -> Result<(), GitError> {
         let label = format!("Buscar de {remote}");
         self.online(network, &label, &["fetch", "--progress", remote])
+    }
+
+    /// The same as `fetch`, for when nobody asked: only if the last one is older than `age`, and
+    /// without going to the journal. The servers in `except` stay out. Tells whether it went.
+    pub fn fetch_quietly(
+        &self,
+        network: &Network,
+        age: Duration,
+        except: &[String],
+    ) -> Result<bool, GitError> {
+        self.check_can_write()?;
+        let last = self.repository().last_fetch();
+        // A clock that went back does not stop it.
+        let is_recent = last.is_some_and(|last| {
+            let passed = Timestamp::now().duration_since(last).unsigned_abs();
+            passed < age
+        });
+        if is_recent {
+            return Ok(false);
+        }
+        let (mut servers, is_only) = match self.servers() {
+            Err(GitError::NoRemote) => return Ok(false),
+            servers => servers?,
+        };
+        servers.retain(|name| !except.contains(name));
+        if servers.is_empty() {
+            return Ok(false);
+        }
+        let mut failures = Vec::new();
+        for name in servers {
+            let mut git = self.repository().command();
+            // Cleaning up may take long, and is for when the user is waiting anyway.
+            git.args(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", &name]);
+            match network.run(&git) {
+                Err(error) if is_only => return Err(error),
+                result => failures.extend(result.err().map(|error| (name, error))),
+            }
+        }
+        GitError::of_servers(failures).map(|()| true)
     }
 
     /// Brings what the server has in this branch, that may not be the one that is checked out.
