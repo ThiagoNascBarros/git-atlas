@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-29
+
 - Switches to branches, remote branches, tags and commits, from the menu, with two clicks or with Enter. Changes in the
   way are put away, taken along or left alone, as the user picks (Atlas-022)
 - Creates branches from the toolbar or from any place in the history, renames them and deletes them here and on the
