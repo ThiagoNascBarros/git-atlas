@@ -12,6 +12,9 @@
   file or by part of a file. The files in the folder and the local changes stay as they are, and each one is undone in a
   single go (Atlas-039)
 - A branch dragged over another can also be taken to the top of it (Atlas-039)
+
+## 0.5.0 - 2026-12-29
+
 - Fetches, pulls and sends, with the progress in the status bar and a way to stop. Pulls a branch while on another one,
   or all of them at once, and going back works as with the rest (Atlas-030)
 - When the two sides have commits, joins them with a merge, puts the local ones on top or only goes forward, as Git is
