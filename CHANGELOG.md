@@ -31,6 +31,8 @@
   left out, and conflicts are solved as in a merge (Atlas-025)
 - Takes the branch back to a commit: the commits after it are ready again, become changes or leave the files too, which
   asks first and can be undone (Atlas-025)
+- Makes tags, with or without a message, from any commit, the toolbar or Ctrl+Shift+T. Sends them to the server and
+  deletes them here and there (Atlas-026)
 
 ## 0.3.0 - 2026-12-28
 

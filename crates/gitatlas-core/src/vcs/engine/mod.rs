@@ -12,6 +12,7 @@ mod operation;
 mod runner;
 mod stash;
 mod state;
+mod tags;
 #[cfg(test)]
 mod tests;
 

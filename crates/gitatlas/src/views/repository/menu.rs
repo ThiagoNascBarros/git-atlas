@@ -50,6 +50,8 @@ pub struct Around {
     pub head: Option<String>,
     /// All the ones that are here.
     pub branches: Vec<String>,
+    /// The servers. The one that people mean comes first.
+    pub remotes: Vec<String>,
 }
 
 impl Around {
@@ -58,6 +60,9 @@ impl Around {
         self.current = current.map(|branch| branch.name.clone());
         self.head = current.map(|branch| branch.hash.clone());
         self.branches = references.local.iter().map(|branch| branch.name.clone()).collect();
+        let main = references.main_remote();
+        self.remotes = references.remotes.clone();
+        self.remotes.sort_by_key(|remote| Some(remote.as_str()) != main);
     }
 }
 
@@ -67,6 +72,13 @@ pub enum Request {
     Switch(Place),
     /// From here or, without it, from what is checked out.
     CreateBranch(Option<Origin>),
+    /// On this commit or, without it, on the one that is checked out.
+    CreateTag(Option<String>),
+    SendTag {
+        remote: String,
+        name: String,
+    },
+    DeleteTag(String),
     Rename(String),
     Delete(String),
     DeleteRemote {
@@ -125,6 +137,7 @@ pub struct Origin {
 pub enum Shortcut {
     Switch,
     CreateBranch,
+    CreateTag,
     Rename,
     Delete,
     Copy,
@@ -135,6 +148,7 @@ impl Shortcut {
         match self {
             Self::Switch => Box::new(actions::Switch),
             Self::CreateBranch => Box::new(actions::CreateBranch),
+            Self::CreateTag => Box::new(actions::CreateTag),
             Self::Rename => Box::new(actions::Rename),
             Self::Delete => Box::new(actions::Delete),
             Self::Copy => Box::new(actions::Copy),
@@ -224,6 +238,20 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
         (!others.is_empty()).then(|| item_that(AppIcon::Merge, label, Does::Open(None, others)))
     };
     let merges = |from: Place| merge(from.clone()).into_iter().chain(merge_in_other(from));
+    let send = |name: &String| {
+        let to = |label: &str, remote: &String| {
+            let request = Request::SendTag { remote: remote.clone(), name: name.clone() };
+            item(AppIcon::ArrowUp, label, request)
+        };
+        match around.remotes.as_slice() {
+            [] => None,
+            [remote] => Some(to("Enviar tag", remote)),
+            remotes => {
+                let items = remotes.iter().map(|remote| to(remote, remote)).collect();
+                Some(item_that(AppIcon::ArrowUp, "Enviar tag", Does::Open(None, items)))
+            }
+        }
+    };
     let copy_name = |name: &str| copy("Copiar nome", name, "Nome copiado");
     let mut groups = match target {
         Target::Branch { name, is_current } => {
@@ -268,7 +296,12 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
                 switch("Mudar para este commit", Place::Commit(hash.clone())).on(Shortcut::Switch),
                 create("Criar branch daqui", format!("refs/tags/{name}"), name.clone()),
             ],
-            vec![copy_name(name)],
+            vec![send(name)].into_iter().flatten().chain([copy_name(name)]).collect(),
+            vec![
+                item(AppIcon::Delete, "Excluir tag", Request::DeleteTag(name.clone()))
+                    .on(Shortcut::Delete)
+                    .danger(),
+            ],
         ],
         Target::Commit(hash) => {
             let short = hash.get(..7).unwrap_or(hash).to_owned();
@@ -297,6 +330,8 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
                 vec![
                     switch("Mudar para este commit", Place::Commit(hash.clone())),
                     create("Criar branch aqui", hash.clone(), format!("commit {short}")),
+                    item(AppIcon::Tag, "Criar tag aqui", Request::CreateTag(Some(hash.clone())))
+                        .on(Shortcut::CreateTag),
                 ],
                 apply.into_iter().chain(revert).chain(back).collect(),
                 vec![copy("Copiar hash", hash, "Hash copiado")],
@@ -446,84 +481,8 @@ pub fn with_shortcuts<V: 'static, E: InteractiveElement>(
             })))*
         };
     }
-    listen!(element, Switch, CreateBranch, Rename, Delete, Copy)
+    listen!(element, Switch, CreateBranch, CreateTag, Rename, Delete, Copy)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn around(is_read_only: bool) -> Around {
-        let branches = ["main", "x"].map(str::to_owned).to_vec();
-        let (current, head) = (Some("main".into()), Some("abc".into()));
-        Around { is_read_only, current, head, branches }
-    }
-
-    fn labels(target: &Target, is_read_only: bool) -> Vec<String> {
-        let groups = items(target, &around(is_read_only));
-        let line = |items: &Vec<Item>| {
-            let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
-            labels.join(", ")
-        };
-        groups.iter().map(line).collect()
-    }
-
-    #[test]
-    fn the_current_branch_has_nowhere_to_go_and_stays() {
-        let branch = |is_current| Target::Branch { name: "x".into(), is_current };
-        let common = "Criar branch daqui, Renomear, Copiar nome";
-        let other = ["Mudar para esta branch", "Mesclar em main", common, "Excluir branch"];
-        assert_eq!(labels(&branch(false), false), other);
-        assert_eq!(labels(&branch(true), false), [common]);
-        // Out of a branch, there is nowhere to join it.
-        let nowhere = items(&branch(false), &Around::default());
-        assert!(nowhere.iter().flatten().all(|item| !item.label.starts_with("Mesclar")));
-    }
-
-    #[test]
-    fn an_old_git_only_copies() {
-        let targets = [
-            (Target::Branch { name: "x".into(), is_current: false }, "Copiar nome"),
-            (Target::Remote { remote: "origin".into(), name: "x".into() }, "Copiar nome"),
-            (Target::Tag { name: "v1".into(), hash: "a1".into() }, "Copiar nome"),
-            (Target::Commit("a1".into()), "Copiar hash"),
-        ];
-        for (target, expected) in targets {
-            assert_eq!(labels(&target, true), [expected]);
-        }
-        assert!(labels(&Target::Changes, true).is_empty());
-        assert!(labels(&Target::Stash("a1".into()), true).is_empty());
-    }
-
-    #[test]
-    fn a_branch_let_go_over_another_only_moves_it_when_it_can() {
-        let from = Place::Remote { remote: "origin".into(), name: "x".into() };
-        let preview = |own| MergePreview { own, incoming: 1, conflicts: None };
-        for own in [0, 1] {
-            let groups = dropped(&from, "main", &preview(own));
-            let items: Vec<_> = groups.iter().flatten().collect();
-            assert_eq!(items[0].label, "Mesclar origin/x em main");
-            assert_eq!(items[1].label, "Avançar main até origin/x");
-            assert_eq!(items[1].is_disabled, own > 0);
-        }
-    }
-
-    #[test]
-    fn any_two_branches_can_be_joined_without_dragging() {
-        let branches = ["main", "x", "y"].map(str::to_owned).to_vec();
-        let around = Around { branches, ..around(false) };
-        let others = |target| {
-            let groups = items(&target, &around);
-            let opens = |item: &Item| match &item.does {
-                Does::Open(_, items) => Some(items.iter().map(|it| it.label.clone()).collect()),
-                _ => None,
-            };
-            groups.iter().flatten().find_map(opens).unwrap_or(Vec::new())
-        };
-        let branch = |name: &str| Target::Branch { name: name.into(), is_current: name == "main" };
-        assert_eq!(others(branch("x")), ["y"]);
-        assert_eq!(others(branch("main")), ["x", "y"]);
-        let remote = Target::Remote { remote: "origin".into(), name: "x".into() };
-        assert_eq!(others(remote), ["x", "y"]);
-    }
-}
+mod tests;

@@ -8,6 +8,7 @@ mod commits;
 mod conflicts;
 mod merge;
 mod operation;
+mod tags;
 
 struct Bench {
     sandbox: Sandbox,

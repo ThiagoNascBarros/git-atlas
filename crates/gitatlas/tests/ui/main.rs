@@ -25,6 +25,7 @@ mod stage;
 mod start;
 mod stash;
 mod tabs;
+mod tags;
 mod templates;
 mod undo;
 mod window;

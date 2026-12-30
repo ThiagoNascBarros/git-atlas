@@ -56,6 +56,11 @@ impl Workspace {
                 let view = session.read(cx).view().clone();
                 view.update(cx, |view, cx| view.ask_branch(from, window, cx));
             }
+            Request::CreateTag(target) => Self::ask_tag(&session, target, window, cx),
+            Request::SendTag { remote, name } => {
+                session.update(cx, |it, cx| it.send_tag(remote, name, cx));
+            }
+            Request::DeleteTag(name) => Self::ask_delete_tag(session, name, window, cx),
             Request::Rename(name) => Self::ask_rename(&session, name, window, cx),
             Request::Delete(name) => Self::ask_delete(session, name, window, cx),
             Request::DeleteRemote { remote, name } => {
