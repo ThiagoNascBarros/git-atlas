@@ -35,10 +35,10 @@ fn a_reference_goes_to_its_commit() {
     let (sandbox, _server) = sandbox();
     let mut ui = Ui::new();
     ui.open_folder(sandbox.path());
-    assert!(ui.shows("main, atual, 1 à frente") && ui.shows("origin/main"));
+    assert!(ui.shows("main, atual, 1 para enviar") && ui.shows("origin/main"));
     ui.click("v0.1.0");
     assert_eq!(selected(&mut ui), "Início");
-    ui.click("develop");
+    ui.click("develop, só aqui");
     ui.press("down");
     assert_eq!(selected(&mut ui), "Cores");
     ui.shot("referências");
@@ -49,12 +49,12 @@ fn closed_groups_are_remembered() {
     let (sandbox, _server) = sandbox();
     let mut ui = Ui::new();
     ui.open_folder(sandbox.path());
-    ui.click("Remotos, 1");
+    ui.click("origin, 1");
     assert!(!ui.shows("origin/main"));
     let mut ui = ui.reopen();
-    assert!(ui.shows("Remotos, 1") && !ui.shows("origin/main") && ui.shows("develop"));
+    assert!(ui.shows("origin, 1") && !ui.shows("origin/main") && ui.shows("develop, só aqui"));
     // With the keyboard, from the title.
-    ui.click("Remotos, 1");
+    ui.click("origin, 1");
     assert!(ui.shows("origin/main"));
     ui.press("left");
     assert!(!ui.shows("origin/main"));
@@ -68,7 +68,10 @@ fn the_filter_finds_and_enter_goes() {
     let mut ui = Ui::new();
     ui.open_folder(sandbox.path());
     ui.fill("reference-query", "atlas");
-    assert!(ui.shows("feature/interface/Atlas-006-um-nome-comprido") && !ui.shows("develop"));
+    assert!(
+        ui.shows("feature/interface/Atlas-006-um-nome-comprido, só aqui")
+            && !ui.shows("develop, só aqui")
+    );
     assert!(!ui.shows("Tags, 1"));
     ui.press("enter");
     assert_eq!(selected(&mut ui), "Cores");

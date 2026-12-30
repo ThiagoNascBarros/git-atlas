@@ -1,6 +1,14 @@
 //! An open repository: reads it in the background and hands the result to its view.
 
+mod branches;
+mod commits;
+mod compare;
+mod conflicts;
+mod flow;
+mod halfway;
+mod merge;
 mod operations;
+mod tags;
 
 use std::{
     collections::BTreeSet,
@@ -21,8 +29,12 @@ use gitatlas_core::{
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, Window};
 
+use self::conflicts::Drafts;
+pub use self::{branches::Trip, flow::Finish, tags::NewTag};
 use crate::views::repository::{
-    RepositoryView, SideTab,
+    RepositoryEvent, RepositoryView, Side,
+    comparison::ComparisonView,
+    conflicts::ConflictsView,
     details::{DetailsEvent, DetailsView},
     diff::{DiffContent, DiffPanelEvent, DiffView},
     files::{FilesView, SectionKind},
@@ -46,6 +58,10 @@ pub enum SessionEvent {
     Problem(SharedString),
     /// Something was done that the user may want to take back, by its place in the journal.
     Done { text: SharedString, entry: u64 },
+    /// The same, when there is no way back.
+    Told(SharedString),
+    /// These changes would be lost on the way: someone has to choose.
+    InTheWay { trip: Trip, files: Vec<PathBuf> },
 }
 
 pub struct RepositorySession {
@@ -55,7 +71,11 @@ pub struct RepositorySession {
     view: Entity<RepositoryView>,
     history: Entity<HistoryView>,
     details: Entity<DetailsView>,
+    comparison: Entity<ComparisonView>,
     diff: Entity<DiffView>,
+    conflicts: Entity<ConflictsView>,
+    /// What was solved in part, to be kept as it is made.
+    drafts: Drafts,
     search: Entity<SearchView>,
     /// How many times it looked at the repository, and which of them is on screen: a slow look must
     /// not land over a newer one.
@@ -72,6 +92,9 @@ pub struct RepositorySession {
     reading: Task<()>,
     reading_details: Task<()>,
     reading_diff: Task<()>,
+    reading_comparison: Task<()>,
+    reading_conflict: Task<()>,
+    reading_notes: Task<()>,
     reading_ways_back: Task<()>,
     /// Dropping it stops the search.
     searching: Task<()>,
@@ -139,6 +162,8 @@ impl RepositorySession {
         let details = view.read(cx).details().clone();
         cx.subscribe(&history, |this, _, event, cx| match event {
             HistoryEvent::Select(selection) => this.show_selection(selection, cx),
+            // For who has the window.
+            HistoryEvent::Ask(_) => {}
         })
         .detach();
         cx.subscribe(&details, |this, _, event, cx| match event {
@@ -146,11 +171,14 @@ impl RepositorySession {
             DetailsEvent::Stash(action, hash) => this.on_stash(*action, hash.clone(), cx),
         })
         .detach();
+        let comparison = view.read(cx).comparison().clone();
+        cx.subscribe(&comparison, |this, _, event, cx| this.on_comparison_event(event, cx))
+            .detach();
         let references = view.read(cx).references().clone();
         cx.subscribe(&references, |this, _, event, cx| match event {
             ReferencesEvent::GoTo(hash) => this.go_to(hash, cx),
-            ReferencesEvent::Stash(action, hash) => this.on_stash(*action, hash.clone(), cx),
-            ReferencesEvent::Closed(_) => {}
+            // For who has the window.
+            ReferencesEvent::Ask(_) | ReferencesEvent::Closed(_) => {}
         })
         .detach();
         for files in Self::file_lists(&view, cx) {
@@ -160,15 +188,32 @@ impl RepositorySession {
         cx.subscribe(&commit_box, Self::on_commit_event).detach();
         let diff = view.read(cx).diff().clone();
         cx.subscribe(&diff, Self::on_diff_event).detach();
+        let conflicts = view.read(cx).conflicts().clone();
+        cx.subscribe(&conflicts, Self::on_conflicts_event).detach();
+        cx.subscribe(&view, |this, _, event, cx| match event {
+            RepositoryEvent::CloseComparison => this.close_comparison(cx),
+            RepositoryEvent::BackToComparison => this.back_to_comparison(cx),
+            RepositoryEvent::Resolve => this.resolve(cx),
+            RepositoryEvent::LeaveConflicts => this.leave_conflicts(cx),
+            RepositoryEvent::Continue => this.continue_operation(cx),
+            RepositoryEvent::Skip => this.skip_step(cx),
+            // For who has the window.
+            _ => {}
+        })
+        .detach();
         let search = view.read(cx).search().clone();
         cx.subscribe_in(&search, window, Self::on_search).detach();
+        let engine = Arc::new(engine);
         let mut this = Self {
-            engine: Arc::new(engine),
+            drafts: Drafts::new(engine.clone(), cx),
+            engine,
             repository,
             view,
             history,
             details,
+            comparison,
             diff,
+            conflicts,
             search,
             looks: 0,
             shown_status: 0,
@@ -180,6 +225,9 @@ impl RepositorySession {
             reading: Task::ready(()),
             reading_details: Task::ready(()),
             reading_diff: Task::ready(()),
+            reading_comparison: Task::ready(()),
+            reading_conflict: Task::ready(()),
+            reading_notes: Task::ready(()),
             reading_ways_back: Task::ready(()),
             searching: Task::ready(()),
             is_searching: false,
@@ -202,10 +250,11 @@ impl RepositorySession {
         }
     }
 
-    /// The files with local changes and the files of the commit.
-    fn file_lists(view: &Entity<RepositoryView>, cx: &App) -> [Entity<FilesView>; 2] {
+    /// The files with local changes, the files of the commit and the ones of the comparison.
+    fn file_lists(view: &Entity<RepositoryView>, cx: &App) -> [Entity<FilesView>; 3] {
         let view = view.read(cx);
-        [view.files().clone(), view.details().read(cx).files().clone()]
+        let of_commit = view.details().read(cx).files().clone();
+        [view.files().clone(), of_commit, view.comparison().read(cx).files().clone()]
     }
 
     fn open_file(
@@ -223,6 +272,10 @@ impl RepositorySession {
         let source = match kind {
             SectionKind::Staged => DiffSource::Staged(change),
             SectionKind::Unstaged | SectionKind::Conflicts => DiffSource::Unstaged(change),
+            SectionKind::Compared => {
+                let Some((_, it)) = self.comparison.read(cx).ready() else { return };
+                DiffSource::Between { old: it.old.clone(), new: it.new.clone(), change }
+            }
             SectionKind::Commit => {
                 let Some(details) = self.details.read(cx).details() else { return };
                 match &details.new_files {
@@ -295,13 +348,16 @@ impl RepositorySession {
     fn show_selection(&mut self, selection: &Selection, cx: &mut Context<Self>) {
         self.close_diff(cx);
         self.update_search_status(cx);
+        if self.takes_selection(selection, cx) {
+            return;
+        }
         let hash = match selection {
             Selection::Local => {
-                return self.view.update(cx, |it, cx| it.show_side(SideTab::Changes, cx));
+                return self.view.update(cx, |it, cx| it.show_side(Side::Changes, cx));
             }
             Selection::Commit(hash) => hash.clone(),
         };
-        self.view.update(cx, |it, cx| it.show_side(SideTab::Commit, cx));
+        self.view.update(cx, |it, cx| it.show_side(Side::Commit, cx));
         let repository = self.repository.clone();
         let details = cx.background_spawn(async move { repository.commit_details(&hash) });
         // The last one stays on screen until this one arrives.
@@ -472,12 +528,18 @@ impl RepositorySession {
     }
 
     fn show_news(&mut self, look: usize, news: News, cx: &mut Context<Self>) {
+        self.refresh_comparison(news.status.is_some(), news.references.is_some(), cx);
         if let Some(status) = news.status.filter(|_| look > self.shown_status) {
             self.shown_status = look;
-            if status != *self.view.read(cx).status() {
+            let shown = self.view.read(cx).status();
+            if status != *shown {
+                if status.operation != shown.operation {
+                    self.conflicts.update(cx, |it, _| it.forget_notes());
+                }
                 self.view.update(cx, |view, cx| view.set_status(status, cx));
             }
             self.refresh_diff(cx);
+            self.refresh_conflicts(cx);
         }
         let list = self.view.read(cx).references().clone();
         if let Some((state, references)) = news.references.filter(|_| look > self.shown_references)
@@ -503,7 +565,7 @@ impl RepositorySession {
             files.iter().find(|it| it.path == change.path).cloned()
         };
         let source = match self.diff.read(cx).source() {
-            None | Some(DiffSource::Commit { .. }) => return,
+            None | Some(DiffSource::Commit { .. } | DiffSource::Between { .. }) => return,
             Some(DiffSource::Staged(change)) => {
                 find(&status.staged, change).map(DiffSource::Staged)
             }

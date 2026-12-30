@@ -1,11 +1,16 @@
 //! Git, always through the `git` program installed on the system, so that the user's credentials
 //! and configuration apply.
 
+mod compare;
+mod conflicts;
 mod diff;
 mod error;
+mod flow;
 mod graph;
 mod hunks;
+mod joining;
 mod log;
+mod merge;
 mod message;
 mod model;
 mod operation;
@@ -22,12 +27,19 @@ mod version;
 mod watch;
 mod words;
 
+pub use compare::Comparison;
+pub(crate) use conflicts::Stage;
+pub use conflicts::{ConflictFile, ConflictKind, SideNames, Versions};
 pub use diff::{DiffSource, FileDiff, OnlyChange};
 pub use error::GitError;
+pub(crate) use flow::ReceiverState;
+pub use flow::{FinishPlan, Flow, FlowKind, FlowOrigin, Receiver};
 pub use graph::{Edge, Graph, GraphRow};
 pub use hunks::{Block, LineAction, Lines, blocks};
+pub use joining::MergePreview;
 pub use log::{HistoryPage, HistoryReader};
-pub use message::{Message, Person};
+pub use merge::{Merge, MergeSide, Pick, Picked, Region, RegionKind};
+pub use message::{Message, Person, Trailers};
 pub use model::*;
 pub use operation::{Operation, OperationKind};
 pub use refs::{LocalBranch, References, RemoteBranch, Tag};
@@ -35,7 +47,7 @@ pub use repository::Repository;
 pub use search::{Canceller, NotADate, SearchQuery, filters};
 pub use show::CommitDetails;
 pub use stash::Stash;
-pub use template::{Conventional, TYPES, with_breaking, with_type};
+pub use template::{Conventional, TYPES, split_type, with_breaking, with_type, without_type};
 pub use version::{GitVersion, MIN_SUPPORTED};
 pub use watch::{Changed, Watcher};
 pub use words::{ChangedWords, changed_words};

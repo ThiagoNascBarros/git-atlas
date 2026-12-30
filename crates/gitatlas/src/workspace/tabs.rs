@@ -126,12 +126,19 @@ impl Workspace {
         let view = session.read(cx).view().clone();
         cx.subscribe_in(&view, window, Self::on_repository).detach();
         self.read_templates(&view, repository.root(), cx);
-        cx.subscribe(&session, |this, session, event, cx| match event {
+        cx.subscribe_in(&session, window, |this, session, event, window, cx| match event {
             SessionEvent::Problem(problem) => this.report(problem.clone(), cx),
             SessionEvent::Done { text, entry } => {
                 let (text, entry, session) = (text.clone(), *entry, session.downgrade());
                 this.notices.push(Notice::Done { text, entry, session });
                 cx.notify();
+            }
+            SessionEvent::Told(text) => {
+                this.notices.push(Notice::Told(text.clone()));
+                cx.notify();
+            }
+            SessionEvent::InTheWay { trip, files } => {
+                Self::ask_carry(session, trip.clone(), files.clone(), window, cx);
             }
         })
         .detach();
@@ -174,6 +181,13 @@ impl Workspace {
             active => active,
         };
         self.show(active, window, cx);
+    }
+
+    /// Leaves everything, as when the window goes away.
+    pub fn close_all(&mut self, cx: &mut Context<Self>) {
+        self.tabs.clear();
+        self.active = None;
+        cx.notify();
     }
 
     /// Goes around the tabs.

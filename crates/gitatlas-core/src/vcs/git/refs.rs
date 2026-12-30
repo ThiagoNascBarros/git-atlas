@@ -1,6 +1,6 @@
 //! Branches, remote branches and tags, each with the commit it points to.
 
-use super::{GitError, Repository, Stash};
+use super::{Flow, GitError, Repository, Stash};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct References {
@@ -13,6 +13,8 @@ pub struct References {
     pub head: Option<String>,
     /// What was put away, starting with the newest.
     pub stashes: Vec<Stash>,
+    /// The names that Git Flow uses here.
+    pub flow: Flow,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -55,6 +57,31 @@ impl References {
     pub fn current(&self) -> Option<&LocalBranch> {
         self.local.iter().find(|branch| branch.is_current)
     }
+
+    /// Here or on a server.
+    pub fn has_branch(&self, name: &str) -> bool {
+        self.local.iter().any(|it| it.name == name) || self.on_server(name).is_some()
+    }
+
+    /// The branch with this name on a server, as in `origin/main`.
+    pub fn on_server(&self, name: &str) -> Option<String> {
+        let mut there = self.remote.iter().filter(|it| it.name == name);
+        let main = self.main_remote();
+        let first = there.clone().find(|it| Some(it.remote.as_str()) == main);
+        first.or_else(|| there.next()).map(RemoteBranch::full_name)
+    }
+
+    /// The server that people mean when they do not say which one.
+    pub fn main_remote(&self) -> Option<&str> {
+        let upstream = self.current().and_then(|branch| branch.upstream.as_deref());
+        let is_followed = |remote: &&String| {
+            let rest = upstream.and_then(|name| name.strip_prefix(remote.as_str()));
+            rest.is_some_and(|rest| rest.starts_with('/'))
+        };
+        let followed = self.remotes.iter().filter(is_followed).max_by_key(|it| it.len());
+        let origin = || self.remotes.iter().find(|remote| *remote == "origin");
+        followed.or_else(origin).or(self.remotes.first()).map(String::as_str)
+    }
 }
 
 const FORMAT: &str = "--format=%(HEAD)%00%(refname)%00%(symref)%00%(objectname)%00%(*objectname)\
@@ -73,6 +100,7 @@ impl Repository {
         references.remotes = remotes.lines().map(str::to_owned).collect();
         references.head = self.head()?;
         references.stashes = self.stashes()?;
+        references.flow = self.flow(&references)?;
         Ok(references)
     }
 
@@ -86,8 +114,17 @@ impl Repository {
         }
     }
 
-    /// Changes whenever a branch, a tag, a stash or what is checked out does. Cheaper than reading them,
-    /// because it does not compare each branch with its server.
+    /// How many commits would have no branch or tag without this one.
+    pub fn only_in_branch(&self, name: &str) -> Result<usize, GitError> {
+        let (branch, exclude) = (format!("refs/heads/{name}"), format!("--exclude={name}"));
+        let arguments = ["rev-list", "--count", &branch, "--not", &exclude, "--branches"];
+        let count = self.run(arguments.into_iter().chain(["--remotes", "--tags"]))?;
+        let count = String::from_utf8_lossy(&count).trim().to_owned();
+        count.parse().map_err(|_| GitError::Unexpected(count))
+    }
+
+    /// Changes whenever a branch, a tag, a stash, what is checked out or a name of Git Flow does.
+    /// Cheaper than reading them, because it does not compare each branch with its server.
     pub fn references_state(&self) -> Result<String, GitError> {
         let format = "--format=%(HEAD)%(objectname)%(refname)%(upstream)";
         let kinds = ["refs/heads", "refs/remotes", "refs/tags"];
@@ -95,7 +132,8 @@ impl Repository {
         let head = self.head()?.unwrap_or_default();
         let stashes = self.run(["stash", "list", "--format=%H%gs"])?;
         let text = |output: &[u8]| String::from_utf8_lossy(output).into_owned();
-        Ok(format!("{head}\n{}\n{}", text(&output), text(&stashes)))
+        let flow = self.flow_config()?;
+        Ok(format!("{head}\n{}\n{}\n{flow}", text(&output), text(&stashes)))
     }
 }
 
@@ -175,6 +213,27 @@ mod tests {
         // The tag with a message points to the same commit.
         assert_eq!(references.tags[0].hash, references.tags[1].hash);
         assert_eq!(references.head.as_ref(), Some(&references.local[0].hash));
+    }
+
+    #[test]
+    fn suggests_the_server_of_the_branch_or_origin() {
+        let branch = |upstream: &str| LocalBranch {
+            is_current: true,
+            upstream: Some(upstream.into()),
+            ..LocalBranch::default()
+        };
+        let remotes = |names: &[&str]| names.iter().map(|it| it.to_string()).collect();
+        let mut references = References {
+            remotes: remotes(&["ana", "ana/casa", "origin"]),
+            ..References::default()
+        };
+        assert_eq!(references.main_remote(), Some("origin"));
+        references.local = vec![branch("ana/casa/x")];
+        assert_eq!(references.main_remote(), Some("ana/casa"));
+        references.local = vec![branch("anais/x")];
+        references.remotes = remotes(&["ana"]);
+        assert_eq!(references.main_remote(), Some("ana"));
+        assert_eq!(References::default().main_remote(), None);
     }
 
     #[test]

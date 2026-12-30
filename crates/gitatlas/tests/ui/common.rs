@@ -39,6 +39,17 @@ pub struct Ui {
     dir: tempfile::TempDir,
 }
 
+/// What still runs in the window would go on watching its repositories until all the tests end, and
+/// the system only lets a program watch so many.
+impl Drop for Ui {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.workspace.clone().update(&mut self.cx, |workspace, cx| workspace.close_all(cx));
+            self.cx.run_until_parked();
+        }
+    }
+}
+
 #[allow(dead_code, reason = "helpers for the tests to come")]
 impl Ui {
     pub fn new() -> Self {
@@ -61,8 +72,8 @@ impl Ui {
     /// Closes the window and opens another, as if the app had been closed and opened again.
     pub fn reopen(mut self) -> Self {
         self.settle();
-        let Self { cx, dir, .. } = self;
-        drop(cx);
+        let dir = std::mem::replace(&mut self.dir, tempfile::tempdir().unwrap());
+        drop(self);
         Self::open(dir, Git::default(), WIDTH)
     }
 
@@ -186,6 +197,12 @@ impl Ui {
 
     /// Presses, moves and lets go, like someone dragging the edge of a panel.
     pub fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
+        self.take(from, to);
+        self.let_go(to);
+    }
+
+    /// Presses and moves, and does not let go.
+    pub fn take(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
         let button = MouseButton::Left;
         self.with(|window, cx| {
             window.pointer_move(from, None, cx);
@@ -201,7 +218,11 @@ impl Ui {
                 window.render_frame(cx);
             });
         }
+    }
+
+    pub fn let_go(&mut self, to: Point<Pixels>) {
         self.with(|window, cx| {
+            let button = MouseButton::Left;
             let up = MouseUpEvent { button, position: to, click_count: 1, ..Default::default() };
             window.dispatch_event(PlatformInput::MouseUp(up), cx);
         });

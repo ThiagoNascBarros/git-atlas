@@ -21,12 +21,21 @@ pub enum DiffSource {
     },
     Unstaged(Change),
     Staged(Change),
+    /// From one commit to another or, without it, to the files as they are now.
+    Between {
+        old: String,
+        new: Option<String>,
+        change: Change,
+    },
 }
 
 impl DiffSource {
     pub fn change(&self) -> &Change {
         match self {
-            Self::Commit { change, .. } | Self::Unstaged(change) | Self::Staged(change) => change,
+            Self::Commit { change, .. }
+            | Self::Between { change, .. }
+            | Self::Unstaged(change)
+            | Self::Staged(change) => change,
         }
     }
 }
@@ -141,12 +150,14 @@ impl Repository {
         match source {
             DiffSource::Commit { .. } => add(&["show", "--format=", "--diff-merges=first-parent"]),
             DiffSource::Staged(_) => add(&["diff", "--cached"]),
-            DiffSource::Unstaged(_) if is_untracked => add(&["diff", "--no-index"]),
+            DiffSource::Unstaged(_) | DiffSource::Between { .. } if is_untracked => {
+                add(&["diff", "--no-index"]);
+            }
             // Without `HEAD`, a conflict gives a patch of three versions.
             DiffSource::Unstaged(change) if change.kind == ChangeKind::Conflicted => {
                 add(&["diff", "HEAD"]);
             }
-            DiffSource::Unstaged(_) => add(&["diff"]),
+            DiffSource::Unstaged(_) | DiffSource::Between { .. } => add(&["diff"]),
         }
         add(&[
             "--no-ext-diff",
@@ -163,6 +174,12 @@ impl Repository {
         }
         if let DiffSource::Commit { hash, .. } = source {
             add(&["--end-of-options", hash]);
+        }
+        if let DiffSource::Between { old, new, .. } = source
+            && !is_untracked
+        {
+            add(&["--end-of-options", old]);
+            add(&new.as_deref().into_iter().collect::<Vec<_>>());
         }
         add(&["--"]);
         if is_untracked {
@@ -203,6 +220,10 @@ impl Repository {
                 (object("HEAD", old_path), Side::File)
             }
             DiffSource::Unstaged(_) => (object("", old_path), Side::File),
+            DiffSource::Between { old, new, .. } => {
+                let new = new.as_ref().map_or(Side::File, |new| object(new, &change.path));
+                (object(old, old_path), new)
+            }
         };
         Ok(match change.kind {
             ChangeKind::Added | ChangeKind::Untracked => (Side::None, new),
