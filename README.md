@@ -19,7 +19,8 @@
 ---
 
 > **GitAtlas is just starting** and is not ready for daily use. Today it shows the history, makes commits with
-> staging by line, stash and undo, and works with branches, merges, tags and Git Flow. Remotes come next.
+> staging by line, stash and undo, works with branches, merges, tags and Git Flow, and clones, fetches, pulls and
+> pushes. Interactive rebase comes next.
 
 GitAtlas will show a repository's history as a graph, stage line by line, resolve conflicts, rebase
 and work with pull requests, with undo for everything local. It uses the Git installed on your
@@ -34,13 +35,13 @@ This is all you need to use GitAtlas. There is nothing to compile and no account
 
 It runs on **Ubuntu 24.04 or newer**, on 64-bit Intel or AMD computers.
 
-1. [**Download GitAtlas 0.4.0**](https://github.com/ThiagoNascBarros/git-atlas/releases/download/v0.4.0/gitatlas_0.4.0_amd64.deb) (19 MB). The file goes to your
+1. [**Download GitAtlas 0.5.0**](https://github.com/ThiagoNascBarros/git-atlas/releases/download/v0.5.0/gitatlas_0.5.0_amd64.deb) (19 MB). The file goes to your
    Downloads folder.
 2. Open the terminal with <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd>, paste this line and press <kbd>Enter</kbd>. It
    asks for your computer's password:
 
    ```bash
-   sudo apt install ~/Downloads/gitatlas_0.4.0_amd64.deb
+   sudo apt install ~/Downloads/gitatlas_0.5.0_amd64.deb
    ```
 
 3. Open **GitAtlas** from your applications menu and choose a folder that has a Git repository.
@@ -68,7 +69,7 @@ It runs on **Ubuntu 24.04 or newer**, on 64-bit Intel or AMD computers.
 | 0.2 History | Graph, details, diffs, search | [Released](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.2.0) |
 | 0.3 Changes | Staging, commits, stash, undo | [Released](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.3.0) |
 | 0.4 Branches | Create, merge, drag and drop, tags, Git Flow | [Released](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.4.0) |
-| 0.5 Remotes | Clone, fetch, pull, push | Planned |
+| 0.5 Remotes | Clone, fetch, pull, push | [Released](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.5.0) |
 | 0.6 Conflicts and rebase | Three-way editor, interactive rebase | Planned |
 | 0.7 Investigation | Blame, file history, worktrees | Planned |
 | 0.8 Integrations | GitHub, pull requests, GitLab | Planned |
