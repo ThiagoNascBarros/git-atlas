@@ -10,6 +10,7 @@ mod commits;
 mod common;
 mod compare;
 mod conflicts;
+mod create;
 mod credentials;
 mod details;
 mod diff;

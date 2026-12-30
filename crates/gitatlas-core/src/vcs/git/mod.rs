@@ -1,9 +1,11 @@
 //! Git, always through the `git` program installed on the system, so that the user's credentials
 //! and configuration apply.
 
+mod address;
 mod askpass;
 mod compare;
 mod conflicts;
+mod create;
 mod credentials;
 mod diff;
 mod error;
@@ -32,10 +34,12 @@ mod version;
 mod watch;
 mod words;
 
+pub use address::{check_address, name_in};
 pub use askpass::{Askpass, Question, Reply, Request, SOCKET, ask};
 pub use compare::Comparison;
 pub(crate) use conflicts::Stage;
 pub use conflicts::{ConflictFile, ConflictKind, SideNames, Versions};
+pub use create::{Ignore, License, NewRepository};
 pub use credentials::Keeper;
 pub use diff::{DiffSource, FileDiff, OnlyChange};
 pub use error::GitError;
