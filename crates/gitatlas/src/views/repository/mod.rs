@@ -1,6 +1,7 @@
 //! A repository: what can be done, its references, its history and its changes.
 
 pub mod commit_box;
+pub mod comparison;
 pub mod conflicts;
 pub mod details;
 pub mod diff;
@@ -35,6 +36,7 @@ use gpui_kit::{
 pub use self::side::Side;
 use self::{
     commit_box::{CommitBox, CommitEvent},
+    comparison::ComparisonView,
     conflicts::ConflictsView,
     details::DetailsView,
     diff::DiffView,
@@ -100,6 +102,10 @@ pub enum RepositoryEvent {
         from: Option<String>,
         switch: bool,
     },
+    /// Go back to what is selected in the history.
+    CloseComparison,
+    /// Go back to the comparison, from one of its commits.
+    BackToComparison,
     /// Show the files that Git could not join.
     Resolve,
     /// Go back from them to the history.
@@ -123,6 +129,7 @@ pub struct RepositoryView {
     files: Entity<FilesView>,
     commit_box: Entity<CommitBox>,
     details: Entity<DetailsView>,
+    comparison: Entity<ComparisonView>,
     /// There is only a panel for it while a file is open.
     diff: Entity<DiffView>,
     shows_diff: bool,
@@ -203,6 +210,7 @@ impl RepositoryView {
             files,
             commit_box,
             details: cx.new(|cx| DetailsView::new(as_tree, cx)),
+            comparison: cx.new(|cx| ComparisonView::new(as_tree, cx)),
             diff,
             shows_diff: false,
             branch_form: None,
@@ -259,6 +267,10 @@ impl RepositoryView {
 
     pub fn details(&self) -> &Entity<DetailsView> {
         &self.details
+    }
+
+    pub fn comparison(&self) -> &Entity<ComparisonView> {
+        &self.comparison
     }
 
     pub fn search(&self) -> &Entity<SearchView> {
@@ -356,7 +368,8 @@ impl RepositoryView {
             let as_tree = layout.files_as_tree;
             if as_tree != self.layout.files_as_tree {
                 let of_commit = self.details.read(cx).files().clone();
-                for files in [&self.files, &of_commit] {
+                let compared = self.comparison.read(cx).files().clone();
+                for files in [&self.files, &of_commit, &compared] {
                     files.update(cx, |files, cx| files.set_as_tree(as_tree, cx));
                 }
             }
