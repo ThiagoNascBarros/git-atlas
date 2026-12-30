@@ -79,6 +79,8 @@ impl Name {
     }
 }
 
+const TAGS: &str = "refs/tags/";
+
 /// Maps as lists of pairs: a key of JSON can only be a text.
 mod pairs {
     use std::collections::BTreeMap;
@@ -228,11 +230,20 @@ impl State {
     }
 
     /// The same for two states that are the same, without the files. What the configuration says of a
-    /// branch is not here: it only matters to who changes it, and the delta tells.
+    /// branch is not here, and neither are the tags, that come along with any fetch: they only matter
+    /// to who changes them, and the delta tells.
     pub fn digest(&self) -> String {
-        let all = (&self.head, &self.references, &self.index, &self.stashes, &self.operation);
+        let is_branch = |(name, _): &(&String, &String)| !name.starts_with(TAGS);
+        let branches: BTreeMap<_, _> = self.references.iter().filter(is_branch).collect();
+        let all = (&self.head, branches, &self.index, &self.stashes, &self.operation);
         let digest = Sha256::digest(format!("{all:?}"));
         digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// The tags that the delta changed are as it left them.
+    pub fn has_tags_of(&self, delta: &Delta, direction: Direction) -> bool {
+        let mut tags = delta.references.iter().filter(|(name, _)| name.starts_with(TAGS));
+        tags.all(|(name, pair)| self.references.get(name) == pair.along(direction).0.as_ref())
     }
 
     /// With `moves`, what changed in the index also changed in the work tree.

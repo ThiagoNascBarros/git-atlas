@@ -21,6 +21,7 @@ mod ignore;
 mod merge;
 mod references;
 mod refresh;
+mod remote;
 mod search;
 mod settings;
 mod stage;

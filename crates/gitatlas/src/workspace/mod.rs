@@ -6,6 +6,7 @@ mod flow;
 mod merge;
 mod notice;
 mod photos;
+mod push;
 mod saver;
 mod session;
 mod settings;
@@ -20,7 +21,7 @@ use gitatlas_core::{
     config::{AppDirs, Layout, RecentStore, Settings, Startup, ThemeChoice},
     vcs::{
         engine::Direction,
-        git::{Git, GitVersion},
+        git::{Git, GitVersion, PullMode},
     },
 };
 use gpui_kit::{
@@ -217,6 +218,13 @@ impl Workspace {
             RepositoryEvent::EditIgnore => self.edit_ignore(window, cx),
             RepositoryEvent::Templates => self.show_templates(window, cx),
             RepositoryEvent::Journal => self.show_journal(window, cx),
+            RepositoryEvent::PullMode(mode) => self.set_pull(mode, cx),
+            // For the session of the repository.
+            RepositoryEvent::Fetch
+            | RepositoryEvent::Pull
+            | RepositoryEvent::PullAll
+            | RepositoryEvent::Push
+            | RepositoryEvent::Cancel => {}
             RepositoryEvent::Theme(choice) => self.set_theme(choice, window, cx),
             RepositoryEvent::Ask(request) => self.on_request(request, window, cx),
             RepositoryEvent::CreateBranch { name, from, switch } => {
@@ -259,6 +267,8 @@ impl Workspace {
             if is_first.replace(false) {
                 form.update(cx, |form, cx| form.focus(window, cx));
             }
+            // Enter is for the form. Without motion, the dialog would leave before the form tells.
+            let dialog = dialog.on_ok(|_, _, _| false);
             dialog.w(ui_px(440., cx)).title("Guardar alterações para depois").child(form.clone())
         });
     }
@@ -325,6 +335,17 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    fn set_pull(&mut self, mode: PullMode, cx: &mut Context<Self>) {
+        self.settings.pull = Some(mode);
+        for tab in &self.tabs {
+            if let Content::Ready(session) = &tab.content {
+                let view = session.read(cx).view().clone();
+                view.update(cx, |view, cx| view.set_pull(Some(mode), cx));
+            }
+        }
+        self.save_settings(cx);
     }
 
     fn set_theme(&mut self, choice: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {

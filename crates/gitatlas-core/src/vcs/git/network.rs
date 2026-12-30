@@ -1,0 +1,303 @@
+//! What talks to a server: it tells its progress, can be cancelled and does not wait forever.
+
+use std::{
+    io::{self, Read as _},
+    path::Path,
+    process::{Command, Stdio},
+    sync::{Arc, Mutex, PoisonError, mpsc},
+    thread,
+    time::Duration,
+};
+
+use rustix::process::{Pid, Signal, kill_process_group};
+
+use super::{
+    GitError,
+    progress::{Lines, Progress},
+    spawn_error,
+};
+
+/// How long the programs have to clean up after being asked to stop.
+const GRACE: Duration = Duration::from_secs(3);
+/// How long Git may say nothing. The hooks that check what is sent may take minutes.
+const SILENCE: Duration = Duration::from_secs(10 * 60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reason {
+    Cancelled,
+    Silent,
+}
+
+/// Stops the operation it was given to.
+#[derive(Debug, Clone, Default)]
+pub struct Cancel(Arc<Mutex<Running>>);
+
+#[derive(Debug, Default)]
+struct Running {
+    stopped: Option<Reason>,
+    /// The group with Git and what it started.
+    group: Option<Pid>,
+}
+
+impl Cancel {
+    fn with<R>(&self, act: impl FnOnce(&mut Running) -> R) -> R {
+        act(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Does nothing to an operation that ended.
+    pub fn cancel(&self) {
+        self.stop(Reason::Cancelled);
+    }
+
+    fn stop(&self, reason: Reason) {
+        let group = self.with(|running| {
+            running.stopped.get_or_insert(reason);
+            running.group.inspect(|group| {
+                kill_process_group(*group, Signal::TERM).ok();
+            })
+        });
+        let Some(group) = group else { return };
+        let this = self.clone();
+        thread::spawn(move || {
+            thread::sleep(GRACE);
+            this.with(|running| {
+                if running.group == Some(group) {
+                    kill_process_group(group, Signal::KILL).ok();
+                }
+            });
+        });
+    }
+}
+
+/// How an operation talks to who asked for it.
+pub struct Network {
+    pub cancel: Cancel,
+    pub on_progress: Box<dyn Fn(Progress) + Send + Sync>,
+    silence: Duration,
+}
+
+impl Network {
+    pub fn new(cancel: Cancel, on_progress: impl Fn(Progress) + Send + Sync + 'static) -> Self {
+        Self { cancel, on_progress: Box::new(on_progress), silence: SILENCE }
+    }
+
+    /// Progress goes nowhere.
+    pub fn silent() -> Self {
+        Self::new(Cancel::default(), |_| {})
+    }
+
+    /// Runs Git in a session of its own: nothing it starts can ask in the terminal the app came from.
+    pub(crate) fn run(&self, git: &Command) -> Result<(), GitError> {
+        let mut detached = Command::new("setsid");
+        detached.arg("--wait").arg(git.get_program());
+        // A server that goes silent does not hold the operation forever.
+        detached.args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60"]);
+        detached.args(git.get_args());
+        for (name, value) in git.get_envs() {
+            match value {
+                Some(value) => detached.env(name, value),
+                None => detached.env_remove(name),
+            };
+        }
+        // The progress and the reasons for a failure are recognized by their text.
+        detached.env("LC_ALL", "C.UTF-8").env_remove("LANGUAGE").stdin(Stdio::null());
+        detached.current_dir(git.get_current_dir().unwrap_or(Path::new("/")));
+        let (mut reader, writer) = io::pipe()?;
+        detached.stdout(writer.try_clone()?).stderr(writer);
+        let mut child = self.cancel.with(|running| {
+            if running.stopped.is_some() {
+                return Err(GitError::Cancelled);
+            }
+            let child = detached.spawn().map_err(spawn_error)?;
+            running.group = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
+            Ok(child)
+        })?;
+        // It holds the writing side, and the reading only ends when nobody does.
+        drop(detached);
+
+        let mut said = Vec::new();
+        thread::scope(|scope| {
+            let (alive, heard) = mpsc::channel();
+            scope.spawn(move || {
+                loop {
+                    match heard.recv_timeout(self.silence) {
+                        Ok(()) => {}
+                        Err(mpsc::RecvTimeoutError::Timeout) => self.cancel.stop(Reason::Silent),
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+            });
+            let mut lines = Lines::default();
+            let mut bytes = [0; 4096];
+            let mut keep = |line: String| match Progress::parse(&line) {
+                Some(progress) => (self.on_progress)(progress),
+                None => said.push(line),
+            };
+            while let Ok(count @ 1..) = reader.read(&mut bytes) {
+                alive.send(()).ok();
+                lines.push(bytes.get(..count).unwrap_or_default()).into_iter().for_each(&mut keep);
+            }
+            lines.finish().into_iter().for_each(&mut keep);
+        });
+        let status = child.wait();
+        let stopped = self.cancel.with(|running| {
+            running.group = None;
+            running.stopped
+        });
+        match (status?.success(), stopped) {
+            (true, _) => Ok(()),
+            (false, Some(Reason::Cancelled)) => Err(GitError::Cancelled),
+            (false, Some(Reason::Silent)) => Err(GitError::TimedOut),
+            (false, None) => Err(explain(&said)),
+        }
+    }
+}
+
+/// The common reasons for a failure, or what Git said.
+fn explain(said: &[String]) -> GitError {
+    let text = said.join("\n");
+    let has = |part: &str| text.contains(part);
+    let any = |parts: &[&str]| parts.iter().any(|part| text.contains(part));
+    if has("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+        GitError::ServerChanged
+    } else if has("Host key verification failed") {
+        GitError::ServerUnknown
+    } else if has("(stale info)") {
+        GitError::LeaseBroken
+    } else if any(&["(fetch first)", "(non-fast-forward)"]) {
+        GitError::PushRejected
+    } else if has("[remote rejected]") {
+        GitError::PushRefused(answer(said))
+    } else if any(&[
+        "Authentication failed",
+        "could not read Username",
+        "could not read Password",
+        "Permission denied",
+        "The requested URL returned error: 403",
+    ]) {
+        GitError::AccessDenied
+    } else if any(&[
+        "Could not resolve host",
+        "Failed to connect",
+        "Couldn't connect to server",
+        "Connection refused",
+        "Connection timed out",
+        "Connection reset",
+        "Network is unreachable",
+        "No route to host",
+        "unable to connect to",
+    ]) {
+        GitError::Unreachable
+    } else if any(&["Operation too slow", "Operation timed out"]) {
+        GitError::TimedOut
+    } else if any(&[
+        "does not appear to be a git repository",
+        "Repository not found",
+        "' not found",
+        "does not exist",
+    ]) {
+        GitError::RepositoryMissing
+    } else {
+        GitError::Failed(answer(said))
+    }
+}
+
+/// Without what Git suggests to type, that is not for who is in a window, nor how the sending went.
+fn answer(said: &[String]) -> String {
+    let lines = said.iter().map(|line| line.trim_start_matches("remote: ").trim_end());
+    let is_useful = |line: &&str| {
+        let others = ["hint:", "To ", "Cloning into", "error: failed to push", "Delta compression"];
+        !others.iter().any(|it| line.starts_with(it))
+            && !(line.starts_with("Total ") && line.contains(" (delta "))
+            && !line.is_empty()
+    };
+    lines.filter(is_useful).collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::{super::testing::Sandbox, *};
+
+    fn code(text: &str) -> &'static str {
+        explain(&text.lines().map(str::to_owned).collect::<Vec<_>>()).code()
+    }
+
+    #[test]
+    fn failures_are_explained() {
+        for (said, expected) in [
+            ("fatal: Authentication failed for 'https://x/'", "access-denied"),
+            ("git@github.com: Permission denied (publickey).", "access-denied"),
+            ("fatal: unable to access 'https://x/': Could not resolve host: x", "unreachable"),
+            ("ssh: connect to host x port 22: Connection refused", "unreachable"),
+            (
+                "ERROR: Repository not found.\nfatal: Could not read from remote",
+                "repository-missing",
+            ),
+            ("fatal: '/x' does not appear to be a git repository", "repository-missing"),
+            ("Host key verification failed.", "server-unknown"),
+            (" ! [rejected] main -> main (fetch first)", "push-rejected"),
+            (" ! [rejected] main -> main (stale info)", "lease-broken"),
+            (" ! [remote rejected] main -> main (protected)", "push-refused"),
+            ("fatal: outra coisa", "git-failed"),
+        ] {
+            assert_eq!(code(said), expected, "{said}");
+        }
+        let said = [
+            "Delta compression using up to 4 threads",
+            "Total 2 (delta 0), reused 0 (delta 0), pack-reused 0",
+            "hint: tente",
+            "remote: A regra é esta.",
+            "fatal: outra coisa",
+        ];
+        let said: Vec<_> = said.iter().map(|it| (*it).to_owned()).collect();
+        assert_eq!(explain(&said).to_string(), "A regra é esta.\nfatal: outra coisa");
+    }
+
+    /// A server that never answers.
+    fn stuck() -> (Sandbox, Command) {
+        let sandbox = Sandbox::new();
+        sandbox.git(&["config", "protocol.ext.allow", "always"]);
+        let mut git = sandbox.repository.command();
+        git.args(["fetch", "ext::sleep 100"]);
+        (sandbox, git)
+    }
+
+    #[test]
+    fn a_server_that_says_nothing_is_left() {
+        let (_sandbox, git) = stuck();
+        let network = Network { silence: Duration::from_millis(300), ..Network::silent() };
+        let started = Instant::now();
+        assert_eq!(network.run(&git).unwrap_err().code(), "timed-out");
+        assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn it_can_be_cancelled_before_and_while_it_runs() {
+        let (_sandbox, git) = stuck();
+        let network = Network::silent();
+        let cancel = network.cancel.clone();
+        let running = thread::spawn(move || (network.run(&git), network.run(&git)));
+        thread::sleep(Duration::from_millis(300));
+        cancel.cancel();
+        let (first, second) = running.join().unwrap();
+        assert_eq!(first.unwrap_err().code(), "cancelled");
+        assert_eq!(second.unwrap_err().code(), "cancelled");
+    }
+
+    #[test]
+    fn tells_how_it_is_going() {
+        let sandbox = Sandbox::new();
+        sandbox.commit("a.txt", "um\n", "Um");
+        let server = sandbox.with_server();
+        let other = Sandbox::new();
+        let stages = Arc::new(Mutex::new(Vec::new()));
+        let seen = stages.clone();
+        let tell = move |progress: Progress| seen.lock().unwrap().push(progress.stage);
+        let mut git = other.repository.command();
+        git.args(["fetch", "--progress"]).arg(format!("file://{}", server.path().display()));
+        Network::new(Cancel::default(), tell).run(&git).unwrap();
+        assert!(stages.lock().unwrap().contains(&"Contando objetos"));
+    }
+}

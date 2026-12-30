@@ -112,6 +112,8 @@ impl Ui {
             .unwrap();
         let mut ui =
             Self { cx, window: window.into(), workspace: workspace.unwrap(), dirs, shots, dir };
+        // It goes by the clock of the computer: a click would land where a message was, on its way in.
+        ui.with(|_, cx| cx.set_reduce_motion(true));
         ui.settle();
         ui
     }
@@ -161,8 +163,24 @@ impl Ui {
         self.click_times(label, 1, modifiers);
     }
 
+    /// Where it is once it stops. Messages slide in by the clock of the computer, and a click would
+    /// land where the button was.
+    fn place_of(&mut self, label: &str) -> Point<Pixels> {
+        let mut last = self.bounds(label);
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(20));
+            self.with(|window, cx| window.render_frame(cx));
+            let now = self.bounds(label);
+            if now == last {
+                break;
+            }
+            last = now;
+        }
+        last.center()
+    }
+
     fn click_times(&mut self, label: &str, times: usize, modifiers: Modifiers) {
-        let position = self.bounds(label).center();
+        let position = self.place_of(label);
         self.with(|window, cx| {
             let button = MouseButton::Left;
             window.pointer_move(position, None, cx);
@@ -183,7 +201,7 @@ impl Ui {
     }
 
     pub fn right_click(&mut self, label: &str) {
-        let position = self.bounds(label).center();
+        let position = self.place_of(label);
         self.with(|window, cx| {
             let button = MouseButton::Right;
             window.pointer_move(position, None, cx);

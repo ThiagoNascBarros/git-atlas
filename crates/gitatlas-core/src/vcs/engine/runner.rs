@@ -16,6 +16,15 @@ pub struct Command {
     pub input: Option<String>,
 }
 
+impl From<&std::process::Command> for Command {
+    fn from(git: &std::process::Command) -> Self {
+        let line = git.get_args().fold("git".to_owned(), |line, argument| {
+            line + " " + &quoted(&argument.to_string_lossy())
+        });
+        Self { line, input: None }
+    }
+}
+
 /// Runs Git and remembers each command.
 pub struct Runner<'a> {
     repository: &'a Repository,
@@ -134,10 +143,7 @@ impl<'a> Runner<'a> {
         input: Option<&[u8]>,
     ) -> Result<Vec<u8>, GitError> {
         command.args(arguments);
-        let line = command.get_args().fold("git".to_owned(), |line, argument| {
-            line + " " + &quoted(&argument.to_string_lossy())
-        });
-        self.commands.push(Command { line, input: input.map(start_of) });
+        self.commands.push(Command { input: input.map(start_of), ..Command::from(&command) });
         let result = self.repository.finish(command, input.unwrap_or_default());
         result.map_err(|error| match error {
             // Such as `index.lock`. The name is the same in every language.

@@ -1,27 +1,43 @@
 //! What the window tells over everything else.
 
 use gpui_kit::{
-    SharedString, WeakEntity,
+    IntoElement as _, ParentElement as _, SharedString, Styled as _, WeakEntity,
     component::{
         Sizable as _,
         button::Button,
+        h_flex,
         notification::{Notification, NotificationType},
+        v_flex,
     },
 };
 
-use super::session::RepositorySession;
-use crate::views::widgets::toast;
+use super::{Workspace, session::RepositorySession};
+use crate::{
+    text::count,
+    theme::ui,
+    views::widgets::{toast, toast_text},
+};
 
 /// A message over the window.
 pub enum Notice {
     Problem(SharedString),
     /// Something that was done, and has no way back.
     Told(SharedString),
+    /// Something that was done and now waits for the user.
+    Attention(SharedString),
     /// Something that was done, with a button to take it back.
     Done {
         text: SharedString,
         entry: u64,
         session: WeakEntity<RepositorySession>,
+    },
+    /// The server did not take a branch, as it has commits that are not here.
+    Rejected {
+        branch: String,
+        remote: String,
+        commits: usize,
+        session: WeakEntity<RepositorySession>,
+        workspace: WeakEntity<Workspace>,
     },
 }
 
@@ -29,7 +45,8 @@ impl Notice {
     pub fn toast(self) -> Notification {
         match self {
             Self::Problem(text) => toast(NotificationType::Error, text).autohide(false),
-            Self::Told(text) => toast(NotificationType::Success, text).autohide(true),
+            Self::Told(text) => toast(NotificationType::Success, text),
+            Self::Attention(text) => toast(NotificationType::Warning, text).autohide(false),
             Self::Done { text, entry, session } => toast(NotificationType::Success, text)
                 .action(move |_, _, cx| {
                     let session = session.clone();
@@ -43,6 +60,57 @@ impl Notice {
                         }))
                 })
                 .autohide(true),
+            Self::Rejected { branch, remote, commits, session, workspace } => {
+                rejected(branch, remote, commits, session, workspace)
+            }
         }
     }
+}
+
+/// Two ways out: joining what the server has, or going over it.
+fn rejected(
+    branch: String,
+    remote: String,
+    commits: usize,
+    session: WeakEntity<RepositorySession>,
+    workspace: WeakEntity<Workspace>,
+) -> Notification {
+    let commits = count(commits, "commit", "commits");
+    let text = SharedString::from(format!("O {remote} tem {commits} que você ainda não tem."));
+    let warning = Notification::new().with_type(NotificationType::Warning).autohide(false);
+    warning.content(move |_, _, cx| {
+        let pull = {
+            let (session, branch) = (session.clone(), branch.clone());
+            cx.listener(move |notification: &mut Notification, _: &_, window, cx| {
+                let branch = branch.clone();
+                session.update(cx, |it, cx| it.pull_and_push(branch, cx)).ok();
+                notification.dismiss(window, cx);
+            })
+        };
+        let force = {
+            let (session, workspace) = (session.clone(), workspace.clone());
+            let (branch, remote) = (branch.clone(), remote.clone());
+            cx.listener(move |notification: &mut Notification, _: &_, window, cx| {
+                if let Some(session) = session.upgrade() {
+                    let branch = branch.clone();
+                    let ask = |this: &mut Workspace, cx: &mut gpui_kit::Context<Workspace>| {
+                        this.ask_force_push(session, branch, &remote, window, cx);
+                    };
+                    workspace.update(cx, ask).ok();
+                }
+                notification.dismiss(window, cx);
+            })
+        };
+        let button = |id, label| Button::new(id).small().label(label);
+        v_flex()
+            .gap(ui(8.))
+            .child(toast_text(text.clone()))
+            .child(
+                h_flex()
+                    .gap(ui(8.))
+                    .child(button("pull-and-push", "Puxar e enviar").on_click(pull))
+                    .child(button("ask-force", "Forçar envio").on_click(force)),
+            )
+            .into_any_element()
+    })
 }

@@ -51,6 +51,16 @@ pub fn ago(time: Timestamp, now: Timestamp) -> String {
     }
 }
 
+/// When something was last fetched.
+pub fn fetched(time: Timestamp, now: Timestamp) -> String {
+    let ago = ago(time, now);
+    match ago.as_str() {
+        "agora" | "ontem" => format!("Buscou {ago}"),
+        date if date.contains('/') => format!("Buscou em {date}"),
+        _ => format!("Buscou há {ago}"),
+    }
+}
+
 /// With `~` in place of the user's folder.
 pub fn short_path(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
@@ -116,6 +126,9 @@ mod tests {
         ] {
             assert_eq!(ago(at(time), now), expected, "{time}");
         }
+        assert_eq!(fetched(at("2026-12-28T08:56"), now), "Buscou há 4 min");
+        assert_eq!(fetched(at("2026-12-27T08:56"), now), "Buscou ontem");
+        assert_eq!(fetched(at("2026-01-02T08:56"), now), "Buscou em 02/01/26");
     }
 
     #[test]

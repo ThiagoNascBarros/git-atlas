@@ -52,6 +52,8 @@ impl Workspace {
             Request::Switch(place) => {
                 session.update(cx, |it, cx| it.travel(Trip::Switch(place), Carry::IfItFits, cx));
             }
+            Request::Pull(branch) => session.update(cx, |it, cx| it.pull(branch, cx)),
+            Request::Push(branch) => session.update(cx, |it, cx| it.push(branch, cx)),
             Request::CreateBranch(from) => {
                 let view = session.read(cx).view().clone();
                 view.update(cx, |view, cx| view.ask_branch(from, window, cx));

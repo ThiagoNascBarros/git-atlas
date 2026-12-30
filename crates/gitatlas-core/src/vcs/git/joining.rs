@@ -32,18 +32,6 @@ impl MergePreview {
 }
 
 impl Repository {
-    /// How many commits only `one` has, and how many only `other` has.
-    pub(crate) fn apart(&self, one: &str, other: &str) -> Result<(usize, usize), GitError> {
-        let range = format!("{one}...{other}");
-        let output = self.run(["rev-list", "--left-right", "--count", &range, "--"])?;
-        let output = String::from_utf8_lossy(&output);
-        let mut counts = output.split_whitespace().map(str::parse);
-        match (counts.next(), counts.next()) {
-            (Some(Ok(one)), Some(Ok(other))) => Ok((one, other)),
-            _ => Err(GitError::Unexpected(output.into_owned())),
-        }
-    }
-
     /// Git only joins what came from the same place.
     pub(crate) fn check_related(&self, one: &str, other: &str) -> Result<(), GitError> {
         match self.run(["merge-base", one, other]) {

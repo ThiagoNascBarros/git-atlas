@@ -9,6 +9,7 @@ mod conflicts;
 mod flow;
 mod merge;
 mod operation;
+mod remote;
 mod tags;
 
 struct Bench {
