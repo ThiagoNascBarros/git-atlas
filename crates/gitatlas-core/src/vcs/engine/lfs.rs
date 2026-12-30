@@ -66,12 +66,8 @@ impl Engine {
     pub fn upload_large(&self, network: &Network) -> Result<String, GitError> {
         let repository = self.repository();
         let branch = repository.status()?.branch;
-        let following = match &branch {
-            Some(branch) => repository.following(branch)?.map(|it| it.remote),
-            None => None,
-        };
         let branch = branch.as_deref().unwrap_or("HEAD");
-        let remote = following.map_or_else(|| repository.main_remote(branch), Ok)?;
+        let remote = repository.destination(branch)?.remote;
         // Of every commit, and not only of the new ones: some may have been sent without it.
         let arguments = ["lfs", "push", "--all", &remote, branch];
         self.online(network, &format!("Enviar arquivos grandes para {remote}"), &arguments)?;

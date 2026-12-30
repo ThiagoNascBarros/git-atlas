@@ -62,6 +62,7 @@ impl Group {
     pub fn target(self, name: &str) -> Option<Target> {
         match self {
             Self::Submodules => Some(Target::Submodules),
+            Self::Remote => Some(Target::Server(name.to_owned())),
             _ => self.reference(name).map(Target::Group),
         }
     }

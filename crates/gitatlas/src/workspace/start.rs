@@ -6,7 +6,7 @@ use gitatlas_core::{
     config::{AppDirs, GraphFilter, RecentStore},
     vcs::git::{Git, GitError, GitVersion, Repository, Status},
 };
-use gpui_kit::{AppContext as _, Context, Entity, PathPromptOptions, SharedString, Window};
+use gpui_kit::{AppContext as _, Context, Entity, SharedString, Window};
 
 use super::{Workspace, tabs::Opened};
 use crate::views::start::{Situation, StartEvent, StartView};
@@ -55,6 +55,8 @@ impl Workspace {
     ) {
         match event.clone() {
             StartEvent::OpenFolder => self.choose_folder(window, cx),
+            StartEvent::Clone => self.ask_clone(window, cx),
+            StartEvent::Create => self.ask_create(window, cx),
             StartEvent::Settings => self.open_settings(window, cx),
             StartEvent::Open(path) => self.open(path, window, cx),
             StartEvent::SetPinned(path, pinned) => {
@@ -84,27 +86,10 @@ impl Workspace {
     }
 
     pub(super) fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Abrir repositório".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let paths = match paths.await {
-                Ok(Ok(paths)) => paths,
-                Ok(Err(error)) => {
-                    let problem = format!("Não foi possível escolher uma pasta: {error}");
-                    this.update(cx, |this, cx| this.report(problem, cx)).ok();
-                    return;
-                }
-                Err(_) => return,
-            };
-            if let Some(path) = paths.and_then(|paths| paths.into_iter().next()) {
-                this.update_in(cx, |this, window, cx| this.open(path, window, cx)).ok();
-            }
-        })
-        .detach();
+        let then = |this: &mut Self, path: &Path, window: &mut Window, cx: &mut Context<Self>| {
+            this.open(path.to_path_buf(), window, cx);
+        };
+        self.pick_folder("Abrir repositório", then, window, cx);
     }
 
     /// Opens the repository a folder is in.

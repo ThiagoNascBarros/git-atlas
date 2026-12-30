@@ -229,7 +229,7 @@ impl Repository {
         let ignored = match output.status.code() {
             // None of them is.
             Some(1) => Vec::new(),
-            _ => check(output)?,
+            _ => check(output, &command)?,
         };
         let ignored: HashSet<&[u8]> = ignored.split(|byte| *byte == 0).collect();
         let is_ignored = |path: &PathBuf| ignored.contains(path.as_os_str().as_bytes());

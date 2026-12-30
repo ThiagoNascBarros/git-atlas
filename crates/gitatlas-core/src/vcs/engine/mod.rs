@@ -4,15 +4,23 @@
 mod bisect;
 mod branches;
 mod commit;
+mod commits;
+mod conflicts;
 mod copies;
+mod flow;
 mod ignore;
 mod journal;
 mod lfs;
+mod merge;
+mod operation;
 mod remote;
+mod remotes;
 mod runner;
+mod settings;
 mod stash;
 mod state;
 mod submodules;
+mod tags;
 #[cfg(test)]
 mod tests;
 mod worktrees;
@@ -28,7 +36,7 @@ use jiff::Timestamp;
 
 use self::{
     copies::{Copies, remove_empty_folders},
-    journal::Journal,
+    journal::{Journal, close_to_others},
     state::State,
 };
 use super::git::{
@@ -38,14 +46,27 @@ use super::git::{
 pub use self::{
     branches::{Carry, Place},
     commit::NewCommit,
+    commits::{Reset, ResetPreview},
     ignore::{IGNORE_FILE, Ignore},
     journal::{Entry, EntryKind, Failure},
+    merge::{Joining, MergeWay},
     remote::{Pulled, Sent},
     runner::{Command, Runner},
     state::Direction,
     submodules::NewSubmodule,
     worktrees::NewWorktree,
 };
+
+/// What something does to the files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum How {
+    /// Only to the ones it says.
+    InPlace,
+    /// They go along with the index.
+    Moving,
+    /// The same, back to how it was before the operation that is halfway.
+    Cancelling,
+}
 
 /// Writes in a repository. Every method blocks.
 #[derive(Debug)]
@@ -61,7 +82,7 @@ pub struct Engine {
 impl Engine {
     /// Keeps the journal in this folder, which must be only of this repository.
     pub fn new(repository: Repository, folder: PathBuf) -> Self {
-        let journal = Mutex::new(Journal::new(folder.join("journal.jsonl")));
+        let journal = Mutex::new(Journal::new(&folder));
         Self { repository, folder, journal, can_write: OnceLock::new() }
     }
 
@@ -77,7 +98,7 @@ impl Engine {
         files: &[PathBuf],
         act: impl FnOnce(&mut Runner<'_>) -> Result<(), GitError>,
     ) -> Result<Entry, GitError> {
-        self.perform_with(label.into(), files, false, act)
+        self.perform_with(label.into(), files, How::InPlace, act)
     }
 
     /// The same, for what goes to another commit: what changes in the index also changes in the work
@@ -88,22 +109,29 @@ impl Engine {
         files: &[PathBuf],
         act: impl FnOnce(&mut Runner<'_>) -> Result<(), GitError>,
     ) -> Result<Entry, GitError> {
-        self.perform_with(label.into(), files, true, act)
+        self.perform_with(label.into(), files, How::Moving, act)
     }
 
     fn perform_with(
         &self,
         label: String,
         files: &[PathBuf],
-        moves: bool,
+        how: How,
         act: impl FnOnce(&mut Runner<'_>) -> Result<(), GitError>,
     ) -> Result<Entry, GitError> {
         self.alone(|journal, copies| {
             let before = State::read(&self.repository, files, copies)?;
             let mut runner = Runner::new(&self.repository);
             let result = act(&mut runner);
-            let after = State::read(&self.repository, files, copies)?;
-            let mut delta = before.delta(&after, moves);
+            let (result, after) = match State::read_after(&self.repository, files, copies) {
+                Ok(after) => (result, after),
+                // Without knowing what became of the files, all of them go back.
+                Err(error) => {
+                    let after = State::read(&self.repository, &[], copies)?;
+                    (result.and(Err(error)), after)
+                }
+            };
+            let mut delta = before.delta(&after, how != How::InPlace);
             delta.add_worktree(runner.worktree.take());
             delta.add_inner(runner.inner.take());
             let kind = EntryKind::Do;
@@ -113,7 +141,10 @@ impl Engine {
                 kind,
                 label,
                 commands: Vec::new(),
-                can_undo: before.operation == after.operation,
+                can_undo: before.operation == after.operation
+                    && (after.operation.is_none() || before.commit() == after.commit()),
+                since: None,
+                notice: runner.take_notice(),
                 error: None,
                 before: before.digest(),
                 after: after.digest(),
@@ -131,6 +162,17 @@ impl Engine {
                     )),
                 }
             });
+            if result.is_ok() {
+                let states = (before, &after);
+                let missing = self.follow_operation(journal, copies, states, how, &mut entry)?;
+                match missing {
+                    Some(index) if index.is_only_index() => {
+                        index.apply_index(Direction::Back, &mut runner)?;
+                    }
+                    Some(all) => all.apply(Direction::Back, &mut runner, copies)?,
+                    None => {}
+                }
+            }
             entry.commands = runner.into_commands();
             entry.error = result.as_ref().err().map(Failure::from);
             journal.add(entry.clone(), copies)?;
@@ -145,10 +187,25 @@ impl Engine {
         label: &str,
         arguments: &[impl AsRef<OsStr>],
     ) -> Result<(), GitError> {
-        let (command, result) = self.talk(network, arguments)?;
+        self.online_with(network, label, &[arguments], |results| results.into_iter().collect())
+    }
+
+    /// The same for several commands. A failure does not stop the others, and `join` makes one
+    /// result of all of them.
+    fn online_with(
+        &self,
+        network: &Network,
+        label: &str,
+        each: &[&[impl AsRef<OsStr>]],
+        join: impl FnOnce(Vec<Result<(), GitError>>) -> Result<(), GitError>,
+    ) -> Result<(), GitError> {
+        self.check_can_write()?;
+        let run = |arguments: &&[_]| self.talk(network, arguments);
+        let (commands, results): (Vec<_>, Vec<_>) = each.iter().map(run).unzip();
+        let result = join(results);
         self.alone(|journal, copies| {
             let label = label.to_owned();
-            let entry = Entry::without_way_back(journal.next_id(), label, command, &result);
+            let entry = Entry::without_way_back(journal.next_id(), label, commands, &result);
             Ok(journal.add(entry, copies)?)
         })?;
         result
@@ -159,15 +216,14 @@ impl Engine {
         &self,
         network: &Network,
         arguments: &[impl AsRef<OsStr>],
-    ) -> Result<(Command, Result<(), GitError>), GitError> {
-        self.check_can_write()?;
+    ) -> (Command, Result<(), GitError>) {
         let mut git = self.repository.command();
         git.args(arguments);
         if arguments.first().is_some_and(|it| it.as_ref() == "lfs") {
             // It finds its files with patterns.
             git.env("GIT_LITERAL_PATHSPECS", "0");
         }
-        Ok((Command::from(&git), network.run(&git)))
+        (Command::from(&git), network.run(&git))
     }
 
     /// What `undo` would take back.
@@ -199,7 +255,10 @@ impl Engine {
             };
             let Some(target) = next.cloned() else { return Ok(None) };
             if !target.can_undo {
-                return Err(GitError::CannotUndo(target.label));
+                return Err(match self.repository.operation()? {
+                    Some(_) => GitError::OperationLeft,
+                    None => GitError::CannotUndo(target.label),
+                });
             }
             let (from, to) = match direction {
                 Direction::Back => (&target.after, &target.before),
@@ -207,7 +266,7 @@ impl Engine {
             };
             let now = State::read(&self.repository, &[], copies)?;
             if now.digest() != *from
-                || !now.has_tags_of(&target.delta, direction)
+                || !now.has_others_of(&target.delta, direction)
                 || !target.delta.is_as_left(direction, &self.repository)?
             {
                 return Err(GitError::ChangedOutside(target.label));
@@ -227,8 +286,10 @@ impl Engine {
                     Direction::Forward => EntryKind::Redo(target.id),
                 },
                 label: target.label.clone(),
+                notice: runner.take_notice(),
                 commands: runner.into_commands(),
                 can_undo: false,
+                since: None,
                 error: result.as_ref().err().map(Failure::from),
                 before: from.clone(),
                 after: to.clone(),
@@ -267,6 +328,7 @@ impl Engine {
         let mut journal = self.journal.lock().unwrap_or_else(PoisonError::into_inner);
         self.check_can_write()?;
         fs::create_dir_all(&self.folder)?;
+        close_to_others(&self.folder, &fs::metadata(&self.folder)?);
         let lock = File::create(self.folder.join("lock"))?;
         // Some network folders have no locks. The one of this process still holds.
         lock.lock().ok();

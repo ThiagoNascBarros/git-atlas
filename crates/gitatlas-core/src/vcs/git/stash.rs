@@ -1,6 +1,6 @@
 //! Changes put away for later: `git stash`. What changes the list is in the engine.
 
-use std::path::PathBuf;
+use std::{ffi::OsStr, path::PathBuf};
 
 use jiff::Timestamp;
 
@@ -72,9 +72,9 @@ impl Repository {
     }
 
     /// What a command that answers with paths, with zeros at the end, says.
-    pub(crate) fn paths<'a>(
+    pub(crate) fn paths<S: AsRef<OsStr>>(
         &self,
-        arguments: impl IntoIterator<Item = &'a str>,
+        arguments: impl IntoIterator<Item = S>,
     ) -> Result<Vec<PathBuf>, GitError> {
         Ok(parse_paths(&self.run(arguments)?))
     }

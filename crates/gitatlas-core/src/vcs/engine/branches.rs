@@ -1,6 +1,9 @@
 //! Going to another branch, and making, renaming and deleting them.
 
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use super::{
     super::git::{Change, ChangeKind, GitError, Repository},
@@ -29,6 +32,23 @@ impl Place {
             Self::Commit(hash) => hash.get(..7).unwrap_or(hash).to_owned(),
         }
     }
+
+    /// With the server that it is on.
+    pub fn full_name(&self) -> String {
+        match self {
+            Self::Remote { remote, name } => format!("{remote}/{name}"),
+            _ => self.name(),
+        }
+    }
+
+    /// As Git knows it, without mistaking it for a tag of the same name.
+    pub fn reference(&self) -> String {
+        match self {
+            Self::Branch(name) => format!("refs/heads/{name}"),
+            Self::Remote { remote, name } => format!("refs/remotes/{remote}/{name}"),
+            Self::Commit(hash) => hash.clone(),
+        }
+    }
 }
 
 /// What to do with the changes that no commit has.
@@ -50,21 +70,28 @@ pub(super) struct Changes {
     new: Vec<PathBuf>,
     pub in_the_way: Vec<PathBuf>,
     /// Among those, the ones that Git does not know. It would write over them or stop halfway.
-    unknown_in_the_way: Vec<PathBuf>,
+    pub unknown_in_the_way: Vec<PathBuf>,
 }
 
 impl Changes {
     /// `target` is the commit to go to. It is relative to what is checked out.
     pub fn find(repository: &Repository, target: &str) -> Result<Self, GitError> {
-        Self::between(repository, &format!("HEAD..{target}"))
+        Self::between(repository, &["HEAD", target])
     }
 
     /// `target` is the commit to join: what matters is what it changed since the two went apart.
     pub fn incoming(repository: &Repository, target: &str) -> Result<Self, GitError> {
-        Self::between(repository, &format!("HEAD...{target}"))
+        if repository.head()?.is_none() {
+            // Everything comes.
+            let nothing = repository.run(["hash-object", "-t", "tree", "/dev/null"])?;
+            let nothing = String::from_utf8_lossy(&nothing).trim().to_owned();
+            return Self::between(repository, &[&nothing, target]);
+        }
+        Self::between(repository, &[&format!("HEAD...{target}")])
     }
 
-    fn between(repository: &Repository, range: &str) -> Result<Self, GitError> {
+    /// About what changes between two places, as `git diff` takes them.
+    pub fn between(repository: &Repository, places: &[&str]) -> Result<Self, GitError> {
         let status = repository.status()?;
         if status.operation.is_some() || !status.conflicts.is_empty() {
             return Err(GitError::OperationLeft);
@@ -77,20 +104,35 @@ impl Changes {
             status.changes.into_iter().partition(|change| change.kind == ChangeKind::Untracked);
         let known: BTreeSet<_> = paths(&status.staged).into_iter().chain(paths(&changed)).collect();
         let (mut differ, mut come) = (Vec::new(), Vec::new());
-        if repository.head()?.is_some() {
+        if !places.contains(&"HEAD") || repository.head()?.is_some() {
             let compare = |filter| {
                 let (names, renames) = ("--name-only", "--no-renames");
-                repository.paths(["diff", names, renames, "-z", filter, range, "--"])
+                let options = ["diff", names, renames, "-z", filter];
+                repository.paths(options.iter().chain(places).chain(&["--"]))
             };
             differ = compare("--diff-filter=MDT")?;
             come = compare("--diff-filter=A")?;
         }
-        let is_there = |file: &PathBuf| repository.root().join(file).symlink_metadata().is_ok();
         // Also the ones that Git ignores: it would write over them without a word.
-        let unknown_in_the_way: Vec<_> =
-            come.iter().filter(|it| !known.contains(*it) && is_there(it)).cloned().collect();
-        let mut in_the_way: Vec<_> =
-            differ.into_iter().chain(come).filter(|it| known.contains(it)).collect();
+        let mut unknown_in_the_way = BTreeSet::new();
+        for file in &come {
+            unknown_in_the_way.extend(in_the_place_of(repository, file)?);
+        }
+        if !unknown_in_the_way.is_empty() {
+            // Both sides may have made the same file. Then it is not lost, and Git joins the two.
+            let clean: BTreeSet<_> = repository.paths(["ls-files", "-z"])?.into_iter().collect();
+            unknown_in_the_way.retain(|it| !clean.contains(it) && !known.contains(it));
+        }
+        let unknown_in_the_way: Vec<_> = unknown_in_the_way.into_iter().collect();
+        // One of the two may be a folder where the other has a file.
+        let (differ, come) = (BTreeSet::from_iter(differ), BTreeSet::from_iter(come));
+        let is_in_the_way = |it: &&PathBuf| {
+            let inside = come.range::<PathBuf, _>(*it..).next();
+            differ.contains(*it)
+                || it.ancestors().any(|folder| come.contains(folder))
+                || inside.is_some_and(|new| new.starts_with(it))
+        };
+        let mut in_the_way: Vec<_> = known.iter().filter(is_in_the_way).cloned().collect();
         in_the_way.extend(unknown_in_the_way.iter().cloned());
         let known = known.into_iter().collect();
         Ok(Self { known, new: paths(&new), in_the_way, unknown_in_the_way })
@@ -138,6 +180,7 @@ impl Engine {
                 let arguments = ["-b", name, "--no-track", from].map(str::to_owned);
                 self.travel(label, from, carry, &arguments)
             }
+            (None, false) if self.repository().head()?.is_none() => Err(GitError::NoCommits),
             (from, false) => self.perform(label, &[], |runner| {
                 let from = from.unwrap_or("HEAD");
                 runner.run(["branch", "--no-track", name, from]).map(|_| ())
@@ -160,14 +203,6 @@ impl Engine {
         self.check_not_open(name)?;
         self.perform(format!("Excluir branch {name}"), &[], |runner| {
             runner.run(["branch", "-q", "-D", name]).map(|_| ())
-        })
-    }
-
-    /// There is no way back from this one: it is not on this computer.
-    pub fn delete_remote_branch(&self, remote: &str, name: &str) -> Result<Entry, GitError> {
-        self.perform(format!("Excluir {name} de {remote}"), &[], |runner| {
-            let branch = format!("refs/heads/{name}");
-            runner.run(["push", "-q", "--delete", remote, &branch]).map(|_| ())
         })
     }
 
@@ -262,6 +297,26 @@ pub(super) fn aside(
         };
     }
     runner.run(["stash", "drop", "-q"]).map(|_| ())
+}
+
+/// What there is where this file has to come: a file with the same name, one where it needs a folder,
+/// or the ones that Git does not know in a folder with its name.
+fn in_the_place_of(repository: &Repository, file: &Path) -> Result<Vec<PathBuf>, GitError> {
+    let about = |path: &Path| repository.root().join(path).symlink_metadata();
+    let folders = file.ancestors().skip(1).filter(|folder| !folder.as_os_str().is_empty());
+    for folder in folders {
+        if about(folder).is_ok_and(|it| !it.is_dir()) {
+            return Ok(vec![folder.to_path_buf()]);
+        }
+    }
+    match about(file) {
+        Ok(it) if it.is_dir() => {
+            let arguments = ["ls-files", "--others", "-z", "--"].map(Path::new);
+            repository.paths(arguments.into_iter().chain([file]))
+        }
+        Ok(_) => Ok(vec![file.to_path_buf()]),
+        Err(_) => Ok(Vec::new()),
+    }
 }
 
 pub(super) fn exists(repository: &Repository, name: &str) -> bool {

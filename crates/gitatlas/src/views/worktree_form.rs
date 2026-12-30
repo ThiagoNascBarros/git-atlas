@@ -222,7 +222,8 @@ impl WorktreeForm {
             return;
         }
         let place = self.origin.main.parent().unwrap_or(&self.origin.main);
-        let folder = place.join(long_path(folder.trim(), &self.origin.home));
+        let folder =
+            long_path(&folder, &self.origin.home).unwrap_or_else(|| place.join(folder.trim()));
         self.is_busy = true;
         let new = NewWorktree { folder, branch, is_new: self.is_new };
         cx.emit(WorktreeFormEvent::Create { new, open: self.open });

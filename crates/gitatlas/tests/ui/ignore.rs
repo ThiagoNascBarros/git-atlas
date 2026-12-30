@@ -68,6 +68,7 @@ fn a_file_with_changes_stops_being_tracked() {
 fn edits_the_whole_file() {
     let (mut ui, sandbox) = open();
     sandbox.write(".gitignore", "*.log\r\n");
+    ui.click("Ferramentas das alterações");
     ui.click("Editar o .gitignore");
     ui.wait_until("o editor abrir", |ui| ui.shows("Salvar o .gitignore"));
     ui.press("ctrl-end");
@@ -90,6 +91,7 @@ fn edits_the_whole_file() {
 #[test]
 fn the_keyboard_saves_and_the_window_waits_for_it() {
     let (mut ui, sandbox) = open();
+    ui.click("Ferramentas das alterações");
     ui.click("Editar o .gitignore");
     ui.wait_until("o editor abrir", |ui| ui.shows("Salvar o .gitignore"));
     ui.type_text("*.log");

@@ -3,7 +3,7 @@ use std::{ffi::OsStr, path::PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    super::git::{Ended, GitError, HookWatcher, Repository},
+    super::git::{Ended, GitError, HookWatcher, Repository, without_password},
     NewWorktree,
     submodules::Inner,
 };
@@ -23,7 +23,7 @@ pub struct Command {
 impl From<&std::process::Command> for Command {
     fn from(git: &std::process::Command) -> Self {
         let line = git.get_args().fold("git".to_owned(), |line, argument| {
-            line + " " + &quoted(&argument.to_string_lossy())
+            line + " " + &quoted(&without_password(&argument.to_string_lossy()))
         });
         Self { line, input: None }
     }
@@ -37,15 +37,51 @@ pub struct Runner<'a> {
     pub(super) worktree: Option<NewWorktree>,
     /// Is about to leave.
     pub(super) inner: Option<(PathBuf, Inner)>,
+    /// Why Git stopped, when it left something halfway, or something to know when it did not.
+    notice: Option<String>,
 }
 
 impl<'a> Runner<'a> {
     pub(super) fn new(repository: &'a Repository) -> Self {
-        Self { repository, commands: Vec::new(), worktree: None, inner: None }
+        Self { repository, commands: Vec::new(), worktree: None, inner: None, notice: None }
     }
 
     pub(super) fn into_commands(self) -> Vec<Command> {
         self.commands
+    }
+
+    pub(super) fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+
+    /// Something for the user to know, though it all worked.
+    pub(super) fn tell(&mut self, notice: String) {
+        self.notice = Some(notice);
+    }
+
+    /// Runs what may stop halfway, such as a merge. Stopping with conflicts to solve, or further
+    /// than it was, is not a failure: undoing it would leave Git lost.
+    pub fn may_stop(
+        &mut self,
+        act: impl FnOnce(&mut Self) -> Result<(), GitError>,
+    ) -> Result<(), GitError> {
+        let place = |repository: &Repository| {
+            let commit = repository.run(["rev-parse", "--verify", "-q", "HEAD"]).ok();
+            Ok::<_, GitError>((repository.operation()?, commit))
+        };
+        let repository = self.repository;
+        let before = place(repository)?;
+        let error = match act(self) {
+            Err(error @ (GitError::Failed(_) | GitError::Busy(_))) => error,
+            other => return other,
+        };
+        let has_conflicts = !repository.run(["ls-files", "--unmerged"])?.is_empty();
+        let after = place(repository)?;
+        if after == before && !has_conflicts || after.0.is_none() && before.0.is_none() {
+            return Err(error);
+        }
+        self.notice = (!has_conflicts).then(|| without_hints(&error.to_string()));
+        Ok(())
     }
 
     /// To read from it. What writes goes through [`Self::run`].
@@ -88,6 +124,30 @@ impl<'a> Runner<'a> {
         self.start(command, arguments, None)
     }
 
+    /// Runs what would open the editor for a message, and answers with this one. Only once: the
+    /// messages after it stay as they are.
+    pub fn run_with_message<S: AsRef<OsStr>>(
+        &mut self,
+        arguments: impl IntoIterator<Item = S>,
+        message: &str,
+    ) -> Result<Vec<u8>, GitError> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("message");
+        std::fs::write(&file, message)?;
+        let file = quoted(&file.to_string_lossy());
+        let mut command = self.repository.command();
+        // Git adds the file that it wants to be edited at the end.
+        let editor = format!("answer() {{ [ ! -e {file} ] || mv -f -- {file} \"$1\"; }}; answer");
+        command.env("GIT_EDITOR", editor);
+        // A line of the user may start with `#`.
+        command.args(["-c", "commit.cleanup=whitespace"]);
+        let result = self.start(command, arguments, None);
+        if let Some(command) = self.commands.last_mut() {
+            command.input = Some(start_of(message.as_bytes()));
+        }
+        result
+    }
+
     /// Runs with this in the standard input.
     pub fn run_with<S: AsRef<OsStr>>(
         &mut self,
@@ -116,6 +176,13 @@ impl<'a> Runner<'a> {
 pub(super) fn failed(text: String) -> GitError {
     // Such as `index.lock`. The name is the same in every language.
     if text.contains(".lock'") { GitError::Busy(text) } else { GitError::Failed(text) }
+}
+
+/// Without the advice for who is in a terminal.
+fn without_hints(text: &str) -> String {
+    let is_hint = |line: &&str| line.starts_with("hint:") || line.starts_with("dica:");
+    let lines: Vec<_> = text.lines().filter(|line| !is_hint(line)).collect();
+    lines.join("\n").trim().to_owned()
 }
 
 fn start_of(input: &[u8]) -> String {

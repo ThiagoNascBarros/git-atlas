@@ -23,7 +23,7 @@ fn the_error_has_all_that_the_hook_said() {
     let error = bench.engine.commit_with(&commit(false)).unwrap_err();
     assert_eq!(error.code(), "hook-refused");
     let GitError::HookRefused { hook, code, output } = error else { panic!("{error}") };
-    assert_eq!((hook.as_str(), code, output.as_str()), ("commit-msg", 4, "um\n\ndois\n"));
+    assert_eq!((hook.as_str(), code, output.as_str()), ("commit-msg", 4, "um\n\ndois"));
     assert_eq!(bench.everything(), before);
 }
 

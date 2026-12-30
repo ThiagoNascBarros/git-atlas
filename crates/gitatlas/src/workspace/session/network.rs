@@ -4,7 +4,10 @@ use std::{path::PathBuf, thread};
 
 use gitatlas_core::vcs::{
     engine::{Engine, Entry, NewSubmodule, Pulled, Sent},
-    git::{Cancel, Changed, GitError, Network, OnlyThere, Progress, PullMode, Repository},
+    git::{
+        Askpass, Cancel, Changed, GitError, Network, OnlyThere, Progress, PullMode, Repository,
+        without_password,
+    },
 };
 use gpui_kit::{App, AppContext as _, Context, Task};
 
@@ -16,6 +19,12 @@ use crate::{
 
 /// Closing the repository stops what is running.
 pub(super) struct Running(Cancel);
+
+impl Running {
+    pub(super) fn new(cancel: Cancel) -> Self {
+        Self(cancel)
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -32,6 +41,7 @@ pub(super) type Then = dyn FnOnce(Option<String>, &mut App);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Online {
     Fetch,
+    FetchFrom(String),
     Pull(String),
     PullAll,
     Push(String),
@@ -69,7 +79,7 @@ enum Message {
 impl Online {
     fn kind(&self) -> WorkKind {
         match self {
-            Self::Fetch => WorkKind::Fetch,
+            Self::Fetch | Self::FetchFrom(_) => WorkKind::Fetch,
             Self::Pull(_) | Self::PullAll => WorkKind::Pull,
             Self::Push(_) | Self::PullAndPush(_) | Self::ForcePush(..) => WorkKind::Push,
             Self::AddSubmodule(_) | Self::UpdateSubmodules(_) => WorkKind::Submodules,
@@ -80,6 +90,7 @@ impl Online {
     fn branch(&self) -> Option<&str> {
         match self {
             Self::Fetch
+            | Self::FetchFrom(_)
             | Self::PullAll
             | Self::AddSubmodule(_)
             | Self::UpdateSubmodules(_)
@@ -89,6 +100,25 @@ impl Online {
             | Self::Push(branch)
             | Self::PullAndPush(branch)
             | Self::ForcePush(branch, _) => Some(branch),
+        }
+    }
+
+    /// For who is asked something in the middle of it.
+    fn purpose(&self, name: &str) -> String {
+        match self {
+            Self::Fetch => format!("Para buscar em {name}."),
+            Self::FetchFrom(remote) => format!("Para buscar de {remote} em {name}."),
+            Self::PullAll => format!("Para puxar as branches de {name}."),
+            Self::Pull(branch) => format!("Para puxar {branch} em {name}."),
+            Self::Push(branch) | Self::PullAndPush(branch) | Self::ForcePush(branch, _) => {
+                format!("Para enviar {branch} de {name}.")
+            }
+            Self::AddSubmodule(new) => {
+                format!("Para adicionar {} em {name}.", new.path.display())
+            }
+            Self::UpdateSubmodules(_) => format!("Para atualizar os submódulos de {name}."),
+            Self::DownloadLarge => format!("Para baixar os arquivos grandes de {name}."),
+            Self::UploadLarge => format!("Para enviar os arquivos grandes de {name}."),
         }
     }
 
@@ -106,6 +136,10 @@ impl Online {
                 engine.fetch(network)?;
                 Outcome::Fetched
             }
+            Self::FetchFrom(remote) => {
+                engine.fetch_from(network, remote)?;
+                Outcome::Fetched
+            }
             Self::Pull(branch) => Outcome::Pulled(engine.pull(network, branch, mode(branch))?),
             Self::PullAll => {
                 let current = repository.status()?.branch.unwrap_or_default();
@@ -116,10 +150,11 @@ impl Online {
                 sent => Outcome::Sent(sent?),
             },
             Self::PullAndPush(branch) => {
-                let pulled = engine.pull(network, branch, mode(branch))?;
-                match pulled.conflicts {
-                    0 => Outcome::PulledAndSent(pulled, engine.push(network, branch, None)?),
-                    _ => Outcome::Pulled(pulled),
+                let pulled = engine.pull_before_push(network, branch, mode(branch))?;
+                let stopped = pulled.entry.as_ref().is_some_and(|entry| entry.notice.is_some());
+                match pulled.conflicts > 0 || stopped {
+                    true => Outcome::Pulled(pulled),
+                    false => Outcome::PulledAndSent(pulled, engine.push(network, branch, None)?),
                 }
             }
             Self::ForcePush(branch, over) => {
@@ -156,11 +191,11 @@ impl Online {
 
 /// Brings what the server has that made it refuse.
 fn look_at_server(engine: &Engine, network: &Network, branch: &str) -> Result<Outcome, GitError> {
-    let following = engine.repository().following(branch)?.ok_or(GitError::PushRejected)?;
-    engine.fetch_from(network, &following.remote)?;
+    let remote = engine.repository().destination(branch)?.remote;
+    engine.fetch_from(network, &remote)?;
     match engine.repository().only_on_server(branch)?.count {
         0 => Err(GitError::PushRejected),
-        commits => Ok(Outcome::Rejected { remote: following.remote, commits }),
+        commits => Ok(Outcome::Rejected { remote: without_password(&remote), commits }),
     }
 }
 
@@ -199,8 +234,20 @@ impl RepositorySession {
         self.go_online(Online::Pull(branch), cx);
     }
 
+    pub fn fetch_from(&mut self, remote: String, cx: &mut Context<Self>) {
+        self.go_online(Online::FetchFrom(remote), cx);
+    }
+
     pub fn push(&mut self, branch: String, cx: &mut Context<Self>) {
         self.go_online(Online::Push(branch), cx);
+    }
+
+    /// Waits for what is running, such as a fetch.
+    pub(super) fn push_when_free(&mut self, branch: String, cx: &mut Context<Self>) {
+        match self.running {
+            Some(_) => self.to_push = Some(branch),
+            None => self.push(branch, cx),
+        }
     }
 
     pub fn pull_and_push(&mut self, branch: String, cx: &mut Context<Self>) {
@@ -232,20 +279,35 @@ impl RepositorySession {
         self.go_online(what, cx);
     }
 
+    fn askpass(&self, purpose: String, cancel: &Cancel) -> Option<Askpass> {
+        self.asker.askpass(purpose, self.repository.root().to_path_buf(), cancel.clone())
+    }
+
+    /// For what has a place of its own to tell how it went.
+    pub(super) fn network(&self, purpose: String) -> Network {
+        let mut network = Network::silent();
+        network.askpass = self.askpass(purpose, &network.cancel);
+        network
+    }
+
     pub(super) fn go_online(&mut self, what: Online, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
         }
+        let wait = self.stop_auto_fetch();
         let cancel = Cancel::default();
         let (sender, receiver) = async_channel::unbounded();
         let (engine, pull) = (self.engine.clone(), self.view.read(cx).pull());
+        let askpass = self.askpass(what.purpose(&self.repository.name()), &cancel);
         let started = thread::Builder::new().name("network".into()).spawn({
             let (what, cancel) = (what.clone(), cancel.clone());
             move || {
                 let tell = sender.clone();
-                let network = Network::new(cancel, move |progress| {
+                let mut network = Network::new(cancel, move |progress| {
                     tell.try_send(Message::Progress(progress)).ok();
                 });
+                network.askpass = askpass;
+                wait();
                 let outcome = what.run(&engine, &network, pull);
                 sender.try_send(Message::Ended(Box::new(outcome))).ok();
             }
@@ -295,6 +357,7 @@ impl RepositorySession {
                 [path] => format!("Atualizando {}", path.display()),
                 _ => "Atualizando os submódulos".to_owned(),
             },
+            Online::FetchFrom(remote) => format!("Buscando em {remote}"),
             Online::PullAll => "Puxando todas as branches".to_owned(),
             Online::Pull(branch) => format!("Puxando {branch}"),
             Online::Push(branch) | Online::PullAndPush(branch) | Online::ForcePush(branch, _) => {
@@ -317,6 +380,9 @@ impl RepositorySession {
         let view = self.view.read(cx);
         let current = view.status().branch.clone();
         let branch = what.branch();
+        if matches!(outcome, Some(Ok(_))) {
+            self.trust_server_again(cx);
+        }
         // The form that asked for it shows the problem.
         let outcome = match (self.waiting.take(), outcome) {
             (None, outcome) => outcome,
@@ -333,14 +399,20 @@ impl RepositorySession {
         match (outcome, branch) {
             // The user asked for it to stop, and a thread that broke has nothing to tell.
             (Some(Ok(Outcome::Fetched)) | Some(Err(GitError::Cancelled)) | None, _) => {}
+            (Some(Err(GitError::NoRemote)), _) => cx.emit(SessionEvent::NoRemote),
             (Some(Err(error)), _) => report(&error, cx),
             (Some(Ok(Outcome::Told(text, entry))), _) => {
                 cx.emit(SessionEvent::done(text, entry.as_ref()));
             }
             (Some(Ok(Outcome::Pulled(pulled))), _) => {
                 let text = told(&pulled, branch, current.as_deref()).into();
+                let notice = pulled.entry.as_ref().and_then(|entry| entry.notice.clone());
                 let entry = pulled.entry.filter(|entry| entry.can_undo);
                 cx.emit(match entry {
+                    // It stopped halfway, and not for a conflict.
+                    None if notice.is_some() => {
+                        SessionEvent::Problem(notice.unwrap_or_default().into())
+                    }
                     _ if pulled.conflicts > 0 => SessionEvent::Attention(text),
                     Some(entry) => SessionEvent::Done { text, entry: entry.id },
                     None => SessionEvent::Told(text),
@@ -372,6 +444,9 @@ impl RepositorySession {
             (Some(Ok(_)), None) => {}
         }
         self.refresh(Changed::everything(), cx).detach();
+        if let Some(branch) = self.to_push.take() {
+            self.push(branch, cx);
+        }
     }
 }
 

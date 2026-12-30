@@ -41,7 +41,8 @@ fn fetching_shows_what_there_is_to_pull() {
         open(|_, bruno| send(bruno, "b.txt", "Do Bruno"));
     ui.click("Buscar");
     ui.wait_until("a busca acabar", |ui| ui.shows("Puxar main, 1 commit"));
-    assert!(ui.shows("Buscou agora"));
+    // The commits may show up while the fetch is still ending.
+    ui.wait_until("a hora da busca", |ui| ui.shows("Buscou agora"));
     ui.shot("buscar");
     ui.click("Puxar main, 1 commit");
     ui.wait_until("o commit chegar", |ui| ui.shows("main recebeu 1 commit."));
@@ -192,6 +193,54 @@ fn forcing_replaces_what_the_server_has() {
     ui.wait_until("ir", |ui| ui.shows("main foi enviada para origin."));
     bruno.git(&["fetch", "-q"]);
     assert_eq!(tip(&ana, "main"), tip(&bruno, "origin/main"));
+}
+
+/// The project does not get what goes to the fork of Ana, not even after a refusal.
+#[test]
+fn what_is_sent_goes_to_the_fork() {
+    let fork = tempfile::tempdir().unwrap();
+    let World { mut ui, ana, bruno, _server } = open(|ana, bruno| {
+        let folder = fork.path().to_str().unwrap();
+        ana.git(&["init", "-q", "--bare", "--initial-branch=main", folder]);
+        ana.git(&["remote", "add", "fork", folder]);
+        ana.git(&["push", "-q", "fork", "main"]);
+        ana.git(&["config", "remote.pushDefault", "fork"]);
+        bruno.commit("b.txt", "do bruno\n", "No fork");
+        bruno.git(&["push", "-q", folder, "HEAD:main"]);
+        ana.commit("a.txt", "meu\n", "Meu");
+    });
+    ui.wait_until("o commit aparecer", |ui| ui.shows("Enviar main, 1 commit"));
+    ui.click("Enviar main, 1 commit");
+    ui.wait_until("a recusa", |ui| ui.shows("O fork tem 1 commit que você ainda não tem."));
+    ui.click("Forçar envio");
+    ui.wait_until("a pergunta", |ui| ui.shows("No fork, de Bruno"));
+    ui.click("Cancelar");
+    ui.click("Enviar main, 1 commit");
+    ui.wait_until("a recusa", |ui| ui.shows("Puxar e enviar"));
+    ui.click("Puxar e enviar");
+    let told = "main recebeu 1 commit e foi enviada para fork.";
+    ui.wait_until("ir", |ui| ui.shows(told));
+    assert_eq!(tip(&ana, "main"), tip(&ana, "fork/main"));
+    bruno.git(&["fetch", "-q", "origin"]);
+    assert_eq!(bruno.git(&["log", "--format=%s", "origin/main"]), "Início\n");
+}
+
+#[test]
+fn the_first_commits_come_to_an_empty_copy() {
+    let (ana, bruno, server) = (Sandbox::new(), Sandbox::new(), tempfile::tempdir().unwrap());
+    let folder = server.path().to_str().unwrap();
+    ana.git(&["init", "-q", "--bare", "--initial-branch=main", folder]);
+    ana.git(&["remote", "add", "origin", folder]);
+    ana.git(&["config", "branch.main.remote", "origin"]);
+    ana.git(&["config", "branch.main.merge", "refs/heads/main"]);
+    bruno.commit("b.txt", "do bruno\n", "Do Bruno");
+    bruno.git(&["push", "-q", folder, "HEAD:main"]);
+    let mut ui = Ui::new();
+    ui.open_folder(ana.path());
+    ui.wait_until("abrir", |ui| ui.shows("Puxar main"));
+    ui.click("Puxar main");
+    ui.wait_until("o commit chegar", |ui| ui.shows("main recebeu 1 commit."));
+    assert_eq!(ana.read("b.txt"), "do bruno\n");
 }
 
 #[test]

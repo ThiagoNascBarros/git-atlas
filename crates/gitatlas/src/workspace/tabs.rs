@@ -95,7 +95,23 @@ impl Workspace {
             // What was done in the tab of another folder is news here.
             session.update(cx, RepositorySession::look_again);
         }
+        self.focus_history(window, cx);
         self.tabs_changed(cx);
+    }
+
+    /// The arrows go around the commits as soon as there is a repository, unless the user is
+    /// already somewhere else.
+    fn focus_history(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Tab { content: Content::Ready(session), .. }) = self.active_tab()
+            && self.focus_handle.is_focused(window)
+        {
+            // What is over the graph has the keyboard when it opens.
+            if session.read(cx).is_graph_covered(cx) {
+                return;
+            }
+            let history = session.read(cx).view().read(cx).history().clone();
+            history.update(cx, |history, cx| history.focus(window, cx));
+        }
     }
 
     /// Reads the repository of a tab that is not ready yet.
@@ -120,6 +136,7 @@ impl Workspace {
                     Err(problem) => Content::Failed(problem.into()),
                 };
                 this.tabs[index].content = content;
+                this.focus_history(window, cx);
                 this.update_read_only(cx);
                 cx.notify();
             })
@@ -136,11 +153,14 @@ impl Workspace {
         });
         let layout = self.layout;
         let engine = Engine::new(repository.clone(), self.dirs.journal_folder(repository.root()));
+        let asker = self.asker.clone();
         let session =
-            cx.new(|cx| RepositorySession::new(engine, status, layout, graph, window, cx));
+            cx.new(|cx| RepositorySession::new(engine, asker, status, layout, graph, window, cx));
         let view = session.read(cx).view().clone();
         let pull = self.settings.pull;
         view.update(cx, |view, cx| view.set_pull(pull, cx));
+        let every = self.settings.auto_fetch;
+        session.update(cx, |it, cx| it.set_auto_fetch(every, cx));
         cx.subscribe_in(&view, window, Self::on_repository).detach();
         self.read_templates(&view, repository.root(), cx);
         let graph_file = self.dirs.graph_file(repository.root());
@@ -150,6 +170,12 @@ impl Workspace {
                 SessionEvent::Problem(problem) => Notice::Problem(problem),
                 SessionEvent::FolderGone(folder) => return this.folder_gone(folder, cx),
                 SessionEvent::FolderLeft(folder) => return this.close_tab_of(&folder, window, cx),
+                SessionEvent::CommitFailed(problem) => {
+                    Notice::CommitFailed { problem, session: from.entity_id() }
+                }
+                SessionEvent::CommitSolved => {
+                    return Notice::take_back_commit(from.entity_id(), window, cx);
+                }
                 SessionEvent::Told(text) => Notice::Told(text),
                 SessionEvent::Attention(text) => Notice::Attention(text),
                 SessionEvent::Done { text, entry } => Notice::Done { text, entry, session: from },
@@ -161,14 +187,17 @@ impl Workspace {
                     let file = graph_file.clone();
                     return this.save(move || filter.save(&file), cx);
                 }
+                SessionEvent::NoRemote => {
+                    Notice::NoRemote { session: from, workspace: cx.weak_entity() }
+                }
                 SessionEvent::InTheWay { trip, files } => {
                     return Self::ask_carry(session, trip, files, window, cx);
                 }
-                SessionEvent::NotSigned { commit, problem, output } => {
-                    return Self::tell_not_signed(session, commit, &problem, output, window, cx);
+                SessionEvent::NotSigned { asked, problem, output } => {
+                    return Self::tell_not_signed(session, asked, &problem, output, window, cx);
                 }
-                SessionEvent::HookRefused { commit, hook, code, output } => {
-                    return Self::tell_refused(session, commit, &hook, code, output, window, cx);
+                SessionEvent::HookRefused { asked, hook, code, output } => {
+                    return Self::tell_refused(session, asked, &hook, code, output, window, cx);
                 }
             });
             cx.notify();

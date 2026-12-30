@@ -7,12 +7,27 @@ use std::{
     thread,
 };
 
-use super::{Git, GitError, Status, check, output, parse::parse_status, spawn};
+use super::{Git, GitError, Status, check, parse::parse_status, run, spawn};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repository {
     git: Git,
     root: PathBuf,
+}
+
+/// Runs a command to the end with this in its input.
+pub(super) fn finish(mut command: Command, input: &[u8]) -> Result<Vec<u8>, GitError> {
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = spawn(&mut command)?;
+    let stdin = child.stdin.take();
+    thread::scope(|scope| {
+        // On the side, or else both could wait for each other forever.
+        scope.spawn(move || {
+            // If the command left without reading it all, its answer tells why.
+            stdin.map(|mut stdin| stdin.write_all(input));
+        });
+        check(child.wait_with_output()?, &command)
+    })
 }
 
 impl Repository {
@@ -21,7 +36,7 @@ impl Repository {
         // In English, to tell the reasons for a refusal apart.
         let mut command = git.command(folder);
         let command = command.env("LC_ALL", "C").args(["rev-parse", "--show-toplevel"]);
-        match output(command).and_then(check) {
+        match run(command) {
             Ok(path) => {
                 let path = path.strip_suffix(b"\n").unwrap_or(&path);
                 let root = PathBuf::from(OsStr::from_bytes(path));
@@ -77,22 +92,11 @@ impl Repository {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        check(output(self.reader().args(arguments))?)
+        run(self.reader().args(arguments))
     }
 
-    /// Runs a command to the end with this in its input.
-    pub(crate) fn finish(&self, mut command: Command, input: &[u8]) -> Result<Vec<u8>, GitError> {
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = spawn(&mut command)?;
-        let stdin = child.stdin.take();
-        thread::scope(|scope| {
-            // On the side, or else both could wait for each other forever.
-            scope.spawn(move || {
-                // If the command left without reading it all, its answer tells why.
-                stdin.map(|mut stdin| stdin.write_all(input));
-            });
-            check(child.wait_with_output()?)
-        })
+    pub(crate) fn finish(&self, command: Command, input: &[u8]) -> Result<Vec<u8>, GitError> {
+        finish(command, input)
     }
 
     pub fn status(&self) -> Result<Status, GitError> {
@@ -131,7 +135,7 @@ mod tests {
     fn a_bare_repository_is_refused_with_the_reason() {
         let dir = tempfile::tempdir().unwrap();
         let git = Git::default();
-        output(git.command(dir.path()).args(["init", "-q", "--bare"])).unwrap();
+        run(git.command(dir.path()).args(["init", "-q", "--bare"])).unwrap();
         let error = Repository::find(&git, dir.path()).unwrap_err().to_string();
         assert!(error.contains("bare"), "{error}");
     }

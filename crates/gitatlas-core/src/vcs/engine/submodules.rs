@@ -76,7 +76,8 @@ impl Engine {
         if is_first {
             fs::write(&list, "")?;
         }
-        let (command, result) = self.talk(network, &arguments)?;
+        self.check_can_write()?;
+        let (command, result) = self.talk(network, &arguments);
         if result.is_err() && self.find(&path).is_err() {
             // Git leaves what it already brought, and it would be in the way of another try.
             if is_first {
@@ -92,7 +93,8 @@ impl Engine {
         }
         let result = result.map_err(|error| why_not(error, new, &path));
         self.alone(|journal, copies| {
-            let mut entry = Entry::without_way_back(journal.next_id(), label, command, &result);
+            let mut entry =
+                Entry::without_way_back(journal.next_id(), label, vec![command], &result);
             if result.is_ok() {
                 let after = State::read(self.repository(), &[LIST.into()], copies)?;
                 entry.delta = before.delta(&after, false);
@@ -237,7 +239,7 @@ impl Delta {
 fn why_not(error: GitError, new: &NewSubmodule, path: &Path) -> GitError {
     match (error, &new.branch) {
         (GitError::Failed(text), Some(branch)) if text.contains("is not a commit") => {
-            GitError::BranchMissing(branch.clone())
+            GitError::SubmoduleBranchMissing(branch.clone())
         }
         (GitError::Failed(text), _) if text.contains("yet to be born") => GitError::RepositoryEmpty,
         (GitError::Failed(text), _) if text.contains("are ignored by") => {

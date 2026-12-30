@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use gitatlas_core::vcs::git::{References, ReflogEntry, Step};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     ParentElement as _, Render, Role, ScrollStrategy, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, UniformListScrollHandle,
@@ -23,10 +23,7 @@ use gpui_kit::{
 };
 use jiff::Timestamp;
 
-use super::{
-    menu::{self, Request, Shortcut, Target},
-    seen::Seen,
-};
+use super::menu::{self, Around, Request, Shortcut, Target};
 use crate::{
     assets::AppIcon,
     text::ago,
@@ -79,7 +76,7 @@ pub struct ReflogView {
     /// `None` while they are not read.
     entries: Option<Vec<ReflogEntry>>,
     chosen: Option<usize>,
-    is_read_only: bool,
+    around: Around,
     scroll: UniformListScrollHandle,
     focus_handle: FocusHandle,
     wants_focus: bool,
@@ -96,7 +93,7 @@ impl ReflogView {
             select: None,
             entries: None,
             chosen: None,
-            is_read_only: false,
+            around: Around::default(),
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
             wants_focus: false,
@@ -116,7 +113,7 @@ impl ReflogView {
     }
 
     pub fn set_read_only(&mut self, is_read_only: bool, cx: &mut Context<Self>) {
-        self.is_read_only = is_read_only;
+        self.around.is_read_only = is_read_only;
         cx.notify();
     }
 
@@ -143,6 +140,7 @@ impl ReflogView {
     /// Something changed in the repository: reads it again, with what is on screen staying there
     /// until then.
     pub fn set_references(&mut self, references: &References, cx: &mut Context<Self>) {
+        self.around.set_references(references);
         let names = names(references);
         if names != self.names {
             (self.names, self.is_stale) = (names, true);
@@ -200,7 +198,7 @@ impl ReflogView {
     /// Whether the shortcut does something with the commit that was chosen.
     fn on_shortcut(&mut self, shortcut: Shortcut, cx: &mut Context<Self>) -> bool {
         let Some(target) = self.target() else { return false };
-        let request = menu::request_for(shortcut, &target, self.is_read_only, &Seen::default(), cx);
+        let request = menu::request_for(shortcut, &target, &self.around, cx);
         let is_done = request.is_some();
         if let Some(request) = request {
             cx.emit(ReflogEvent::Ask(request));
@@ -372,15 +370,16 @@ impl ReflogView {
             .relative()
             .child(list.track_scroll(&self.scroll).size_full())
             .vertical_scrollbar(&self.scroll)
-            .context_menu(move |menu, _, cx| {
+            .context_menu(move |menu, window, cx| {
                 let Some(view) = this.upgrade() else { return menu };
                 let view = view.read(cx);
                 let Some(target) = view.target() else { return menu };
-                let groups = menu::items(&target, view.is_read_only, &Seen::default());
+                let groups = menu::items(&target, &view.around);
                 let this = this.clone();
-                menu::build(menu, &groups, true, move |request, cx| {
+                let ask = move |request, cx: &mut App| {
                     this.update(cx, |_, cx| cx.emit(ReflogEvent::Ask(request))).ok();
-                })
+                };
+                menu::build(menu, &groups, true, ask, window, cx)
             })
             .into_any_element()
     }

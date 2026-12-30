@@ -240,13 +240,14 @@ impl RepositorySession {
             Some((remote, _)) => format!("{name} foi excluída daqui e do {remote}."),
             None => format!("{name} foi excluída."),
         };
+        let network = self.network(format!("Para excluir {name} de {}.", self.repository.name()));
         let act = move |engine: &Engine| {
             if let Some((remote, there)) = &server {
-                engine.delete_remote_branch(remote, there)?;
+                engine.delete_remote_branch(&network, remote, there)?;
             }
             engine.delete_branch(&name)
         };
-        self.perform(
+        self.perform_online(
             act,
             move |this, result, cx| match result {
                 Ok(entry) => {
@@ -267,8 +268,9 @@ impl RepositorySession {
         cx: &mut Context<Self>,
     ) {
         let text = format!("{name} foi excluída do {remote}.");
-        let act = move |engine: &Engine| engine.delete_remote_branch(&remote, &name);
-        self.perform(
+        let network = self.network(format!("Para excluir {name} de {}.", self.repository.name()));
+        let act = move |engine: &Engine| engine.delete_remote_branch(&network, &remote, &name);
+        self.perform_online(
             act,
             move |_, result, cx| match result {
                 Ok(_) => {

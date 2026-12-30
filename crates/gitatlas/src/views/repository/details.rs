@@ -1,6 +1,6 @@
 //! What the selected commit is: its message, who made it, where it came from and its files.
 
-use gitatlas_core::vcs::git::{Commit, CommitDetails, Signature};
+use gitatlas_core::vcs::git::{Commit, CommitDetails, Message, Person, Signature, Trailers};
 use gpui_kit::{
     AnyElement, AppContext as _, ClipboardItem, Context, Entity, EventEmitter,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
@@ -14,7 +14,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    relative,
+    px, relative,
 };
 use jiff::{Timestamp, tz::TimeZone};
 
@@ -30,9 +30,12 @@ use crate::{
     theme::{colors, ui},
     views::{
         avatar::avatar,
-        widgets::{empty, icon_button, toast},
+        widgets::{empty, toast},
     },
 };
+
+/// More people than this only have their number.
+const MOST_FACES: usize = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetailsEvent {
@@ -53,6 +56,8 @@ pub struct DetailsView {
     tested: Option<String>,
     files: Entity<FilesView>,
     is_read_only: bool,
+    /// The details that few people need. It stays as it was from one commit to the next.
+    shows_more: bool,
 }
 
 impl EventEmitter<DetailsEvent> for DetailsView {}
@@ -66,6 +71,7 @@ impl DetailsView {
             tested: None,
             files: cx.new(|cx| FilesView::new(as_tree, cx)),
             is_read_only: false,
+            shows_more: false,
         }
     }
 
@@ -158,7 +164,7 @@ impl DetailsView {
         Some(notice.into_any_element())
     }
 
-    fn copy_hash(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn copy_hash(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(details) = &self.details {
             cx.write_to_clipboard(ClipboardItem::new_string(details.commit.hash.clone()));
             window.push_notification(toast(NotificationType::Success, "Hash copiado"), cx);
@@ -185,22 +191,114 @@ impl DetailsView {
             .then(|| h_flex().flex_wrap().gap(ui(6.)).children(buttons))
     }
 
-    fn render_about(
+    /// Who made it and, one over the other, who helped.
+    fn render_authors(
         &self,
         details: &CommitDetails,
+        coauthors: &[Person],
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let secondary = colors(cx).secondary;
+        let colors = colors(cx);
         let commit = &details.commit;
-        let body = details.message.split_once('\n').map(|(_, body)| body.trim());
-        let body = body
-            .filter(|body| !body.is_empty())
-            .map(|body| div().text_color(secondary).child(SharedString::from(body.to_owned())));
-        let mono = cx.theme().mono_font_family.clone();
+        let others: Vec<_> = coauthors.iter().filter(|it| it.email != commit.email).collect();
+        let faces = others.iter().take(MOST_FACES).map(|person| {
+            div().ml(ui(-10.)).rounded_full().border_2().border_color(colors.panel).child(avatar(
+                &person.name,
+                &person.email,
+                24.,
+                cx,
+            ))
+        });
+        let with = match others.as_slice() {
+            [] => None,
+            [one] => Some(one.name.clone()),
+            [one, other] => Some(format!("{} e {}", one.name, other.name)),
+            [one, rest @ ..] => Some(format!("{} e mais {}", one.name, rest.len())),
+        };
+        let names = match &with {
+            Some(with) => format!("{} com {with}", commit.author),
+            None => commit.author.clone(),
+        };
+        h_flex()
+            .gap(ui(8.))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .child(avatar(&commit.author, &commit.email, 24., cx))
+                    .children(faces),
+            )
+            .child(
+                h_flex()
+                    .id("commit-authors")
+                    .aria_label(names)
+                    .flex_1()
+                    .min_w_0()
+                    .gap(ui(4.))
+                    .child(div().truncate().font_semibold().child(commit.author.clone()))
+                    .when_some(with, |row, with| {
+                        row.child(div().flex_none().text_color(colors.secondary).child("com"))
+                            .child(div().truncate().font_semibold().child(with))
+                    })
+                    .test_support(),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(colors.secondary)
+                    .child(ago(commit.time, Timestamp::now())),
+            )
+    }
+
+    /// In a box as the one it was written in, to tell it from the rest, but with nothing to type.
+    fn render_message(
+        &self,
+        details: &CommitDetails,
+        message: &Message,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let colors = colors(cx);
+        let name = if details.is_stash { "Mensagem do stash" } else { "Mensagem do commit" };
+        let body = (!message.body.is_empty()).then(|| message.body.clone());
+        v_flex().gap(ui(4.)).child(div().text_size(ui(12.)).font_semibold().child(name)).child(
+            v_flex()
+                .id("commit-message")
+                .role(Role::Group)
+                .aria_label(name)
+                .px(ui(12.))
+                .py(ui(10.))
+                .gap(ui(8.))
+                .max_h(ui(200.))
+                .overflow_y_scroll()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.window)
+                .child(
+                    div()
+                        .id("commit-subject")
+                        .role(Role::Heading)
+                        .aria_label(details.commit.subject.clone())
+                        .font_semibold()
+                        .child(details.commit.subject.clone())
+                        .test_support(),
+                )
+                .children(body.map(|body| div().text_color(colors.secondary).child(body)))
+                .test_support(),
+        )
+    }
+
+    fn render_more(
+        &self,
+        details: &CommitDetails,
+        others: Vec<(String, String)>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let commit = &details.commit;
         let when = commit.time.to_zoned(TimeZone::system()).strftime("%d/%m/%Y, %H:%M").to_string();
         // Someone else may have put it where it is, as in a rebase or a merge on the server.
         let committer = (details.committer != commit.author)
             .then(|| field("Gravado por", details.committer.clone(), cx));
+        let mono = cx.theme().mono_font_family.clone();
         let parents: Vec<_> = commit
             .parents
             .iter()
@@ -219,86 +317,85 @@ impl DetailsView {
             })
             .collect();
         v_flex()
+            .text_size(ui(12.))
+            .gap(ui(2.))
+            .child(field("E-mail", commit.email.clone(), cx))
+            .child(field("Data", when, cx))
+            .children(committer)
+            .when(!parents.is_empty(), |list| {
+                let name = if parents.len() == 1 { "Pai" } else { "Pais" };
+                let parents = h_flex().gap(ui(10.)).font_family(mono).children(parents);
+                list.child(row(name, parents, cx))
+            })
+            .children(others.into_iter().map(|(name, value)| field(name, value, cx)))
+    }
+
+    fn render_about(
+        &self,
+        details: &CommitDetails,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (message, Trailers { coauthors, others }) =
+            Message::parse(&details.message).split_trailers();
+        let shows_more = self.shows_more;
+        let arrow = if shows_more { AppIcon::ChevronDown } else { AppIcon::ChevronRight };
+        let more = "Mais detalhes";
+        v_flex()
             .p(ui(12.))
             .gap(ui(12.))
-            .child(
-                div()
-                    .id("commit-subject")
-                    .role(Role::Heading)
-                    .aria_label(commit.subject.clone())
-                    .text_size(ui(15.))
-                    .line_height(ui(20.))
-                    .font_semibold()
-                    .child(commit.subject.clone())
-                    .test_support(),
-            )
+            .child(self.render_authors(details, &coauthors, cx))
             .children(self.signature.as_ref().map(|signature| seal(signature, cx)))
-            .children(body)
+            .child(self.render_message(details, &message, cx))
+            .children(self.render_lost(&details.commit, cx))
+            .children(self.render_tested(&details.commit, cx))
             .children(self.render_stash_actions(details, cx))
             .child(
-                h_flex()
-                    .gap(ui(8.))
-                    .child(avatar(&commit.author, &commit.email, 24., cx))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().truncate().child(commit.author.clone()))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(ui(12.))
-                                    .text_color(secondary)
-                                    .child(commit.email.clone()),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_none()
-                            .items_end()
-                            .text_color(secondary)
-                            .child(ago(commit.time, Timestamp::now()))
-                            .child(div().text_size(ui(12.)).child(when)),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .gap(ui(4.))
-                    .children(committer)
-                    .child(
-                        field("Hash", "", cx)
-                            .child(
-                                div()
-                                    .font_family(mono.clone())
-                                    .child(commit.short_hash().to_owned()),
-                            )
-                            .child(
-                                icon_button("copy-hash", AppIcon::Copy, "Copiar hash").on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.copy_hash(window, cx);
-                                    }),
-                                ),
-                            ),
-                    )
-                    .when(!parents.is_empty(), |list| {
-                        let name = if parents.len() == 1 { "Pai" } else { "Pais" };
-                        list.child(
-                            field(name, "", cx)
-                                .child(h_flex().gap(ui(10.)).font_family(mono).children(parents)),
+                h_flex().child(
+                    Button::new("commit-more")
+                        .ghost()
+                        .h(ui(24.))
+                        .px(ui(6.))
+                        .ml(ui(-6.))
+                        .accessibility_label(more)
+                        .child(
+                            h_flex().gap(ui(6.)).child(Icon::new(arrow).size(ui(12.))).child(more),
                         )
-                    }),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.shows_more = !this.shows_more;
+                            cx.notify();
+                        })),
+                ),
             )
-            .children(self.render_lost(commit, cx))
-            .children(self.render_tested(commit, cx))
+            .when(shows_more, |it| it.child(self.render_more(details, others, cx)))
     }
 }
 
-fn field(name: &'static str, value: impl Into<SharedString>, cx: &gpui_kit::App) -> gpui_kit::Div {
+fn row(
+    name: impl Into<SharedString>,
+    value: impl IntoElement,
+    cx: &gpui_kit::App,
+) -> gpui_kit::Div {
     h_flex()
-        .min_h(ui(24.))
+        .items_start()
+        .min_h(ui(22.))
         .gap(ui(8.))
-        .child(div().flex_none().w(ui(80.)).text_color(colors(cx).secondary).child(name))
-        .child(value.into())
+        .child(
+            div()
+                .flex_none()
+                .w(ui(96.))
+                .truncate()
+                .text_color(colors(cx).secondary)
+                .child(name.into()),
+        )
+        .child(div().flex_1().min_w_0().child(value))
+}
+
+fn field(
+    name: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    cx: &gpui_kit::App,
+) -> gpui_kit::Div {
+    row(name, value.into(), cx)
 }
 
 impl Render for DetailsView {

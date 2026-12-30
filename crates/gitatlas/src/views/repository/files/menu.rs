@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, path::Path};
 
 use gitatlas_core::vcs::{
     engine::{IGNORE_FILE, Ignore},
-    git::{Change, ChangeKind},
+    git::{Change, ChangeKind, MergeSide},
 };
 use gpui_kit::{
     WeakEntity,
@@ -28,6 +28,14 @@ pub(super) fn items(files: &[Change]) -> Vec<(String, FilesEvent)> {
     let is_tracked =
         |change: &Change| !matches!(change.kind, ChangeKind::Deleted | ChangeKind::Conflicted);
     let mut items = Vec::new();
+    if let Some(first) = files.first().filter(|it| it.kind == ChangeKind::Conflicted) {
+        items.push(("Resolver conflitos".to_owned(), FilesEvent::Resolve(first.path.clone())));
+        for (name, side) in [("Atual", MergeSide::Current), ("Entrada", MergeSide::Incoming)] {
+            let label = format!("Ficar com {name}");
+            items.push((label, FilesEvent::TakeSide(files.to_vec(), side)));
+        }
+        return items;
+    }
     if !files.is_empty() && files.iter().all(is_new) {
         let what = files.iter().map(|it| Ignore::File(it.path.clone())).collect();
         items.push((format!("Ignorar {}", names(files)), FilesEvent::Ignore(what)));

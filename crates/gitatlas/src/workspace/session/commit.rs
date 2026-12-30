@@ -11,6 +11,14 @@ use gpui_kit::{AppContext as _, Context, Entity};
 use super::{RepositorySession, SessionEvent, report};
 use crate::views::repository::commit_box::{CommitBox, CommitEvent};
 
+/// A commit to make, and what to do after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskedCommit {
+    pub commit: NewCommit,
+    /// It goes to the server right after.
+    pub send: bool,
+}
+
 impl RepositorySession {
     pub(super) fn on_commit_event(
         &mut self,
@@ -19,10 +27,15 @@ impl RepositorySession {
         cx: &mut Context<Self>,
     ) {
         match event {
-            CommitEvent::Commit { message, amend } => {
+            CommitEvent::Commit { message, amend, send } => {
+                let operation = &self.view.read(cx).status().operation;
+                if !amend && operation.as_ref().is_some_and(|it| !it.is_paused) {
+                    commit_box.update(cx, CommitBox::started);
+                    return self.end_step(message.clone(), cx);
+                }
                 let commit =
                     NewCommit { message: message.clone(), amend: *amend, ..NewCommit::default() };
-                self.commit(commit, cx);
+                self.commit(AskedCommit { commit, send: *send }, cx);
             }
             // For who has the window.
             CommitEvent::Templates => {}
@@ -40,13 +53,16 @@ impl RepositorySession {
     }
 
     /// The message stays in the fields until there is a commit with it.
-    pub fn commit(&mut self, commit: NewCommit, cx: &mut Context<Self>) {
-        let commit_box = self.view.read(cx).commit_box().clone();
+    pub fn commit(&mut self, asked: AskedCommit, cx: &mut Context<Self>) {
+        let view = self.view.read(cx);
+        let commit_box = view.commit_box().clone();
+        let send_to = view.status().branch.clone().filter(|_| asked.send);
         let (sender, receiver) = async_channel::unbounded();
         let cancel = Cancel::default();
         // On a thread of its own, as a hook may take minutes.
         let started = thread::Builder::new().name("commit".into()).spawn({
-            let (engine, commit, cancel) = (self.engine.clone(), commit.clone(), cancel.clone());
+            let (engine, commit, cancel) =
+                (self.engine.clone(), asked.commit.clone(), cancel.clone());
             move || {
                 let news = sender.clone();
                 let tell = move |it| drop(news.try_send(Message::Hook(it)));
@@ -78,11 +94,18 @@ impl RepositorySession {
             this.update(cx, |this, cx| {
                 this.committing = None;
                 this.view.update(cx, |view, cx| view.set_hook(None, cx));
-                commit_box.update(cx, |it, cx| it.finished(matches!(done, Some(Ok(()))), cx));
+                let is_done = matches!(done, Some(Ok(())));
+                commit_box.update(cx, |it, cx| it.finished(is_done, cx));
                 if let Some(Err(error)) = done {
-                    tell(commit, error, cx);
+                    tell(asked, error, cx);
                 }
                 this.refresh(Changed::everything(), cx).detach();
+                if is_done {
+                    cx.emit(SessionEvent::CommitSolved);
+                    if let Some(branch) = send_to {
+                        this.push_when_free(branch, cx);
+                    }
+                }
             })
             .ok();
         })
@@ -103,16 +126,16 @@ enum Message {
 }
 
 /// Why there is no commit, with the ways to go on when there are some.
-fn tell(commit: NewCommit, error: GitError, cx: &mut Context<RepositorySession>) {
+fn tell(asked: AskedCommit, error: GitError, cx: &mut Context<RepositorySession>) {
     match error {
         // The user asked for it.
         GitError::Cancelled => {}
         GitError::NotSigned { problem, output } => {
-            cx.emit(SessionEvent::NotSigned { commit, problem, output });
+            cx.emit(SessionEvent::NotSigned { asked, problem, output });
         }
         GitError::HookRefused { hook, code, output } => {
-            cx.emit(SessionEvent::HookRefused { commit, hook, code, output });
+            cx.emit(SessionEvent::HookRefused { asked, hook, code, output });
         }
-        error => report(&error, cx),
+        error => cx.emit(SessionEvent::CommitFailed(error.to_string().into())),
     }
 }

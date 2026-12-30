@@ -31,11 +31,15 @@ impl RepositorySession {
     /// Shows them with the signs of what the graph has.
     pub(super) fn set_references(&mut self, references: References, cx: &mut Context<Self>) {
         let seen = Seen::new(&self.graph, &references);
-        self.view.update(cx, |view, cx| view.set_references(references, seen, cx));
+        let has_server = !references.remotes.is_empty();
+        self.view.update(cx, |view, cx| {
+            view.commit_box().update(cx, |it, cx| it.set_has_server(has_server, cx));
+            view.set_references(references, seen, cx);
+        });
     }
 
     /// There is a file or a list in its place.
-    pub(super) fn is_graph_covered(&self, cx: &App) -> bool {
+    pub fn is_graph_covered(&self, cx: &App) -> bool {
         self.file.read(cx).subject().is_some() || self.reflog.read(cx).is_open()
     }
 

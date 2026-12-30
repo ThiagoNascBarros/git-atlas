@@ -1,14 +1,15 @@
-//! Buttons whose icon moves the way of what they do, as in the design's "Movimento dos botões":
-//! once under the pointer or the keyboard's focus, and again and again while Git works.
+//! Buttons with an icon. In the toolbar the icon moves the way of what the button does, as in the
+//! design's "O que se move e o que fica parado": once under the pointer or the keyboard's focus,
+//! and again and again while Git works. In lists, panels and dialogs it stays still.
 
 use std::time::Duration;
 
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, ClickEvent, ElementId, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    StatefulInteractiveElement as _, Styled as _, Transformation, Window,
+    InteractiveElement, Interactivity, IntoElement, ParentElement as _, RenderOnce,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Transformation, Window,
     base::animation::cubic_bezier,
-    component::{Disableable, Icon, Selectable, button::Button, h_flex},
+    component::{Disableable, Icon, Selectable, button::Button, h_flex, menu::DropdownMenu},
     div, point,
     prelude::FluentBuilder as _,
     px, radians, size,
@@ -105,36 +106,7 @@ fn gesture(icon: AppIcon) -> Gesture {
         }
         AppIcon::Undo => const { &[(0., REST, S), (0.4, turned(-40.), S), (1., REST, S)] },
         AppIcon::Redo => const { &[(0., REST, S), (0.4, turned(40.), S), (1., REST, S)] },
-        AppIcon::Add | AppIcon::Dismiss | AppIcon::Settings => {
-            const { &[(0., REST, S), (1., turned(90.), S)] }
-        }
-        AppIcon::Delete => {
-            const {
-                &[
-                    (0., REST, S),
-                    (0.2, turned(-8.), S),
-                    (0.4, turned(8.), S),
-                    (0.6, turned(-8.), S),
-                    (0.8, turned(8.), S),
-                    (1., REST, S),
-                ]
-            }
-        }
-        AppIcon::Copy => const { &[(0., REST, S), (0.4, at(2., -2.), S), (1., REST, S)] },
-        AppIcon::Search => {
-            const { &[(0., REST, S), (0.3, at(2., -1.), S), (0.65, at(-1., 2.), S), (1., REST, S)] }
-        }
-        AppIcon::Folder | AppIcon::FolderOpen => {
-            const { &[(0., REST, S), (0.4, at(0., -2.5), S), (1., REST, S)] }
-        }
-        AppIcon::Tag | AppIcon::Moon | AppIcon::Sun => {
-            const { &[(0., REST, S), (0.3, turned(-16.), S), (0.65, turned(10.), S), (1., REST, S)] }
-        }
-        AppIcon::SplitHorizontal | AppIcon::Whitespace => {
-            const { &[(0., REST, S), (0.4, at(0., 2.), S), (1., REST, S)] }
-        }
-        AppIcon::SplitVertical => const { &[(0., Pose { width: 0.4, ..REST }, S), (1., REST, S)] },
-        AppIcon::ArrowLeft => const { &[(0., REST, S), (0.4, at(-3., 0.), S), (1., REST, S)] },
+        AppIcon::Settings => const { &[(0., REST, S), (1., turned(90.), S)] },
         _ => const { &[(0., Pose { width: 0.8, height: 0.8, ..REST }, S), (1., REST, S)] },
     })
 }
@@ -205,7 +177,7 @@ fn draw(icon: AppIcon, side: f32, time: f32) -> AnyElement {
 }
 
 /// Something without a button is going on.
-pub fn working(id: &'static str, side: f32, cx: &App) -> AnyElement {
+pub fn working(id: impl Into<ElementId>, side: f32, cx: &App) -> AnyElement {
     let icon = Icon::new(AppIcon::ArrowSync).size(ui(side)).flex_none();
     if cx.reduce_motion() {
         return icon.into_any_element();
@@ -250,6 +222,7 @@ pub struct IconButton {
     content: Option<AnyElement>,
     gap: f32,
     disabled: bool,
+    moves: bool,
     busy: bool,
 }
 
@@ -264,6 +237,7 @@ impl IconButton {
             content: None,
             gap: 6.,
             disabled: false,
+            moves: false,
             busy: false,
         }
     }
@@ -290,6 +264,12 @@ impl IconButton {
         self.style(|button| button.on_click(act))
     }
 
+    /// The icon shows what the button does, when someone gets to it.
+    pub fn moving(mut self) -> Self {
+        self.moves = true;
+        self
+    }
+
     /// Git is working on it: the gesture repeats, and clicks do nothing.
     pub fn busy(mut self, busy: bool) -> Self {
         self.busy = busy;
@@ -314,9 +294,23 @@ impl Selectable for IconButton {
     }
 }
 
+impl Styled for IconButton {
+    fn style(&mut self) -> &mut StyleRefinement {
+        Styled::style(&mut self.button)
+    }
+}
+
+impl InteractiveElement for IconButton {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.button.interactivity()
+    }
+}
+
+impl DropdownMenu for IconButton {}
+
 impl RenderOnce for IconButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { id, icon, side, button, content, gap, disabled, busy } = self;
+        let Self { id, icon, side, button, content, gap, disabled, moves, busy } = self;
         let key = |name: &'static str| ElementId::from((id.clone(), name));
         let focus: FocusHandle =
             window.use_keyed_state(key("focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
@@ -327,7 +321,7 @@ impl RenderOnce for IconButton {
         }
         let (plays, turn) = {
             let attention = attention.read(cx);
-            (attention.has() && !disabled, attention.turn)
+            (moves && attention.has() && !disabled, attention.turn)
         };
         let holder = div()
             .relative()
@@ -361,23 +355,22 @@ impl RenderOnce for IconButton {
                 cx.notify();
             });
         });
-        button.track_focus(&focus).disabled(disabled || busy).relative().child(sensor).child(
-            match content {
-                Some(content) => h_flex()
-                    .when(gap > 6., |row| row.w_full())
-                    .gap(ui(gap))
-                    .child(holder)
-                    .child(content)
-                    .into_any_element(),
-                None => holder,
-            },
-        )
+        let button = button.track_focus(&focus).disabled(disabled || busy).relative();
+        button.when(moves, |button| button.child(sensor)).child(match content {
+            Some(content) => h_flex()
+                .when(gap > 6., |row| row.w_full())
+                .gap(ui(gap))
+                .child(holder)
+                .child(content)
+                .into_any_element(),
+            None => holder,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Attention, Gesture, Pose, REST, at, gesture, pose, turned};
+    use super::{Attention, Gesture, Pose, REST, gesture, pose, turned};
     use crate::assets::AppIcon;
 
     fn moment(icon: AppIcon, time: f32) -> Pose {
@@ -396,16 +389,14 @@ mod tests {
         assert!(moment(AppIcon::ArrowDown, 0.44).y > 2.);
         assert_eq!(moment(AppIcon::Undo, 0.4), turned(-40.));
         assert_eq!(moment(AppIcon::Redo, 0.4), turned(40.));
-        assert_eq!(moment(AppIcon::ArrowLeft, 0.4), at(-3., 0.));
     }
 
     #[test]
     fn a_gesture_ends_with_the_icon_as_it_was() {
-        let icons = [AppIcon::ArrowUp, AppIcon::ArrowDown, AppIcon::Archive, AppIcon::Delete];
-        for icon in icons.into_iter().chain([AppIcon::Pin, AppIcon::SplitVertical]) {
+        for icon in [AppIcon::ArrowUp, AppIcon::ArrowDown, AppIcon::Archive, AppIcon::History] {
             assert_eq!(moment(icon, 1.), REST, "{icon:?}");
         }
-        // A quarter turn leaves these three looking the same.
+        // A quarter turn leaves it looking the same.
         assert_eq!(moment(AppIcon::Settings, 1.), turned(90.));
     }
 

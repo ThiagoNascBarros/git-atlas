@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{GitError, Repository, check, output};
+use super::{GitError, Repository, output, run};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignatureKind {
@@ -61,7 +61,7 @@ impl Repository {
         let mut command = self.reader();
         command.args(options.iter().flat_map(|option| ["-c", option]));
         command.args(["show", "--no-patch", "--format=%G?%x1f%GS%x1f%GF%x1f%GK%x1f%GG"]);
-        let output = check(output(command.args(["--end-of-options", hash]))?)?;
+        let output = run(command.args(["--end-of-options", hash]))?;
         Ok(Some(parse(kind, &String::from_utf8_lossy(&output))))
     }
 

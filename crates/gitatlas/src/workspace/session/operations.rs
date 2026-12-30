@@ -1,6 +1,6 @@
 //! What changes the repository: each thing runs in the background, through the engine.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, thread};
 
 use gitatlas_core::vcs::{
     engine::{Direction, Engine, Entry},
@@ -51,7 +51,40 @@ impl RepositorySession {
         cx: &mut Context<Self>,
     ) {
         let engine = self.engine.clone();
-        let done = cx.background_spawn(async move { act(&engine) });
+        Self::finish(cx.background_spawn(async move { act(&engine) }), then, cx);
+    }
+
+    /// The same, on a thread of its own: it may wait for minutes, for a server or for the user.
+    pub(super) fn perform_online<T: Send + 'static>(
+        &mut self,
+        act: impl FnOnce(&Engine) -> Result<T, GitError> + Send + 'static,
+        then: impl FnOnce(&mut Self, Result<T, GitError>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let wait = self.stop_auto_fetch();
+        let (engine, (sender, receiver)) = (self.engine.clone(), async_channel::bounded(1));
+        let started = thread::Builder::new().name("network".into()).spawn(move || {
+            wait();
+            sender.try_send(act(&engine)).ok();
+        });
+        let done = async move {
+            started?;
+            receiver.recv().await.unwrap_or(Err(GitError::Cancelled))
+        };
+        let then = |this: &mut Self, done: Result<T, GitError>, cx: &mut Context<Self>| {
+            if done.is_ok() {
+                this.trust_server_again(cx);
+            }
+            then(this, done, cx);
+        };
+        Self::finish(done, then, cx);
+    }
+
+    fn finish<T: 'static>(
+        done: impl Future<Output = Result<T, GitError>> + 'static,
+        then: impl FnOnce(&mut Self, Result<T, GitError>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
             let done = done.await;
             this.update(cx, |this, cx| {
@@ -103,6 +136,10 @@ impl RepositorySession {
                 if let Some(source) = self.source_of(*kind, change, cx) {
                     self.look_at_file(&source, *tab, cx);
                 }
+            }
+            FilesEvent::Resolve(path) => self.open_conflict(path.clone(), cx),
+            FilesEvent::TakeSide(files, side) => {
+                self.take_side(files.iter().map(|it| it.path.clone()).collect(), *side, cx);
             }
             // For who has the window.
             FilesEvent::EditIgnore => {}
@@ -249,15 +286,21 @@ impl RepositorySession {
                 Direction::Back => engine.undo(),
                 Direction::Forward => engine.redo(),
             };
-            done?.map_or(Ok(None), |entry| engine.folder_left(&entry))
+            let Some(entry) = done? else { return Ok((None, None)) };
+            let folder = engine.folder_left(&entry)?;
+            Ok::<_, GitError>((entry.notice, folder))
         });
         cx.spawn(async move |this, cx| {
             let done = done.await;
             this.update(cx, |this, cx| {
                 match done {
-                    Ok(None) => {}
-                    Ok(Some(folder)) => cx.emit(SessionEvent::FolderLeft(folder)),
                     Err(error) => report(&error, cx),
+                    Ok((notice, folder)) => {
+                        notice.into_iter().for_each(|it| {
+                            cx.emit(SessionEvent::Attention(it.into()));
+                        });
+                        folder.into_iter().for_each(|it| cx.emit(SessionEvent::FolderLeft(it)));
+                    }
                 }
                 this.refresh(Changed::everything(), cx).detach();
             })

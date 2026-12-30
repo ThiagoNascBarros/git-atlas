@@ -70,7 +70,7 @@ fn tells_why_one_cannot_be_added() {
     let missing = bench.add_from(Path::new("/nada"), "vendor/lib", None).unwrap_err();
     assert_eq!(missing.code(), "repository-missing");
     let branch = bench.add_from(library.path(), "vendor/lib", Some("nenhuma")).unwrap_err();
-    assert_eq!(branch.code(), "branch-missing");
+    assert_eq!(branch.code(), "submodule-branch-missing");
     assert!(branch.to_string().contains("nenhuma"), "{branch}");
     let empty = bench.add_from(Sandbox::new().path(), "vendor/lib", None).unwrap_err();
     assert_eq!(empty.code(), "repository-empty");

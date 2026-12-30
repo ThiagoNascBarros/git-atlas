@@ -13,6 +13,11 @@ Copyright: Microsoft Corporation
 License: MIT
  See LICENSE.fluent-icons in this directory.
 
+Files: icons/logo-*
+Copyright: Simple Icons Contributors
+License: CC0-1.0
+ See LICENSE.simple-icons in this directory. The logos are trademarks of their owners.
+
 Files: fonts/Inter-*
 Copyright: The Inter Project Authors
 License: OFL-1.1

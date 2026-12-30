@@ -5,7 +5,7 @@ use gpui_kit::{
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
     component::{
-        Icon, StyledExt as _,
+        Disableable as _, Icon, StyledExt as _,
         button::{Button, ButtonVariants as _},
         h_flex, v_flex,
     },
@@ -22,24 +22,51 @@ use crate::{
 /// The way out and the button that goes on, at the end.
 pub fn footer(
     close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    submit: Button,
+    submit: impl Into<Option<Button>>,
 ) -> impl IntoElement {
+    footer_with("Cancelar", close, submit)
+}
+
+/// The same, when the way out has a name of its own.
+pub fn footer_with(
+    cancel: impl Into<SharedString>,
+    close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    submit: impl Into<Option<Button>>,
+) -> impl IntoElement {
+    let cancel = cancel.into();
     h_flex()
         .gap(ui(8.))
         .child(div().flex_1())
         .child(
             Button::new("cancel")
                 .ghost()
-                .label("Cancelar")
-                .accessibility_label("Cancelar")
+                .label(cancel.clone())
+                .accessibility_label(cancel)
                 .on_click(close),
         )
-        .child(submit)
+        .children(submit.into())
 }
 
 /// A field with its name over it.
 pub fn labeled(name: &'static str, field: impl IntoElement) -> Div {
     v_flex().gap(ui(4.)).child(div().font_semibold().child(name)).child(field)
+}
+
+/// A field for a folder, with a button that asks the system for one.
+pub fn folder_field(
+    name: &'static str,
+    field: impl IntoElement,
+    is_disabled: bool,
+    browse: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let button = Button::new("browse")
+        .icon(Icon::new(AppIcon::FolderOpen).size(ui(16.)))
+        .label("Escolher")
+        .accessibility_label("Escolher uma pasta")
+        .disabled(is_disabled)
+        .on_click(browse);
+    let field = h_flex().gap(ui(8.)).child(div().flex_1().min_w_0().child(field)).child(button);
+    labeled(name, field)
 }
 
 /// Why it was not done, in the form where it can be fixed.

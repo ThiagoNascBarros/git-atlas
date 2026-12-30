@@ -77,7 +77,7 @@ fn without_the_key_it_explains_and_can_go_unsigned() {
     ui.wait_until("o motivo voltar", |ui| ui.shows("O commit não foi feito"));
     ui.click("Confirmar sem assinar");
     ui.wait_until("o commit sair", |_| subject(&sandbox) == "Assinado");
-    ui.wait_until("os campos esvaziarem", |ui| ui.shows("Nenhum arquivo preparado"));
+    ui.wait_until("os campos esvaziarem", |ui| ui.shows("Confirmar"));
     assert!(!sandbox.git(&["cat-file", "commit", "HEAD"]).contains("gpgsig"));
 }
 

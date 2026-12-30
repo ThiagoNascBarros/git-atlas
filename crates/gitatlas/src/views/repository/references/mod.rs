@@ -10,31 +10,31 @@ use gitatlas_core::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    ParentElement as _, Render, Role, ScrollStrategy, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, UniformListScrollHandle,
-    Window,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
+    Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled,
+    TestSupportExt as _, UniformListScrollHandle, Window,
     component::{
         Icon, StyledExt as _, h_flex,
         input::{Input, InputEvent, InputState},
-        menu::ContextMenuExt,
+        menu::{ContextMenuExt as _, ShowContextMenu},
         scroll::ScrollableElement as _,
         tooltip::Tooltip,
         v_flex,
     },
-    div,
+    div, point,
     prelude::FluentBuilder as _,
     px, relative, uniform_list,
 };
 
 use self::rows::{Folders, Group, Item, Key, Row, Sign, moved, rows};
 use super::{
-    menu::{self, Request, Shortcut, Target},
+    drag::with_drag,
+    menu::{self, Around, Menu, Request, Shortcut, Target},
     seen::Seen,
 };
 use crate::{
     assets::AppIcon,
-    theme::{colors, ui},
+    theme::{colors, ui, ui_px},
     views::widgets::empty,
 };
 
@@ -54,10 +54,9 @@ pub enum ReferencesEvent {
 pub struct ReferencesView {
     references: References,
     folders: Folders,
-    seen: Seen,
     closed: ClosedGroups,
     rows: Vec<Row>,
-    is_read_only: bool,
+    around: Around,
     selected: Option<Key>,
     /// The tooltip of a row would be over its menu.
     has_menu: bool,
@@ -74,10 +73,9 @@ impl ReferencesView {
         Self {
             references: References::default(),
             folders: Folders::default(),
-            seen: Seen::default(),
             closed,
             rows: rows(&References::default(), &Folders::default(), closed, "", &Seen::default()),
-            is_read_only: false,
+            around: Around::default(),
             selected: None,
             has_menu: false,
             query: None,
@@ -87,7 +85,7 @@ impl ReferencesView {
     }
 
     pub fn set_read_only(&mut self, is_read_only: bool, cx: &mut Context<Self>) {
-        self.is_read_only = is_read_only;
+        self.around.is_read_only = is_read_only;
         cx.notify();
     }
 
@@ -118,8 +116,9 @@ impl ReferencesView {
     }
 
     pub fn set(&mut self, references: References, seen: Seen, cx: &mut Context<Self>) {
-        if references != self.references || seen != self.seen {
-            (self.references, self.seen) = (references, seen);
+        if references != self.references || seen != self.around.seen {
+            self.around.set_references(&references);
+            (self.references, self.around.seen) = (references, seen);
             self.update_rows(cx);
         }
     }
@@ -134,7 +133,7 @@ impl ReferencesView {
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         let query = self.query.as_ref().map(|query| query.read(cx).value());
         let query = query.unwrap_or_default();
-        self.rows = rows(&self.references, &self.folders, self.closed, &query, &self.seen);
+        self.rows = rows(&self.references, &self.folders, self.closed, &query, &self.around.seen);
         cx.notify();
     }
 
@@ -172,18 +171,31 @@ impl ReferencesView {
 
     /// Whether the shortcut does something with the selected row.
     fn on_shortcut(&mut self, shortcut: Shortcut, cx: &mut Context<Self>) -> bool {
-        let target = match self.selected_row().map(|at| &self.rows[at]) {
-            Some(Row::Item(_, item)) => Some(item.target.clone()),
-            Some(Row::Title { group, name, .. }) => group.target(name),
-            None => None,
-        };
+        let target = self.selected_row().and_then(|at| target(&self.rows[at]));
         let Some(target) = target else { return false };
-        let request = menu::request_for(shortcut, &target, self.is_read_only, &self.seen, cx);
+        let request = menu::request_for(shortcut, &target, &self.around, cx);
         let is_done = request.is_some();
         if let Some(request) = request {
             cx.emit(ReferencesEvent::Ask(request));
         }
         is_done
+    }
+
+    /// The menu of the selected row, under it, as a right click would show.
+    fn open_menu(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.selected_row() else { return };
+        let Some(target) = target(&self.rows[at]) else { return };
+        let groups = menu::items(&target, &self.around);
+        if groups.is_empty() {
+            return;
+        }
+        let list = self.scroll.0.borrow().base_handle.clone();
+        let bounds = list.bounds();
+        let below = ui_px(ROW, cx) * (at + 1) as f32 + list.offset().y;
+        let at = point(bounds.left() + ui_px(28., cx), bounds.top() + below);
+        let menu = Menu { title: None, groups, at, keys: true };
+        self.has_menu = true;
+        cx.emit(ReferencesEvent::Ask(Request::Open(menu)));
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -278,6 +290,37 @@ impl ReferencesView {
         match group.target(name) {
             Some(target) => self.with_menu(row, &target, cx),
             None => row.into_any_element(),
+        }
+    }
+
+    /// What a right click on the row offers.
+    fn with_menu(
+        &self,
+        row: impl ParentElement + Styled + InteractiveElement + IntoElement + 'static,
+        target: &Target,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let groups = menu::items(target, &self.around);
+        if groups.is_empty() {
+            return row.into_any_element();
+        }
+        let ask = self.ask(cx);
+        row.context_menu(move |it, window, cx| {
+            menu::build(it, &groups, true, ask.clone(), window, cx)
+        })
+        .into_any_element()
+    }
+
+    /// Hands to the window what a menu asks for.
+    fn ask(&self, cx: &Context<Self>) -> impl Fn(Request, &mut App) + Clone + use<> {
+        let this = cx.weak_entity();
+        move |request, cx| {
+            this.update(cx, |this, cx| {
+                // The tooltip of the row would be over the menu that comes.
+                this.has_menu |= matches!(request, Request::Drop { .. });
+                cx.emit(ReferencesEvent::Ask(request));
+            })
+            .ok();
         }
     }
 
@@ -376,29 +419,12 @@ impl ReferencesView {
                         true => it.child("fora do grafo"),
                         false => it.children(signs(item.sign, cx)),
                     }),
-            )
-            .test_support();
-        self.with_menu(row, &item.target, cx)
-    }
-
-    fn with_menu(
-        &self,
-        row: impl ContextMenuExt + IntoElement + 'static,
-        target: &Target,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let groups = menu::items(target, self.is_read_only, &self.seen);
-        if groups.is_empty() {
-            return row.into_any_element();
-        }
-        let this = cx.weak_entity();
-        row.context_menu(move |it, _, _| {
-            let this = this.clone();
-            menu::build(it, &groups, true, move |request, cx| {
-                this.update(cx, |_, cx| cx.emit(ReferencesEvent::Ask(request))).ok();
-            })
-        })
-        .into_any_element()
+            );
+        let row = match self.around.is_read_only {
+            true => row,
+            false => with_drag(row, &item.target, self.ask(cx)),
+        };
+        self.with_menu(row.test_support(), &item.target, cx)
     }
 
     /// The field that filters, made the first time.
@@ -455,6 +481,14 @@ fn signs(sign: Sign, cx: &App) -> Vec<AnyElement> {
     }
 }
 
+/// What the menu of a row is about.
+fn target(row: &Row) -> Option<Target> {
+    match row {
+        Row::Item(_, item) => Some(item.target.clone()),
+        Row::Title { group, name, .. } => group.target(name),
+    }
+}
+
 impl Render for ReferencesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.query(window, cx);
@@ -500,6 +534,7 @@ impl Render for ReferencesView {
                     .track_focus(&self.focus_handle)
                     .tab_index(0)
                     .on_key_down(cx.listener(Self::on_key))
+                    .on_action(cx.listener(|this, _: &ShowContextMenu, _, cx| this.open_menu(cx)))
                     .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                         this.has_menu = event.button == MouseButton::Right;
                         cx.notify();

@@ -125,12 +125,23 @@ impl Repository {
         skip: usize,
         limit: usize,
     ) -> Result<Vec<Commit>, GitError> {
+        let tips = tips.arguments();
+        let revisions: Vec<_> =
+            tips.iter().map(String::as_str).chain(more.iter().copied()).collect();
+        self.log_of(&revisions, skip, limit)
+    }
+
+    /// The same, but only of these.
+    pub(super) fn log_of(
+        &self,
+        revisions: &[&str],
+        skip: usize,
+        limit: usize,
+    ) -> Result<Vec<Commit>, GitError> {
         let (skip, limit) = (format!("--skip={skip}"), format!("--max-count={limit}"));
         let format = format!("--format={FORMAT}");
         let mut arguments = vec!["log", "--date-order", "-z", &skip, &limit, &format];
-        let tips = tips.arguments();
-        arguments.extend(tips.iter().map(String::as_str));
-        arguments.extend(more);
+        arguments.extend(revisions);
         arguments.push("--");
         Ok(parse_all(&self.run(arguments)?))
     }

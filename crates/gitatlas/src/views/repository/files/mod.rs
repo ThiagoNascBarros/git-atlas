@@ -12,7 +12,7 @@ use std::{
 
 use gitatlas_core::vcs::{
     engine::Ignore,
-    git::{Change, ChangeKind},
+    git::{Change, ChangeKind, MergeSide},
 };
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Hsla, InteractiveElement as _,
@@ -32,9 +32,10 @@ use gpui_kit::{
     px, uniform_list,
 };
 
+pub(super) use self::selection::Reach;
 use self::{
     rows::{Row, rows},
-    selection::{Reach, Selection},
+    selection::Selection,
 };
 use super::file::FileTab;
 use crate::{
@@ -50,6 +51,8 @@ const ROW: f32 = 28.;
 pub enum SectionKind {
     /// What a commit changed.
     Commit,
+    /// What is different between two points.
+    Compared,
     Conflicts,
     Unstaged,
     Staged,
@@ -59,6 +62,7 @@ impl SectionKind {
     fn title(self) -> &'static str {
         match self {
             Self::Commit => "Arquivos",
+            Self::Compared => "Arquivos diferentes",
             Self::Conflicts => "Com conflito",
             Self::Unstaged => "Não preparados",
             Self::Staged => "Preparados",
@@ -86,6 +90,10 @@ pub enum FilesEvent {
     Ignore(Vec<Ignore>),
     /// Take these out of the repository, but not out of the folder.
     Untrack(Vec<Change>),
+    /// Solve the conflicts of this file.
+    Resolve(PathBuf),
+    /// These files, whole, as this side has them.
+    TakeSide(Vec<Change>, MergeSide),
     /// Show the whole `.gitignore`.
     EditIgnore,
     /// Show the commits that changed this file, or who wrote each of its lines.
@@ -183,7 +191,7 @@ impl FilesView {
 
     /// Whether the files of this section can go to the other one.
     fn can_move(&self, kind: SectionKind) -> bool {
-        kind != SectionKind::Commit && !self.is_read_only
+        !matches!(kind, SectionKind::Commit | SectionKind::Compared) && !self.is_read_only
     }
 
     /// Stages what is not, and the other way around.
@@ -205,6 +213,13 @@ impl FilesView {
     fn discard(&self, kind: SectionKind, files: Vec<Change>, cx: &mut Context<Self>) {
         if !files.is_empty() && self.can_discard(kind) {
             cx.emit(FilesEvent::Discard(files));
+        }
+    }
+
+    /// The first of them is what shows.
+    fn resolve(&self, kind: SectionKind, files: &[Change], cx: &mut Context<Self>) {
+        if let (SectionKind::Conflicts, Some(file)) = (kind, files.first()) {
+            cx.emit(FilesEvent::Resolve(file.path.clone()));
         }
     }
 
@@ -234,10 +249,11 @@ impl FilesView {
         let goes_down = match event.keystroke.key.as_str() {
             "up" => false,
             "down" => true,
-            key @ ("space" | "delete") => {
+            key @ ("space" | "delete" | "enter") => {
                 cx.stop_propagation();
                 let Some((kind, files)) = self.selected_files() else { return };
                 return match key {
+                    "enter" => self.resolve(kind, &files, cx),
                     "space" => self.move_files(kind, files, cx),
                     _ => self.discard(kind, files, cx),
                 };
@@ -310,15 +326,6 @@ impl FilesView {
                     this.move_files(kind, files.unwrap_or_default(), cx);
                 }))
         });
-        let discard = (self.can_discard(kind) && !section.files.is_empty()).then(|| {
-            icon_button("discard-all", AppIcon::Undo, "Descartar tudo").on_click(cx.listener(
-                move |this, _, _, cx| {
-                    let content = this.sections.iter().find(|section| section.kind == kind);
-                    let files = content.map(|content| content.files.clone());
-                    this.discard(kind, files.unwrap_or_default(), cx);
-                },
-            ))
-        });
         h_flex()
             .h(ui(ROW))
             .w_full()
@@ -334,7 +341,7 @@ impl FilesView {
                     .font_weight(gpui_kit::FontWeight::NORMAL)
                     .child(section.files.len().to_string()),
             )
-            .child(h_flex().flex_none().gap(ui(2.)).children(discard).children(button))
+            .children(button)
             .into_any_element()
     }
 
@@ -440,6 +447,11 @@ impl FilesView {
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus_handle.focus(window, cx);
                 this.open(section, index, event.modifiers().into(), cx);
+                // The arrows only show the differences: this is another screen.
+                let selected = this.selected_files().filter(|(_, files)| files.len() == 1);
+                if let Some((kind, files)) = selected {
+                    this.resolve(kind, &files, cx);
+                }
             }))
             .when(!self.has_menu, |row| {
                 row.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
@@ -494,7 +506,7 @@ impl FilesView {
     }
 }
 
-fn file_name(path: &Path) -> String {
+pub(super) fn file_name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 

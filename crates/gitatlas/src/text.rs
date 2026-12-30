@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gitatlas_core::vcs::git::Status;
+use gitatlas_core::vcs::git::{Progress, Status};
 use jiff::{Timestamp, tz::TimeZone};
 
 /// `1 arquivo alterado`, `3 arquivos alterados`.
@@ -77,22 +77,39 @@ pub fn short_path(path: &Path, home: &Path) -> String {
     }
 }
 
-/// The way back from `short_path`, for what the user wrote.
-pub fn long_path(text: &str, home: &Path) -> PathBuf {
-    match text.strip_prefix('~') {
+/// The other way around. `None` when it does not say where it starts.
+pub fn long_path(text: &str, home: &Path) -> Option<PathBuf> {
+    let text = text.trim();
+    let path = match text.strip_prefix('~') {
         Some("") => home.to_path_buf(),
-        Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
-        _ => PathBuf::from(text),
-    }
+        Some(rest) => home.join(rest.strip_prefix('/')?),
+        None => PathBuf::from(text),
+    };
+    path.is_absolute().then_some(path)
 }
 
-/// What is checked out.
+/// As in `Recebendo objetos, 62%, 4,1 MB por segundo`.
+pub fn progress_text(progress: &Progress) -> String {
+    let mut text = progress.stage.to_owned();
+    if let Some(percent) = progress.percent {
+        text += &format!(", {percent}%");
+    }
+    // `12,40 MiB | 4,10 MiB/s`
+    let speed = progress.detail.split_once(" | ").and_then(|(_, it)| it.strip_suffix("/s"));
+    if let Some(speed) = speed {
+        text += &format!(", {} por segundo", speed.replace("iB", "B").replace("bytes", "B"));
+    }
+    text
+}
+
+/// What is checked out. During a rebase, the branch that will be.
 pub fn branch(status: &Status) -> String {
+    let rebased = || status.operation.as_ref()?.branch.clone();
     let outside = || match &status.bisect {
         Some(bisect) => format!("bisect em {}", &bisect.head[..7]),
         None => "fora de uma branch".into(),
     };
-    status.branch.clone().unwrap_or_else(outside)
+    status.branch.clone().or_else(rebased).unwrap_or_else(outside)
 }
 
 /// What most needs attention in a repository, in a few words.
@@ -156,5 +173,24 @@ mod tests {
         assert_eq!(short_path(Path::new("/home/ana/a/b"), home), "~/a/b");
         assert_eq!(short_path(home, home), "~");
         assert_eq!(short_path(Path::new("/home/anabela"), home), "/home/anabela");
+        assert_eq!(long_path(" ~/a/b ", home).unwrap(), Path::new("/home/ana/a/b"));
+        assert_eq!(long_path("~", home).unwrap(), home);
+        assert_eq!(long_path("/srv/a", home).unwrap(), Path::new("/srv/a"));
+        for wrong in ["", "a/b", "~bruno/a"] {
+            assert_eq!(long_path(wrong, home), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn progress_is_told_in_words() {
+        let progress = |percent, detail: &str| {
+            progress_text(&Progress { stage: "Recebendo objetos", percent, detail: detail.into() })
+        };
+        assert_eq!(
+            progress(Some(62), "12,40 MiB | 4,10 MiB/s"),
+            "Recebendo objetos, 62%, 4,10 MB por segundo"
+        );
+        assert_eq!(progress(None, ""), "Recebendo objetos");
+        assert_eq!(progress(Some(5), "212 bytes"), "Recebendo objetos, 5%");
     }
 }

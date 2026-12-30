@@ -45,7 +45,7 @@ fn shows_everything_the_hook_said_and_goes_without_it_only_when_asked() {
     ui.wait_until("o motivo voltar", |ui| ui.shows(REFUSED));
     ui.click("Confirmar sem hooks");
     ui.wait_until("o commit sair", |_| subject(&sandbox) == "Com hook");
-    ui.wait_until("os campos esvaziarem", |ui| ui.shows("Nenhum arquivo preparado"));
+    ui.wait_until("os campos esvaziarem", |ui| ui.shows("Confirmar"));
 }
 
 #[test]

@@ -13,7 +13,7 @@ use super::{
     network::{BUSY, Online},
     operations::done,
 };
-use crate::views::repository::SideTab;
+use crate::views::repository::Side;
 
 impl RepositorySession {
     /// Apart from the rest, since each one is another repository. A problem is one that the rest
@@ -46,7 +46,7 @@ impl RepositorySession {
         self.close_diff(cx);
         self.chosen_submodule = Some(chosen.path.clone());
         self.show_submodule(Some(chosen), Distance::default(), cx);
-        self.view.update(cx, |it, cx| it.show_side(SideTab::Submodule, cx));
+        self.view.update(cx, |it, cx| it.show_side(Side::Submodule, cx));
         // And its commits.
         self.read_submodules(cx);
     }
@@ -60,8 +60,8 @@ impl RepositorySession {
         let is_gone = chosen.is_none();
         self.view.update(cx, |view, cx| {
             view.submodule().clone().update(cx, |it, cx| it.set(chosen, distance, cx));
-            if is_gone && view.side() == SideTab::Submodule {
-                view.show_side(SideTab::Changes, cx);
+            if is_gone && view.side() == Side::Submodule {
+                view.show_side(Side::Changes, cx);
             }
         });
         if is_gone {

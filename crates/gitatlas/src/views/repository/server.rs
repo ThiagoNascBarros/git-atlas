@@ -9,6 +9,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         h_flex,
         menu::{DropdownMenu as _, PopupMenuItem},
+        tooltip::Tooltip,
     },
     div,
     prelude::FluentBuilder as _,
@@ -16,7 +17,7 @@ use gpui_kit::{
 };
 use jiff::Timestamp;
 
-use super::{RepositoryEvent, RepositoryView};
+use super::{RepositoryEvent, RepositoryView, menu::Request};
 use crate::{
     assets::AppIcon,
     text::{count, fetched},
@@ -74,17 +75,17 @@ impl Work {
 pub(super) struct Server {
     work: Option<Work>,
     last_fetch: Option<Timestamp>,
+    /// Why nothing comes without asking.
+    auto_fetch_problem: Option<SharedString>,
     /// What the user chose here, and what Git's configuration says.
     chosen: Option<PullMode>,
     configured: Option<PullMode>,
 }
 
-/// The server of a branch, for who reads.
+/// The server that gets a branch, for who reads.
 pub fn server_of(references: &References, branch: &str) -> Option<String> {
     let branch = references.local.iter().find(|it| it.name == branch)?;
-    let upstream = branch.upstream.as_ref()?;
-    let there = references.remote.iter().find(|it| it.full_name() == *upstream)?;
-    Some(there.remote.clone())
+    branch.sends_to.clone()
 }
 
 fn name(mode: PullMode) -> &'static str {
@@ -113,6 +114,11 @@ impl RepositoryView {
     /// What is talking to a server.
     pub fn work(&self) -> Option<&Work> {
         self.server.work.as_ref()
+    }
+
+    pub fn set_auto_fetch_problem(&mut self, problem: Option<String>, cx: &mut Context<Self>) {
+        self.server.auto_fetch_problem = problem.map(Into::into);
+        cx.notify();
     }
 
     pub fn is_working(&self) -> bool {
@@ -178,7 +184,7 @@ impl RepositoryView {
             .disabled(is_blocked)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Fetch)));
         let pull = tool("pull", AppIcon::ArrowDown, "Puxar", status.behind, WorkKind::Pull)
-            .disabled(is_blocked || !has_branch || status.upstream.is_none())
+            .disabled(is_blocked || status.branch.is_none() || status.upstream.is_none())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::Pull)));
         let push = tool("push", AppIcon::ArrowUp, "Enviar", status.ahead, WorkKind::Push)
             .disabled(is_blocked || !has_branch)
@@ -220,6 +226,11 @@ impl RepositoryView {
                         item("Puxar todas as branches", RepositoryEvent::PullAll)
                             .icon(Icon::new(AppIcon::ArrowDown)),
                     )
+                    .separator()
+                    .item(
+                        item("Configurar remotos", RepositoryEvent::Ask(Request::Remotes))
+                            .icon(Icon::new(AppIcon::Settings)),
+                    )
             })
     }
 
@@ -234,9 +245,29 @@ impl RepositoryView {
                 .test_support()
         };
         let Some(work) = &self.server.work else {
-            let last = self.server.last_fetch?;
-            let line = line(fetched(last, Timestamp::now())).flex_none();
-            return Some(line.text_color(colors(cx).secondary).into_any_element());
+            let last = self.server.last_fetch.map(|last| fetched(last, Timestamp::now()));
+            let problem = self.server.auto_fetch_problem.clone().map(|problem| {
+                let text = if last.is_some() { "" } else { "Sem busca automática" };
+                h_flex()
+                    .id("auto-fetch-problem")
+                    .role(Role::Status)
+                    .aria_label(problem.clone())
+                    .gap(ui(6.))
+                    .child(Icon::new(AppIcon::Warning).size(ui(14.)).text_color(colors(cx).warning))
+                    .child(text)
+                    .tooltip(move |window, cx| Tooltip::new(problem.clone()).build(window, cx))
+                    .test_support()
+            });
+            if last.is_none() && problem.is_none() {
+                return None;
+            }
+            let row = h_flex()
+                .flex_none()
+                .gap(ui(6.))
+                .text_color(colors(cx).secondary)
+                .children(problem)
+                .children(last.map(line));
+            return Some(row.into_any_element());
         };
         let cancel = Button::new("cancel-work")
             .ghost()

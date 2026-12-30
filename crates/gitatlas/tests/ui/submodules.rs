@@ -263,7 +263,8 @@ fn discarding_everything_leaves_the_submodules() {
     sandbox.write("a.txt", "dois\n");
     let mut ui = open(sandbox.path());
     ui.wait_until("the submodules", |ui| ui.shows(AHEAD));
-    ui.click("Descartar tudo");
+    ui.click("Ferramentas das alterações");
+    ui.click("Descartar tudo que não foi preparado");
     ui.wait_until("the end", |ui| ui.shows("a.txt foi descartado."));
     assert_eq!(sandbox.read("a.txt"), "um\n");
     assert!(ui.shows(AHEAD));

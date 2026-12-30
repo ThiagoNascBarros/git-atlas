@@ -1,5 +1,6 @@
 //! The list of commits, with the graph beside it.
 
+mod choice;
 mod graph;
 mod labels;
 
@@ -12,11 +13,15 @@ use gitatlas_core::vcs::git::{
     Bisect, Commit, GraphRow, HistoryPage, Person, References, SearchQuery,
 };
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, ElementId, EventEmitter, FocusHandle, HighlightStyle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Render, Role, ScrollStrategy, StatefulInteractiveElement as _,
-    Styled as _, StyledText, TestSupportExt as _, UniformListScrollHandle, Window,
-    component::{h_flex, menu::ContextMenuExt, scroll::ScrollableElement as _},
+    AnyElement, App, ClickEvent, Context, ElementId, EventEmitter, FocusHandle, HighlightStyle,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
+    Render, Role, ScrollStrategy, StatefulInteractiveElement as _, Styled as _, StyledText,
+    TestSupportExt as _, UniformListScrollHandle, Window,
+    component::{
+        h_flex,
+        menu::{ContextMenuExt, ShowContextMenu},
+        scroll::ScrollableElement as _,
+    },
     div,
     prelude::FluentBuilder as _,
     px, uniform_list,
@@ -28,7 +33,8 @@ use self::{
     labels::{Label, LabelKind, labels, render_label},
 };
 use super::{
-    menu::{self, Request, Shortcut, Target},
+    drag::with_drag,
+    menu::{self, Around, Request, Shortcut, Target},
     seen::Seen,
 };
 use crate::{
@@ -75,11 +81,17 @@ pub struct HistoryView {
     rows: Vec<GraphRow>,
     lanes: usize,
     labels: HashMap<String, Vec<Label>>,
-    seen: Seen,
+    /// The one that is open.
     selected: Option<Selection>,
+    /// The commits chosen, with the open one. Empty when it is not a commit.
+    chosen: HashSet<String>,
+    /// Where a range starts.
+    anchor: Option<String>,
+    /// A comparison has this commit, and waits for the other one.
+    other_of: Option<String>,
     search: Option<Search>,
     is_loading: bool,
-    is_read_only: bool,
+    around: Around,
     /// The tooltip of a label would be over its menu.
     has_menu: bool,
     scroll: UniformListScrollHandle,
@@ -96,11 +108,13 @@ impl HistoryView {
             rows: Vec::new(),
             lanes: 0,
             labels: HashMap::new(),
-            seen: Seen::default(),
             selected: None,
+            chosen: HashSet::new(),
+            anchor: None,
+            other_of: None,
             search: None,
             is_loading: true,
-            is_read_only: false,
+            around: Around::default(),
             has_menu: false,
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
@@ -108,7 +122,7 @@ impl HistoryView {
     }
 
     pub fn set_read_only(&mut self, is_read_only: bool, cx: &mut Context<Self>) {
-        self.is_read_only = is_read_only;
+        self.around.is_read_only = is_read_only;
         cx.notify();
     }
 
@@ -128,6 +142,10 @@ impl HistoryView {
         self.selected.as_ref()
     }
 
+    pub fn chosen(&self) -> &HashSet<String> {
+        &self.chosen
+    }
+
     pub fn has_local_changes(&self) -> bool {
         self.local.is_some()
     }
@@ -141,7 +159,8 @@ impl HistoryView {
         cx: &mut Context<Self>,
     ) {
         self.labels = labels(references, &seen, bisect);
-        self.seen = seen;
+        self.around.set_references(references);
+        self.around.seen = seen;
         cx.notify();
     }
 
@@ -208,40 +227,6 @@ impl HistoryView {
         self.commits.extend(page.commits);
         self.rows.extend(page.rows);
         cx.notify();
-    }
-
-    pub fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
-        self.selected = Some(selection.clone());
-        cx.emit(HistoryEvent::Select(selection));
-        cx.notify();
-    }
-
-    /// The local changes or, without any, what is checked out.
-    pub fn select_first(&mut self, cx: &mut Context<Self>) {
-        let is_head = |labels: &Vec<Label>| labels.iter().any(|it| it.kind.is_checked_out());
-        let head = self.labels.iter().find(|(_, labels)| is_head(labels)).map(|(hash, _)| hash);
-        let index = match head {
-            Some(head) => self.commits.iter().position(|it| it.hash == *head),
-            // The graph may only have other branches.
-            None => Some(0),
-        };
-        let row = if self.local.is_some() { Some(0) } else { index.map(|it| it + self.before()) };
-        if let Some((row, selection)) = row.and_then(|row| Some((row, self.at(row)?))) {
-            self.selected = Some(selection.clone());
-            self.scroll.scroll_to_item(row, ScrollStrategy::Center);
-            cx.emit(HistoryEvent::Fall(selection));
-            cx.notify();
-        }
-    }
-
-    /// Selects a commit and brings it into sight. `false` when it is not in the list.
-    pub fn go_to(&mut self, hash: &str, cx: &mut Context<Self>) -> bool {
-        let Some(index) = self.commits.iter().position(|commit| commit.hash == hash) else {
-            return false;
-        };
-        self.select(Selection::Commit(hash.to_owned()), cx);
-        self.scroll.scroll_to_item(index + self.before(), ScrollStrategy::Center);
-        true
     }
 
     /// Starts to mark what a search finds. `None` ends it.
@@ -316,33 +301,8 @@ impl HistoryView {
         }
     }
 
-    fn selected_row(&self) -> Option<usize> {
-        match self.selected.as_ref()? {
-            Selection::Local => self.local.is_some().then_some(0),
-            Selection::Commit(hash) => {
-                let index = self.commits.iter().position(|commit| commit.hash == *hash)?;
-                Some(index + self.before())
-            }
-        }
-    }
-
-    /// What the menu of a row is about.
-    fn target(&self, selection: &Selection) -> Target {
-        let Selection::Commit(hash) = selection else { return Target::Changes };
-        let labels = self.labels.get(hash).into_iter().flatten();
-        let stash = labels.map(|label| &label.target).find(|it| matches!(it, Target::Stash(_)));
-        stash.cloned().unwrap_or_else(|| Target::Commit(hash.clone()))
-    }
-
-    /// Whether the shortcut does something with the selected row.
-    fn on_shortcut(&mut self, shortcut: Shortcut, cx: &mut Context<Self>) -> bool {
-        let Some(selection) = &self.selected else { return false };
-        let target = self.target(selection);
-        self.ask(shortcut, &target, cx)
-    }
-
     fn ask(&self, shortcut: Shortcut, target: &Target, cx: &mut Context<Self>) -> bool {
-        let request = menu::request_for(shortcut, target, self.is_read_only, &self.seen, cx);
+        let request = menu::request_for(shortcut, target, &self.around, cx);
         let is_done = request.is_some();
         if let Some(request) = request {
             cx.emit(HistoryEvent::Ask(request));
@@ -357,17 +317,18 @@ impl HistoryView {
         target: &Target,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let groups = menu::items(target, self.is_read_only, &self.seen);
+        let groups = menu::items(target, &self.around);
         if groups.is_empty() {
             return element.into_any_element();
         }
-        let keys = matches!(target, Target::Commit(_));
+        let keys = matches!(target, Target::Commit(_) | Target::Commits(_));
         let this = cx.weak_entity();
-        let menu = element.context_menu(move |it, _, _| {
+        let menu = element.context_menu(move |it, window, cx| {
             let this = this.clone();
-            menu::build(it, &groups, keys, move |request, cx| {
+            let ask = move |request, cx: &mut App| {
                 this.update(cx, |_, cx| cx.emit(HistoryEvent::Ask(request))).ok();
-            })
+            };
+            menu::build(it, &groups, keys, ask, window, cx)
         });
         menu.into_any_element()
     }
@@ -387,27 +348,19 @@ impl HistoryView {
                 this.ask(Shortcut::Switch, &target, cx);
             }
         }));
-        self.with_menu(chip.test_support(), &label.target, cx)
-    }
-
-    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let page = 20;
-        let step = match event.keystroke.key.as_str() {
-            "up" => -1,
-            "down" => 1,
-            "pageup" => -page,
-            "pagedown" => page,
-            "home" => isize::MIN,
-            "end" => isize::MAX,
-            _ => return,
+        let this = cx.weak_entity();
+        let chip = match self.around.is_read_only {
+            true => chip,
+            false => with_drag(chip, &label.target, move |request, cx| {
+                this.update(cx, |this, cx| {
+                    // The tooltip of the label would be over the menu that comes.
+                    this.has_menu = true;
+                    cx.emit(HistoryEvent::Ask(request));
+                })
+                .ok();
+            }),
         };
-        cx.stop_propagation();
-        let last = (self.commits.len() + self.before()).saturating_sub(1);
-        let to = self.selected_row().map_or(0, |row| row.saturating_add_signed(step).min(last));
-        if let Some(selection) = self.at(to) {
-            self.select(selection, cx);
-            self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
-        }
+        self.with_menu(chip.test_support(), &label.target, cx)
     }
 
     fn graph_width(&self) -> f32 {
@@ -417,7 +370,7 @@ impl HistoryView {
     fn render_row(&self, at: usize, now: Timestamp, cx: &mut Context<Self>) -> AnyElement {
         let colors = colors(cx);
         let Some(selection) = self.at(at) else { return div().h(ui(ROW)).into_any_element() };
-        let is_selected = self.selected.as_ref() == Some(&selection);
+        let is_selected = self.is_chosen(&selection);
         let (target, pressed) = (self.target(&selection), selection.clone());
         let row = h_flex()
             .id(("commit", at))
@@ -433,14 +386,14 @@ impl HistoryView {
                 MouseButton::Right,
                 cx.listener(move |this, _, window, cx| {
                     this.focus_handle.focus(window, cx);
-                    if this.selected.as_ref() != Some(&pressed) {
+                    if !this.is_chosen(&pressed) {
                         this.select(pressed.clone(), cx);
                     }
                 }),
             )
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus_handle.focus(window, cx);
-                this.select(selection.clone(), cx);
+                this.pick(at, event.modifiers().into(), cx);
             }));
         let graph = |row: &GraphRow, is_loose: bool| {
             let drawing = drawing(row.clone(), is_loose, cx);
@@ -541,6 +494,7 @@ impl Render for HistoryView {
             .track_focus(&self.focus_handle)
             .tab_index(0)
             .on_key_down(cx.listener(Self::on_key))
+            .on_action(cx.listener(|this, _: &ShowContextMenu, _, cx| this.open_menu(cx)))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 this.has_menu = event.button == MouseButton::Right;
                 cx.notify();
