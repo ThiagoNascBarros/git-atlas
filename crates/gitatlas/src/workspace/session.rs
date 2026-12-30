@@ -80,6 +80,10 @@ pub enum SessionEvent {
     Told(SharedString),
     /// Something was done and waits for the user.
     Attention(SharedString),
+    /// What came from the server stopped halfway. It stays told until the operation ends.
+    Halfway(SharedString),
+    /// There is no operation halfway any more, here or in the terminal.
+    OperationEnded,
     /// The server has commits that are not here, and did not take the branch.
     Rejected { branch: String, remote: String, commits: usize },
     /// There is no server to talk to.
@@ -559,8 +563,12 @@ impl RepositorySession {
             self.shown_status = look;
             let shown = self.view.read(cx).status();
             if status != *shown {
+                let has_ended = shown.operation.is_some() && status.operation.is_none();
                 if status.operation != shown.operation {
                     self.conflicts.update(cx, |it, _| it.forget_notes());
+                }
+                if has_ended {
+                    cx.emit(SessionEvent::OperationEnded);
                 }
                 self.view.update(cx, |view, cx| view.set_status(status, cx));
             }

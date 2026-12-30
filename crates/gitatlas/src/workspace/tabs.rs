@@ -159,6 +159,10 @@ impl Workspace {
                 }
                 SessionEvent::Told(text) => Notice::Told(text),
                 SessionEvent::Attention(text) => Notice::Attention(text),
+                SessionEvent::Halfway(text) => Notice::Halfway { text, session: from.entity_id() },
+                SessionEvent::OperationEnded => {
+                    return Notice::take_back_halfway(from.entity_id(), window, cx);
+                }
                 SessionEvent::Done { text, entry } => Notice::Done { text, entry, session: from },
                 SessionEvent::Rejected { branch, remote, commits } => {
                     let workspace = cx.weak_entity();
