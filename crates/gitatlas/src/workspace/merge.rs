@@ -47,8 +47,10 @@ impl Workspace {
                          window: &mut Window,
                          cx: &mut Context<Self>| {
             let title = Some(format!("{} sobre {into}", from.full_name()));
-            let menu = Menu { title, groups: dropped(&from, &into, &preview), at, keys: false };
             let view = session.read(cx).view().clone();
+            let current = view.read(cx).status().branch.as_deref();
+            let groups = dropped(&from, &into, current, &preview);
+            let menu = Menu { title, groups, at, keys: false };
             view.update(cx, |view, cx| view.open_menu(menu, window, cx));
         };
         Self::look_at_merge(session, from, into, window, cx, open);

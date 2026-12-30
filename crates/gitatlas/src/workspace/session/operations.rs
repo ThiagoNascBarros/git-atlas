@@ -2,9 +2,12 @@
 
 use std::{path::PathBuf, thread};
 
-use gitatlas_core::vcs::{
-    engine::{Direction, Engine, Entry},
-    git::{Change, Changed, DiffSource, GitError, LineAction, Lines, Person},
+use gitatlas_core::{
+    tools::Errand,
+    vcs::{
+        engine::{Direction, Engine, Entry},
+        git::{Change, Changed, DiffSource, GitError, LineAction, Lines, Person},
+    },
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 
@@ -136,6 +139,18 @@ impl RepositorySession {
             FilesEvent::Resolve(path) => self.open_conflict(path.clone(), cx),
             FilesEvent::TakeSide(files, side) => {
                 self.take_side(files.iter().map(|it| it.path.clone()).collect(), *side, cx);
+            }
+            FilesEvent::Merge(path) => {
+                let tool = self.tools.merge.clone();
+                self.open_in(tool, Some(Errand::Merge(path.clone())), cx);
+            }
+            FilesEvent::Compare(kind, change) => {
+                let source = self.source_of(*kind, change.clone(), cx);
+                self.open_in(self.tools.compare.clone(), source.map(Errand::Compare), cx);
+            }
+            FilesEvent::Edit(path) => {
+                let tool = self.tools.editor.clone();
+                self.open_in(tool, Some(Errand::Edit(path.clone())), cx);
             }
             // For who has the window.
             FilesEvent::EditIgnore => {}

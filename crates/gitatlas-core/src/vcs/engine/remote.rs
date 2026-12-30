@@ -161,7 +161,7 @@ impl Engine {
         let following = following.ok_or_else(|| GitError::NoUpstream(branch.to_owned()))?;
         let label = format!("Puxar {branch}");
         if is_current {
-            return self.join(label, branch, &following, mode, Vec::new());
+            return self.take_in(label, branch, &following, mode, Vec::new());
         }
         let Some(forward) = self.forward(branch, &following)? else {
             return Ok(Pulled::default());
@@ -201,7 +201,9 @@ impl Engine {
             None => None,
         };
         let mut pulled = match following {
-            Some((branch, following)) => self.join(label, &branch, &following, mode, forwards)?,
+            Some((branch, following)) => {
+                self.take_in(label, &branch, &following, mode, forwards)?
+            }
             None if forwards.is_empty() => Pulled::default(),
             None => {
                 let all: Vec<_> = forwards.iter().collect();
@@ -302,7 +304,7 @@ impl Engine {
     }
 
     /// Joins what came with the branch that is checked out, and moves the others forward.
-    fn join(
+    fn take_in(
         &self,
         label: String,
         branch: &str,

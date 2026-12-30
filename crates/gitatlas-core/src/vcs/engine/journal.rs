@@ -58,6 +58,9 @@ pub struct Entry {
     /// the middle of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) since: Option<u64>,
+    /// There was still something to finish after it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_halfway: bool,
     /// Why Git stopped in the middle, when it was not for a conflict.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
@@ -185,11 +188,6 @@ impl Journal {
 }
 
 impl Entry {
-    /// What had stopped halfway is over.
-    pub fn ends_operation(&self) -> bool {
-        self.since.is_some()
-    }
-
     fn copies(&self) -> impl Iterator<Item = &str> {
         self.delta.copies().map(|copy| copy.content.as_str())
     }

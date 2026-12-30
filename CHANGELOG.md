@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Takes a branch to the top of another, of a tag or of a commit. Before it starts, shows the commits that are made again,
+  warns about the ones that were sent, and keeps the local changes until the end. Undone in a single go (Atlas-036)
+- Arranges the commits of a rebase before it starts: keep, reword, join, discard and change the order, dragging or with
+  the keyboard, with a preview of the result beside them (Atlas-037)
+- Solves conflicts and compares files in other programs: the one in `merge.tool` and `diff.tool` of Git, Meld, KDiff3,
+  VS Code, Olaria or a command of the user, chosen in the settings (Atlas-038)
+- Writes the message of an old commit again, joins commits that come one after the other and divides a commit in two, by
+  file or by part of a file. The files in the folder and the local changes stay as they are, and each one is undone in a
+  single go (Atlas-039)
+- A branch dragged over another can also be taken to the top of it (Atlas-039)
+
 ## 0.5.0 - 2026-12-29
 
 - Fetches, pulls and sends, with the progress in the status bar and a way to stop. Pulls a branch while on another one,

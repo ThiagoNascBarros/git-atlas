@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     support::fs::{read_json, write_json},
+    tools::ToolSettings,
     vcs::git::PullMode,
 };
 
@@ -54,6 +55,8 @@ pub struct Settings {
     pub author_photos: bool,
     /// `None` is the one the system finds.
     pub git_program: Option<PathBuf>,
+    /// The programs that solve conflicts and compare files.
+    pub tools: ToolSettings,
     /// `None` is what each repository has in Git's configuration.
     pub pull: Option<PullMode>,
     pub auto_fetch: AutoFetch,
@@ -71,7 +74,8 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
-    use super::{AutoFetch, PullMode, Settings, ThemeChoice};
+    use super::{AutoFetch, PullMode, Settings, ThemeChoice, ToolSettings};
+    use crate::tools::{ToolChoice, ToolSetting};
 
     #[test]
     fn a_choice_is_kept_and_unknown_fields_are_ignored() {
@@ -83,6 +87,10 @@ mod tests {
             reduce_motion: true,
             author_photos: true,
             git_program: Some("/opt/git".into()),
+            tools: ToolSettings {
+                merge: ToolSetting { choice: ToolChoice::KDiff3, command: "x \"$MERGED\"".into() },
+                ..ToolSettings::default()
+            },
             pull: Some(PullMode::Rebase),
             auto_fetch: AutoFetch::Never,
         };

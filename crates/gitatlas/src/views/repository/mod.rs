@@ -1,5 +1,6 @@
 //! A repository: what can be done, its references, its history and its changes.
 
+pub mod arrange;
 pub mod commit_box;
 pub mod comparison;
 pub mod conflicts;
@@ -15,15 +16,17 @@ pub mod references;
 pub mod search;
 mod server;
 mod side;
+pub mod split;
 mod status_bar;
 mod toolbar;
 
 use gitatlas_core::{
     config::{Layout, ThemeChoice},
+    tools::Toolbox,
     vcs::git::{GitVersion, PullMode, Status},
 };
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    AnyView, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Pixels, Render, Styled as _, Window,
     component::{
         resizable::{ResizablePanel, ResizableState, h_resizable, resizable_panel, v_resizable},
@@ -39,7 +42,7 @@ pub use self::side::Side;
 use self::{
     commit_box::{CommitBox, CommitEvent},
     comparison::ComparisonView,
-    conflicts::ConflictsView,
+    conflicts::{ConflictsEvent, ConflictsView},
     details::DetailsView,
     diff::DiffView,
     files::{FilesEvent, FilesView, Section, SectionKind},
@@ -96,6 +99,8 @@ pub enum RepositoryEvent {
     /// Show what was done.
     Journal,
     EditIgnore,
+    /// Choose the other programs that GitAtlas opens.
+    Tools,
     /// Show the templates of messages.
     Templates,
     Fetch,
@@ -156,6 +161,10 @@ pub struct RepositoryView {
     /// In place of everything else, while someone solves them.
     conflicts: Entity<ConflictsView>,
     shows_conflicts: bool,
+    /// In place of the panels, while someone arranges the commits of a rebase or divides one.
+    over: Option<AnyView>,
+    /// It just left, and the list of commits is next.
+    gives_keyboard: bool,
     /// The operation that stopped is going on.
     is_working: bool,
     /// What the user did last, in their words, and what they undid last.
@@ -217,6 +226,13 @@ impl RepositoryView {
             }
         })
         .detach();
+        let conflicts = cx.new(ConflictsView::new);
+        cx.subscribe(&conflicts, |_, _, event, cx| {
+            if *event == ConflictsEvent::Tools {
+                cx.emit(RepositoryEvent::Tools);
+            }
+        })
+        .detach();
         let mut this = Self {
             name,
             status: Status::default(),
@@ -231,10 +247,12 @@ impl RepositoryView {
             diff,
             shows_diff: false,
             branch_form: None,
+            conflicts,
             flow_form: None,
             floating: None,
-            conflicts: cx.new(ConflictsView::new),
             shows_conflicts: false,
+            over: None,
+            gives_keyboard: false,
             is_working: false,
             next_undo: None,
             next_redo: None,
@@ -276,6 +294,16 @@ impl RepositoryView {
         self.status.has_commits && self.status.changed_files() > 0 && self.read_only.is_none()
     }
 
+    /// The other programs of the user.
+    pub fn set_tools(&mut self, tools: &Toolbox, cx: &mut Context<Self>) {
+        let of_commit = self.details.read(cx).files().clone();
+        let compared = self.comparison.read(cx).files().clone();
+        for files in [self.files.clone(), of_commit, compared] {
+            files.update(cx, |it, cx| it.set_tools(tools.clone(), cx));
+        }
+        self.conflicts.update(cx, |it, cx| it.set_tools(tools.mergers.clone(), cx));
+    }
+
     pub fn files(&self) -> &Entity<FilesView> {
         &self.files
     }
@@ -310,6 +338,13 @@ impl RepositoryView {
 
     pub fn show_conflicts(&mut self, shows: bool, cx: &mut Context<Self>) {
         self.shows_conflicts = shows;
+        cx.notify();
+    }
+
+    /// Shows this in place of the panels, or brings them back.
+    pub fn show_over(&mut self, over: Option<AnyView>, cx: &mut Context<Self>) {
+        self.gives_keyboard = over.is_none();
+        self.over = over;
         cx.notify();
     }
 
@@ -550,10 +585,14 @@ fn sized(size: f32, (least, most): (f32, f32), cx: &gpui_kit::App) -> ResizableP
 
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.gives_keyboard) && !self.shows_conflicts {
+            self.history.update(cx, |it, cx| it.focus(window, cx));
+        }
         let narrow = Self::is_narrow(window, cx);
-        let content = match self.shows_conflicts {
-            true => self.conflicts.clone().into_any_element(),
-            false => self.render_panels(window, cx).into_any_element(),
+        let content = match &self.over {
+            _ if self.shows_conflicts => self.conflicts.clone().into_any_element(),
+            Some(over) => over.clone().into_any_element(),
+            None => self.render_panels(window, cx).into_any_element(),
         };
         v_flex()
             .size_full()
