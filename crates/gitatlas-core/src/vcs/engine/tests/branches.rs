@@ -1,7 +1,10 @@
 //! Switching, creating, renaming and deleting branches (Atlas-022).
 
 use super::{super::*, Bench, bench};
-use crate::vcs::engine::{Carry, Place};
+use crate::vcs::{
+    engine::{Carry, Place},
+    git::Network,
+};
 
 fn local(name: &str) -> Place {
     Place::Branch(name.to_owned())
@@ -235,11 +238,12 @@ fn deletes_a_branch_of_the_server() {
     let bench = two_branches();
     let _server = bench.sandbox.with_server();
     bench.sandbox.git(&["push", "-q", "-u", "origin", "outra"]);
-    bench.engine.delete_remote_branch("origin", "outra").unwrap();
+    bench.engine.delete_remote_branch(&Network::silent(), "origin", "outra").unwrap();
     assert_eq!(bench.sandbox.git(&["ls-remote", "origin", "outra"]), "");
     let references = bench.sandbox.repository.references().unwrap();
     assert!(references.remote.iter().all(|branch| branch.name != "outra"));
     assert!(references.local.iter().any(|it| it.name == "outra" && it.upstream_gone));
+    bench.engine.delete_remote_branch(&Network::silent(), "origin", "outra").unwrap();
 }
 
 /// `main` has the file `p`, and `pasta` a folder in its place.

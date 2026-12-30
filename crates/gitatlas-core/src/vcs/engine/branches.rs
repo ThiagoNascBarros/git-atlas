@@ -79,6 +79,17 @@ impl Changes {
         Self::between(repository, &["HEAD", target])
     }
 
+    /// `target` is the commit to join: what matters is what it changed since the two went apart.
+    pub fn incoming(repository: &Repository, target: &str) -> Result<Self, GitError> {
+        if repository.head()?.is_none() {
+            // Everything comes.
+            let nothing = repository.run(["hash-object", "-t", "tree", "/dev/null"])?;
+            let nothing = String::from_utf8_lossy(&nothing).trim().to_owned();
+            return Self::between(repository, &[&nothing, target]);
+        }
+        Self::between(repository, &[&format!("HEAD...{target}")])
+    }
+
     /// About what changes between two places, as `git diff` takes them.
     pub fn between(repository: &Repository, places: &[&str]) -> Result<Self, GitError> {
         let status = repository.status()?;
@@ -93,7 +104,7 @@ impl Changes {
             status.changes.into_iter().partition(|change| change.kind == ChangeKind::Untracked);
         let known: BTreeSet<_> = paths(&status.staged).into_iter().chain(paths(&changed)).collect();
         let (mut differ, mut come) = (Vec::new(), Vec::new());
-        if repository.head()?.is_some() {
+        if !places.contains(&"HEAD") || repository.head()?.is_some() {
             let compare = |filter| {
                 let (names, renames) = ("--name-only", "--no-renames");
                 let options = ["diff", names, renames, "-z", filter];
@@ -191,14 +202,6 @@ impl Engine {
         })
     }
 
-    /// There is no way back from this one: it is not on this computer.
-    pub fn delete_remote_branch(&self, remote: &str, name: &str) -> Result<Entry, GitError> {
-        self.perform(format!("Excluir {name} de {remote}"), &[], |runner| {
-            let branch = format!("refs/heads/{name}");
-            runner.run(["push", "-q", "--delete", remote, &branch]).map(|_| ())
-        })
-    }
-
     fn check_new(&self, name: &str) -> Result<(), GitError> {
         if self.repository().run(["check-ref-format", "--branch", name]).is_err() {
             return Err(GitError::BadBranchName(name.to_owned()));
@@ -245,24 +248,33 @@ impl Engine {
                 })
             }
             Carry::Join if !changes.known.is_empty() => {
-                self.perform_moving(label, &changes.known, |runner| {
-                    runner.run_with_patterns(["stash", "push", "-q", &message])?;
-                    checkout(runner)?;
-                    // What was staged goes back to being staged, if it fits.
-                    if runner.run(["stash", "apply", "-q", "--index"]).is_err()
-                        && let Err(error) = runner.run(["stash", "apply", "-q"])
-                    {
-                        return match runner.repository().status()?.conflicts.is_empty() {
-                            true => Err(error),
-                            false => Ok(()),
-                        };
-                    }
-                    runner.run(["stash", "drop", "-q"]).map(|_| ())
-                })
+                let act = |runner: &mut Runner<'_>| aside(runner, &message, checkout);
+                self.perform_moving(label, &changes.known, act)
             }
             _ => self.perform_moving(label, &[], checkout),
         }
     }
+}
+
+/// Does it with the changes that Git knows put away, and joins them with how it was left. With
+/// conflicts, they also stay in the list of stashes.
+pub(super) fn aside(
+    runner: &mut Runner<'_>,
+    message: &str,
+    act: impl FnOnce(&mut Runner<'_>) -> Result<(), GitError>,
+) -> Result<(), GitError> {
+    runner.run_with_patterns(["stash", "push", "-q", message])?;
+    act(runner)?;
+    // What was staged goes back to being staged, if it fits.
+    if runner.run(["stash", "apply", "-q", "--index"]).is_err()
+        && let Err(error) = runner.run(["stash", "apply", "-q"])
+    {
+        return match runner.repository().status()?.conflicts.is_empty() {
+            true => Err(error),
+            false => Ok(()),
+        };
+    }
+    runner.run(["stash", "drop", "-q"]).map(|_| ())
 }
 
 /// What there is where this file has to come: a file with the same name, one where it needs a folder,

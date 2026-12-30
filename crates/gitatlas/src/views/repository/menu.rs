@@ -3,7 +3,7 @@
 
 use gitatlas_core::vcs::{
     engine::{Joining, MergeWay, Place, Reset},
-    git::{Flow, MergePreview, References},
+    git::{Flow, LocalBranch, MergePreview, References},
 };
 use gpui_kit::{
     Action, App, ClipboardItem, Context, InteractiveElement, Pixels, Point, Window,
@@ -22,6 +22,8 @@ pub enum Target {
     Branch {
         name: String,
         is_current: bool,
+        /// It follows one of a server.
+        can_pull: bool,
     },
     Remote {
         remote: String,
@@ -35,8 +37,20 @@ pub enum Target {
     /// From the newest to the oldest.
     Commits(Vec<String>),
     Stash(String),
+    /// A server, by its name.
+    Server(String),
     /// What no commit has yet.
     Changes,
+}
+
+impl Target {
+    pub fn branch(branch: &LocalBranch) -> Self {
+        Self::Branch {
+            name: branch.name.clone(),
+            is_current: branch.is_current,
+            can_pull: branch.upstream.is_some() && !branch.upstream_gone,
+        }
+    }
 }
 
 /// What there is around, that changes what can be done.
@@ -72,6 +86,13 @@ impl Around {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Switch(Place),
+    /// These are for branches of here, that may not be the one that is checked out.
+    Pull(String),
+    Push(String),
+    FetchFrom(String),
+    CopyAddress(String),
+    /// The servers, to change them.
+    Remotes,
     /// From here or, without it, from what is checked out.
     CreateBranch(Option<Origin>),
     /// On this commit or, without it, on the one that is checked out.
@@ -292,10 +313,13 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
     };
     let copy_name = |name: &str| copy("Copiar nome", name, "Nome copiado");
     let mut groups = match target {
-        Target::Branch { name, is_current } => {
+        Target::Branch { name, is_current, can_pull } => {
             let go = switch("Mudar para esta branch", Place::Branch(name.clone()));
             let delete = item(AppIcon::Delete, "Excluir branch", Request::Delete(name.clone()));
             let rename = item(AppIcon::Rename, "Renomear", Request::Rename(name.clone()));
+            let pull = item(AppIcon::ArrowDown, "Puxar", Request::Pull(name.clone()));
+            let push = item(AppIcon::ArrowUp, "Enviar", Request::Push(name.clone()));
+            let server = can_pull.then_some(pull).into_iter().chain([push]).collect();
             let finish = around.flow.of(name).map(|(kind, _)| {
                 let label = format!("Concluir {}", kind.name());
                 item(AppIcon::Flow, label, Request::Finish(name.clone()))
@@ -303,6 +327,7 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             let others = |items: Vec<Item>| if *is_current { Vec::new() } else { items };
             vec![
                 others(vec![go.on(Shortcut::Switch)]).into_iter().chain(finish).collect(),
+                server,
                 merges(Place::Branch(name.clone()))
                     .chain(compare(Origin::of_branch(name)))
                     // Not with itself.
@@ -433,6 +458,16 @@ pub fn items(target: &Target, around: &Around) -> Vec<Vec<Item>> {
             vec![
                 vec![of(StashAction::Apply), of(StashAction::Pop)],
                 vec![of(StashAction::Drop).on(Shortcut::Delete).danger()],
+            ]
+        }
+        Target::Server(name) => {
+            let fetch = Request::FetchFrom(name.clone());
+            vec![
+                vec![item(AppIcon::CloudArrowDown, format!("Buscar em {name}"), fetch)],
+                vec![
+                    item(AppIcon::Link, "Copiar endereço", Request::CopyAddress(name.clone())),
+                    item(AppIcon::Settings, "Configurar remotos", Request::Remotes),
+                ],
             ]
         }
         Target::Changes => vec![

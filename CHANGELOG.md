@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-29
+
+- Fetches, pulls and sends, with the progress in the status bar and a way to stop. Pulls a branch while on another one,
+  or all of them at once, and going back works as with the rest (Atlas-030)
+- When the two sides have commits, joins them with a merge, puts the local ones on top or only goes forward, as Git is
+  configured or as the user picks (Atlas-030)
+- When the server refuses a branch, offers to pull first or to force it, after showing the commits that would leave the
+  server and only while nobody sent anything newer (Atlas-030)
+- Sends to the fork when Git is configured that way, and pulls the first commits of a server that had none (Atlas-030)
+- Enter in the message of a stash puts the changes away also with "Reduzir movimento" on. Before, it only closed the
+  window (Atlas-030)
+- Asks for the user and the password or token, for the passphrase of an SSH key and whether to trust a new server, in a
+  window of its own. What is typed only goes to Git or SSH, and Git keeps a password only when asked to (Atlas-031)
+- Clones a repository, with the progress and a way to stop, all of it or only the last commits, and creates one with the
+  files to ignore, a license and the name of the first branch (Atlas-029)
+- Shows the servers of a repository, tests whether they answer, and adds, changes and removes them, with a way back. A
+  fetch can forget the branches that left the server (Atlas-032)
+- The password or the key in the address of a server is not shown and goes to no file of the app, and what the app writes
+  about a repository is only for the user to read (Atlas-032)
+- With several servers, a fetch goes on after one that fails and tells which one it was (Atlas-032)
+- A copy that only missed its files, as when Git LFS is not installed, stays and opens (Atlas-029)
+- The arrows go around the commits as soon as a repository opens (Atlas-029)
+- Looks for news in the servers every 5 or 15 minutes, or never. It never asks for a password, gives way to what the
+  user asks for and stops when the server refuses it, without stopping the other servers (Atlas-033)
+- Accounts of GitHub, GitLab and Bitbucket by SSH: creates the key, helps to send the public part, shows what changes in
+  `~/.ssh/config` and keeps a copy of it, and tests the connection. The key can be changed and the account disconnected.
+  The private key never leaves the computer, and a new one only goes to `~/.ssh/config` after it gets in (Atlas-076)
+- Makes a commit and sends it in one go, with "Confirmar e enviar" or Ctrl+Shift+Enter. When the server refuses it, the
+  commit stays and the way out is the same as with any other push (Atlas-079)
+- What kept a commit from being made leaves the screen when the commit is made (Atlas-079)
+
 ## 0.4.0 - 2026-12-29
 
 - Switches to branches, remote branches, tags and commits, from the menu, with two clicks or with Enter. Changes in the

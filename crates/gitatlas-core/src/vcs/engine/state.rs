@@ -16,10 +16,13 @@ use super::{
     super::git::{GitError, OperationKind, Repository},
     copies::{Copies, Copy, look},
     runner::Runner,
+    settings::{Setting, Settings, are_same, read_settings},
 };
 
 /// What update-ref writes in the reflog.
 const REASON: &str = "gitatlas: volta";
+const SECRET_LOST: &str = "O endereço do remoto voltou sem a senha, que o GitAtlas não guarda. O Git \
+                           vai pedir de novo.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -79,6 +82,10 @@ impl Name {
     }
 }
 
+const BRANCHES: &str = "refs/heads/";
+/// The copies of the branches of the servers. Any fetch changes them.
+const SERVERS: &str = "refs/remotes/";
+
 /// Maps as lists of pairs: a key of JSON can only be a text.
 mod pairs {
     use std::collections::BTreeMap;
@@ -106,15 +113,16 @@ mod pairs {
 pub struct State {
     /// The full name of the branch, or a commit.
     head: String,
+    /// Each one with its commit or, when it points to another, with the full name of that one.
     references: BTreeMap<String, String>,
     /// Each path with `mode hash stage`. In a conflict, there are up to three.
     #[serde(with = "pairs")]
     index: BTreeMap<Name, Vec<String>>,
     /// The newest comes first.
     stashes: Vec<Stash>,
-    /// What the configuration says of each branch, such as the one of the server that it follows,
-    /// and the names of Git Flow.
-    branches: BTreeMap<String, Vec<String>>,
+    /// What the configuration says of each branch, such as the one of the server that it follows, of
+    /// each server, and the names of Git Flow.
+    branches: Settings,
     /// Only what was before an operation goes to the disk.
     #[serde(skip)]
     pub operation: Option<OperationKind>,
@@ -158,7 +166,7 @@ impl State {
             let references = scope.spawn(|| read_references(repository));
             let index = scope.spawn(|| read_index(repository));
             let stashes = scope.spawn(|| read_stashes(repository));
-            let branches = scope.spawn(|| read_branches(repository));
+            let branches = scope.spawn(|| read_settings(repository));
             let operation = scope.spawn(|| repository.operation());
             let head = read_head(repository)?;
             let operation = finished(operation.join())?;
@@ -228,11 +236,20 @@ impl State {
     }
 
     /// The same for two states that are the same, without the files. What the configuration says of a
-    /// branch is not here: it only matters to who changes it, and the delta tells.
+    /// branch is not here, and neither is what any fetch changes, such as the tags: they only matter
+    /// to who changes them, and the delta tells.
     pub fn digest(&self) -> String {
-        let all = (&self.head, &self.references, &self.index, &self.stashes, &self.operation);
+        let is_branch = |(name, _): &(&String, &String)| name.starts_with(BRANCHES);
+        let branches: BTreeMap<_, _> = self.references.iter().filter(is_branch).collect();
+        let all = (&self.head, branches, &self.index, &self.stashes, &self.operation);
         let digest = Sha256::digest(format!("{all:?}"));
         digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// The tags, and what is known of the servers, are as the delta left them.
+    pub fn has_others_of(&self, delta: &Delta, direction: Direction) -> bool {
+        let mut others = delta.references.iter().filter(|(name, _)| !name.starts_with(BRANCHES));
+        others.all(|(name, pair)| self.references.get(name) == pair.along(direction).0.as_ref())
     }
 
     /// With `moves`, what changed in the index also changed in the work tree.
@@ -242,11 +259,19 @@ impl State {
             let changed: BTreeSet<_> = files.iter().map(|(name, _)| name).collect();
             self.files.keys().filter(|name| !changed.contains(name)).cloned().collect()
         };
+        let mut branches = differences(&self.branches, &after.branches);
+        // One that was in a file came without the secrets, and that is not a change.
+        branches.retain(|(_, Pair(before, after))| !are_same(before.as_ref(), after.as_ref()));
+        let mut references = differences(&self.references, &after.references);
+        // It was a fetch, that may run at the same time, and not what is being done.
+        if !branches.iter().any(|(name, _)| name.starts_with("remote.")) {
+            references.retain(|(name, _)| !name.starts_with(SERVERS));
+        }
         Delta {
             still: moves.then(copied),
-            branches: differences(&self.branches, &after.branches),
+            branches,
             head: Pair::new(&self.head, &after.head),
-            references: differences(&self.references, &after.references),
+            references,
             index: differences(&self.index, &after.index),
             stashes: Pair::new(&self.stashes, &after.stashes),
             files: files
@@ -274,10 +299,20 @@ fn read_head(repository: &Repository) -> Result<String, GitError> {
 }
 
 fn read_references(repository: &Repository) -> Result<BTreeMap<String, String>, GitError> {
-    let format = "--format=%(refname) %(objectname)";
-    let output = text(&repository.run(["for-each-ref", format, "refs/heads", "refs/tags"])?);
-    let pairs = output.lines().filter_map(|line| line.split_once(' '));
-    Ok(pairs.map(|(name, hash)| (name.to_owned(), hash.to_owned())).collect())
+    let format = "--format=%(refname) %(objectname) %(symref)";
+    let kinds = [BRANCHES, "refs/tags/", SERVERS];
+    let output = text(&repository.run(["for-each-ref", format].into_iter().chain(kinds))?);
+    let pairs = output.lines().filter_map(|line| {
+        let (name, rest) = line.split_once(' ')?;
+        match rest.split_once(' ')? {
+            (hash, "") => Some((name, hash)),
+            // Such as `origin/HEAD`, that tells the main branch of a server.
+            (_, target) if name.starts_with(SERVERS) => Some((name, target)),
+            // Goes along with the one it points to.
+            _ => None,
+        }
+    });
+    Ok(pairs.map(|(name, to)| (name.to_owned(), to.to_owned())).collect())
 }
 
 fn read_index(repository: &Repository) -> Result<BTreeMap<Name, Vec<String>>, GitError> {
@@ -295,20 +330,6 @@ fn read_stashes(repository: &Repository) -> Result<Vec<Stash>, GitError> {
     Ok(pairs
         .map(|(hash, message)| Stash { hash: hash.to_owned(), message: message.to_owned() })
         .collect())
-}
-
-fn read_branches(repository: &Repository) -> Result<BTreeMap<String, Vec<String>>, GitError> {
-    let output =
-        match repository.run(["config", "--local", "-z", "--get-regexp", r"^(branch|gitflow)\."]) {
-            // Quiet: there is nothing about any branch.
-            Err(GitError::Failed(text)) if text.is_empty() => return Ok(BTreeMap::new()),
-            output => text(&output?),
-        };
-    let mut branches = BTreeMap::<_, Vec<_>>::new();
-    for (name, value) in output.split('\0').filter_map(|entry| entry.split_once('\n')) {
-        branches.entry(name.to_owned()).or_default().push(value.to_owned());
-    }
-    Ok(branches)
 }
 
 type Differences<K, V> = Vec<(K, Pair<Option<V>>)>;
@@ -339,7 +360,7 @@ pub struct Delta {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     files: Differences<Name, Copy>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    branches: Differences<String, Vec<String>>,
+    branches: Differences<String, Vec<Setting>>,
     /// The files of the work tree went along with the index, except these and the ones in `files`.
     /// Git has what was in them, so they need no copy.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -428,8 +449,11 @@ impl Delta {
         if self.branches.is_empty() {
             return Ok(true);
         }
-        let now = read_branches(repository)?;
-        Ok(self.branches.iter().all(|(name, it)| now.get(name) == it.along(direction).0.as_ref()))
+        let now = read_settings(repository)?;
+        Ok(self
+            .branches
+            .iter()
+            .all(|(name, it)| are_same(now.get(name), it.along(direction).0.as_ref())))
     }
 
     pub fn copies(&self) -> impl Iterator<Item = &Copy> {
@@ -504,7 +528,33 @@ impl Delta {
                 runner.run(["config", "--local", "--unset-all", name])?;
             }
             for value in to.iter().flatten() {
-                runner.run(["config", "--local", "--add", name, value])?;
+                let (value, lacks_secret) = value.known();
+                runner.run(["config", "--local", "--add", name, &value])?;
+                if lacks_secret {
+                    runner.tell(SECRET_LOST.to_owned());
+                }
+            }
+        }
+        self.forget_servers(direction, runner)?;
+        Ok(())
+    }
+
+    /// What was fetched after the server came would stay without it.
+    fn forget_servers(
+        &self,
+        direction: Direction,
+        runner: &mut Runner<'_>,
+    ) -> Result<(), GitError> {
+        let left = self.branches.iter().filter(|(_, pair)| pair.along(direction).1.is_none());
+        let names = left.filter_map(|(name, _)| {
+            name.strip_prefix("remote.").and_then(|it| it.strip_suffix(".url"))
+        });
+        for name in names {
+            let format = "--format=delete %(refname)";
+            let all = format!("{SERVERS}{name}/");
+            let lines = runner.repository().run(["for-each-ref", format, &all])?;
+            if !lines.is_empty() {
+                runner.run_with(["update-ref", "--no-deref", "--stdin"], &lines)?;
             }
         }
         Ok(())
@@ -539,9 +589,19 @@ impl Delta {
         direction: Direction,
         runner: &mut Runner<'_>,
     ) -> Result<(), GitError> {
+        let is_name = |it: Option<&String>| it.is_some_and(|it| it.starts_with("refs/"));
+        let (pointers, commits): (Vec<_>, Vec<_>) = self
+            .references
+            .iter()
+            .map(|(name, pair)| (name, pair.along(direction)))
+            .partition(|(_, (from, to))| is_name(from.as_ref()) || is_name(to.as_ref()));
+        for (name, _) in pointers.iter().filter(|(_, (from, _))| from.is_some()) {
+            // Without looking at where it points to, that may have left already.
+            runner.run(["update-ref", "-m", REASON, "--no-deref", "-d", name])?;
+        }
         let (mut leave, mut others) = (String::new(), String::new());
-        for (name, pair) in &self.references {
-            match pair.along(direction) {
+        for (name, pair) in commits {
+            match pair {
                 (Some(from), Some(to)) => others += &format!("update {name} {to} {from}\n"),
                 (None, Some(to)) => others += &format!("create {name} {to}\n"),
                 (Some(from), None) => leave += &format!("delete {name} {from}\n"),
@@ -559,6 +619,11 @@ impl Delta {
         };
         for lines in steps.iter().filter(|lines| !lines.is_empty()) {
             runner.run_with(["update-ref", "-m", REASON, "--stdin"], lines.as_bytes())?;
+        }
+        for (name, to) in pointers.iter().filter_map(|(name, (_, to))| Some((name, to.as_ref()?))) {
+            let is_pointer = is_name(Some(to));
+            let command = if is_pointer { "symbolic-ref" } else { "update-ref" };
+            runner.run([command, "-m", REASON, name, to])?;
         }
         match self.head.as_ref().map(|pair| pair.along(direction).1) {
             Some(to) if to.starts_with("refs/") => {
@@ -580,6 +645,7 @@ impl Delta {
         copies: &Copies,
     ) -> Result<(), GitError> {
         let references = self.references.iter().filter_map(|(_, it)| it.along(direction).1.clone());
+        let references = references.filter(|it| !it.starts_with("refs/"));
         let index = self.index.iter().filter_map(|(_, it)| it.along(direction).1.as_ref());
         let index = index.flatten().filter(|entry| !entry.starts_with("160000 "));
         let index = index.filter_map(|entry| Some(entry.split(' ').nth(1)?.to_owned()));

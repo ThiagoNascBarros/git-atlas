@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 
 use serde::{Deserialize, Serialize};
 
-use super::super::git::{GitError, Repository};
+use super::super::git::{GitError, Repository, without_password};
 
 /// The journal keeps the start of what a command reads. The rest would only fill the disk.
 const MOST_INPUT: usize = 4_000;
@@ -14,6 +14,15 @@ pub struct Command {
     /// What it read from its input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<String>,
+}
+
+impl From<&std::process::Command> for Command {
+    fn from(git: &std::process::Command) -> Self {
+        let line = git.get_args().fold("git".to_owned(), |line, argument| {
+            line + " " + &quoted(&without_password(&argument.to_string_lossy()))
+        });
+        Self { line, input: None }
+    }
 }
 
 /// Runs Git and remembers each command.
@@ -134,10 +143,7 @@ impl<'a> Runner<'a> {
         input: Option<&[u8]>,
     ) -> Result<Vec<u8>, GitError> {
         command.args(arguments);
-        let line = command.get_args().fold("git".to_owned(), |line, argument| {
-            line + " " + &quoted(&argument.to_string_lossy())
-        });
-        self.commands.push(Command { line, input: input.map(start_of) });
+        self.commands.push(Command { input: input.map(start_of), ..Command::from(&command) });
         let result = self.repository.finish(command, input.unwrap_or_default());
         result.map_err(|error| match error {
             // Such as `index.lock`. The name is the same in every language.

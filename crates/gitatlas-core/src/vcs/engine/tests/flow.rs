@@ -148,7 +148,7 @@ fn first_brings_what_the_server_has() {
     assert_eq!(after.current().unwrap().upstream.as_deref(), Some("origin/develop"));
 
     let names = ["main", "develop"].map(str::to_owned);
-    bench.engine.push_flow("origin", &names, Some("v0.4.0")).unwrap();
+    bench.engine.push_flow(&Network::silent(), "origin", &names, Some("v0.4.0")).unwrap();
     let sent = sandbox.git(&["ls-remote", "origin"]);
     assert!(sent.contains(&commit_of(&bench, "develop")) && sent.contains("refs/tags/v0.4.0"));
 }

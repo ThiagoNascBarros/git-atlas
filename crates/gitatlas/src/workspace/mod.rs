@@ -1,11 +1,16 @@
 //! Wiring: carries screen events to the backend and its answers back.
 
+mod accounts;
 mod branches;
 mod commits;
+mod create;
 mod flow;
 mod merge;
 mod notice;
 mod photos;
+mod push;
+mod questions;
+mod remotes;
 mod saver;
 mod session;
 mod settings;
@@ -17,10 +22,11 @@ mod templates;
 use std::cell::Cell;
 
 use gitatlas_core::{
+    accounts::{AccountStore, Computer},
     config::{AppDirs, Layout, RecentStore, Settings, Startup, ThemeChoice},
     vcs::{
         engine::Direction,
-        git::{Git, GitVersion},
+        git::{Cancel, Git, GitVersion, PullMode},
     },
 };
 use gpui_kit::{
@@ -32,7 +38,9 @@ use gpui_kit::{
 };
 
 use self::{
+    accounts::Connecting,
     notice::Notice,
+    questions::{Asker, Askings},
     session::RepositorySession,
     tabs::{Content, Tab},
 };
@@ -73,6 +81,15 @@ pub struct Workspace {
     focus_handle: FocusHandle,
     opening: Task<()>,
     reading_recents: Task<()>,
+    /// For what talks to a server.
+    asker: Asker,
+    askings: Askings,
+    /// The SSH of the user.
+    computer: Computer,
+    accounts: AccountStore,
+    connecting: Option<Connecting>,
+    /// Stops the clone that is running.
+    cloning: Option<Cancel>,
     /// Waiting for the window to show them.
     notices: Vec<Notice>,
     saving: Task<()>,
@@ -82,7 +99,8 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(startup: Startup, git: Git, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let Startup { dirs, settings, layout, session, open, problems } = startup;
+        let Startup { dirs, settings, layout, session, computer, program, open, problems } =
+            startup;
         theme::apply(settings.theme, window, cx);
         cx.set_reduce_motion(settings.reduce_motion);
         let git = settings.git_program.as_ref().map_or(git, Git::new);
@@ -96,10 +114,17 @@ impl Workspace {
                     theme::apply(ThemeChoice::System, window, cx);
                 }
             }),
-            cx.on_app_quit(|this, _| this.finish_saving()),
+            cx.on_app_quit(|this, _| {
+                // Git cleans up what did not finish.
+                this.cloning.iter().for_each(Cancel::cancel);
+                this.finish_saving()
+            }),
         ];
+        let (asker, heard) = Asker::new(program, computer.vault.clone());
+        Self::listen_to_questions(heard, window, cx);
         let mut this = Self {
             recents: RecentStore::new(dirs.recent_file()),
+            accounts: AccountStore::new(dirs.accounts_file()),
             dirs,
             settings,
             layout,
@@ -113,6 +138,11 @@ impl Workspace {
             focus_handle: cx.focus_handle(),
             opening: Task::ready(()),
             reading_recents: Task::ready(()),
+            asker,
+            askings: Askings::new(),
+            computer,
+            connecting: None,
+            cloning: None,
             notices: problems.into_iter().map(|it| Notice::Problem(it.into())).collect(),
             saving: Task::ready(()),
             finding_photos: Vec::new(),
@@ -217,6 +247,13 @@ impl Workspace {
             RepositoryEvent::EditIgnore => self.edit_ignore(window, cx),
             RepositoryEvent::Templates => self.show_templates(window, cx),
             RepositoryEvent::Journal => self.show_journal(window, cx),
+            RepositoryEvent::PullMode(mode) => self.set_pull(mode, cx),
+            // For the session of the repository.
+            RepositoryEvent::Fetch
+            | RepositoryEvent::Pull
+            | RepositoryEvent::PullAll
+            | RepositoryEvent::Push
+            | RepositoryEvent::Cancel => {}
             RepositoryEvent::Theme(choice) => self.set_theme(choice, window, cx),
             RepositoryEvent::Ask(request) => self.on_request(request, window, cx),
             RepositoryEvent::CreateBranch { name, from, switch } => {
@@ -259,6 +296,8 @@ impl Workspace {
             if is_first.replace(false) {
                 form.update(cx, |form, cx| form.focus(window, cx));
             }
+            // Enter is for the form. Without motion, the dialog would leave before the form tells.
+            let dialog = dialog.on_ok(|_, _, _| false);
             dialog.w(ui_px(440., cx)).title("Guardar alterações para depois").child(form.clone())
         });
     }
@@ -325,6 +364,17 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    fn set_pull(&mut self, mode: PullMode, cx: &mut Context<Self>) {
+        self.settings.pull = Some(mode);
+        for tab in &self.tabs {
+            if let Content::Ready(session) = &tab.content {
+                let view = session.read(cx).view().clone();
+                view.update(cx, |view, cx| view.set_pull(Some(mode), cx));
+            }
+        }
+        self.save_settings(cx);
     }
 
     fn set_theme(&mut self, choice: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {

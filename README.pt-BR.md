@@ -19,7 +19,8 @@
 ---
 
 > **O GitAtlas está no começo** e ainda não serve para o dia a dia. Hoje ele mostra o histórico, faz commits com
-> preparo por linha, stash e desfazer, e trabalha com branches, merges, tags e Git Flow. Remotos vêm a seguir.
+> preparo por linha, stash e desfazer, trabalha com branches, merges, tags e Git Flow, e clona, busca, puxa e
+> envia. O rebase interativo vem a seguir.
 
 O GitAtlas vai mostrar a história do repositório num grafo, montar commits por linha, resolver
 conflitos, rebasear e trabalhar com pull requests, com desfazer em tudo que é local. Ele usa o Git
@@ -34,13 +35,13 @@ divide com ela a stack, a organização e o processo.
 
 Funciona no **Ubuntu 24.04 ou mais novo**, em computadores Intel ou AMD de 64 bits.
 
-1. [**Baixe o GitAtlas 0.4.0**](https://github.com/ThiagoNascBarros/git-atlas/releases/download/v0.4.0/gitatlas_0.4.0_amd64.deb) (19 MB). O arquivo vai para a sua pasta
+1. [**Baixe o GitAtlas 0.5.0**](https://github.com/ThiagoNascBarros/git-atlas/releases/download/v0.5.0/gitatlas_0.5.0_amd64.deb) (19 MB). O arquivo vai para a sua pasta
    Downloads.
 2. Abra o terminal com <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd>, cole esta linha e aperte <kbd>Enter</kbd>. Ele pede
    a senha do seu computador:
 
    ```bash
-   sudo apt install ~/Downloads/gitatlas_0.4.0_amd64.deb
+   sudo apt install ~/Downloads/gitatlas_0.5.0_amd64.deb
    ```
 
 3. Abra o **GitAtlas** no menu de aplicativos e escolha uma pasta que tenha um repositório Git.
@@ -69,7 +70,7 @@ Funciona no **Ubuntu 24.04 ou mais novo**, em computadores Intel ou AMD de 64 bi
 | 0.2 Histórico | Grafo, detalhes, diffs, busca | [Lançada](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.2.0) |
 | 0.3 Alterações | Preparar, commit, stash, desfazer | [Lançada](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.3.0) |
 | 0.4 Branches | Criar, mesclar, arrastar, tags, Git Flow | [Lançada](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.4.0) |
-| 0.5 Remotos | Clonar, buscar, puxar, enviar | Planejada |
+| 0.5 Remotos | Clonar, buscar, puxar, enviar | [Lançada](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.5.0) |
 | 0.6 Conflitos e rebase | Editor de três vias, rebase interativo | Planejada |
 | 0.7 Investigar | Blame, histórico de arquivo, worktrees | Planejada |
 | 0.8 Integrações | GitHub, pull requests, GitLab | Planejada |
@@ -90,8 +91,10 @@ observável. Não contém código nem recursos visuais do GitKraken e não tem l
 GitKraken é marca de seus donos.
 
 A interface usa o [GPUI Kit](https://github.com/longbridge/gpui-kit) (Apache-2.0), os ícones
-[Fluent](https://github.com/microsoft/fluentui-system-icons) (MIT) e as fontes Inter e Cascadia Code
-(OFL). As licenças ficam ao lado dos arquivos, em `crates/gitatlas/assets`.
+[Fluent](https://github.com/microsoft/fluentui-system-icons) (MIT), os logos do
+[Simple Icons](https://github.com/simple-icons/simple-icons) (CC0) e as fontes Inter e Cascadia Code
+(OFL). As licenças ficam ao lado dos arquivos, em `crates/gitatlas/assets`. Os logos do GitHub, do
+GitLab e do Bitbucket são marcas de seus donos e só identificam cada serviço.
 
 ## Licença
 

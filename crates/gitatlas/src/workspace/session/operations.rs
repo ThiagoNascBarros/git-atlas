@@ -1,6 +1,6 @@
 //! What changes the repository: each thing runs in the background, through the engine.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, thread};
 
 use gitatlas_core::vcs::{
     engine::{Direction, Engine, Entry},
@@ -52,7 +52,40 @@ impl RepositorySession {
         cx: &mut Context<Self>,
     ) {
         let engine = self.engine.clone();
-        let done = cx.background_spawn(async move { act(&engine) });
+        Self::finish(cx.background_spawn(async move { act(&engine) }), then, cx);
+    }
+
+    /// The same, on a thread of its own: it may wait for minutes, for a server or for the user.
+    pub(super) fn perform_online<T: Send + 'static>(
+        &mut self,
+        act: impl FnOnce(&Engine) -> Result<T, GitError> + Send + 'static,
+        then: impl FnOnce(&mut Self, Result<T, GitError>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let wait = self.stop_auto_fetch();
+        let (engine, (sender, receiver)) = (self.engine.clone(), async_channel::bounded(1));
+        let started = thread::Builder::new().name("network".into()).spawn(move || {
+            wait();
+            sender.try_send(act(&engine)).ok();
+        });
+        let done = async move {
+            started?;
+            receiver.recv().await.unwrap_or(Err(GitError::Cancelled))
+        };
+        let then = |this: &mut Self, done: Result<T, GitError>, cx: &mut Context<Self>| {
+            if done.is_ok() {
+                this.trust_server_again(cx);
+            }
+            then(this, done, cx);
+        };
+        Self::finish(done, then, cx);
+    }
+
+    fn finish<T: 'static>(
+        done: impl Future<Output = Result<T, GitError>> + 'static,
+        then: impl FnOnce(&mut Self, Result<T, GitError>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
             let done = done.await;
             this.update(cx, |this, cx| {
@@ -247,8 +280,14 @@ impl RepositorySession {
         cx.spawn(async move |this, cx| {
             let done = done.await;
             this.update(cx, |this, cx| {
-                if let Err(error) = done {
-                    report(&error, cx);
+                match done {
+                    Err(error) => report(&error, cx),
+                    Ok(entry) => {
+                        let notice = entry.and_then(|entry| entry.notice);
+                        notice.into_iter().for_each(|it| {
+                            cx.emit(SessionEvent::Attention(it.into()));
+                        });
+                    }
                 }
                 this.refresh(Changed::everything(), cx).detach();
             })
@@ -284,16 +323,25 @@ impl RepositorySession {
         cx: &mut Context<Self>,
     ) {
         match event {
-            CommitEvent::Commit { message, amend } => {
+            CommitEvent::Commit { message, amend, send } => {
                 let (message, amend) = (message.clone(), *amend);
-                let operation = &self.view.read(cx).status().operation;
+                let status = self.view.read(cx).status();
+                let operation = &status.operation;
                 if !amend && operation.as_ref().is_some_and(|it| !it.is_paused) {
                     return self.end_step(message, cx);
                 }
-                self.operate_and(
+                let send_to = status.branch.clone().filter(|_| *send);
+                self.perform(
                     move |engine| engine.commit(&message, amend),
-                    move |_, done, cx| {
-                        commit_box.update(cx, |it, cx| it.finished(done.is_some(), cx));
+                    move |this, done, cx| {
+                        cx.emit(match &done {
+                            Ok(_) => SessionEvent::CommitSolved,
+                            Err(error) => SessionEvent::CommitFailed(error.to_string().into()),
+                        });
+                        commit_box.update(cx, |it, cx| it.finished(done.is_ok(), cx));
+                        if let Some(branch) = send_to.filter(|_| done.is_ok()) {
+                            this.push_when_free(branch, cx);
+                        }
                     },
                     cx,
                 );

@@ -187,7 +187,7 @@ fn local(references: &References) -> Vec<Item> {
             }
             (None, _) => None,
         };
-        let target = Target::Branch { name: name.clone(), is_current };
+        let target = Target::branch(branch);
         Item { is_current, sign, note, ..Item::new(name, &branch.hash, target) }
     });
     detached.into_iter().chain(branches).collect()
