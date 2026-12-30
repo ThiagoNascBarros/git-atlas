@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-29
+
 - Takes a branch to the top of another, of a tag or of a commit. Before it starts, shows the commits that are made again,
   warns about the ones that were sent, and keeps the local changes until the end. Undone in a single go (Atlas-036)
 - Arranges the commits of a rebase before it starts: keep, reword, join, discard and change the order, dragging or with
