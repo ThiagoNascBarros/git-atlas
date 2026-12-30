@@ -3,7 +3,8 @@ use super::*;
 fn around(is_read_only: bool) -> Around {
     let branches = ["main", "x"].map(str::to_owned).to_vec();
     let (current, head) = (Some("main".into()), Some("abc".into()));
-    Around { is_read_only, current, head, branches, remotes: vec!["origin".into()] }
+    let remotes = vec!["origin".into()];
+    Around { is_read_only, current, head, branches, remotes, ..Around::default() }
 }
 
 fn labels(target: &Target, is_read_only: bool) -> Vec<String> {

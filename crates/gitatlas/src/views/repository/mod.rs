@@ -49,6 +49,7 @@ use self::{
 };
 use super::{
     branch_form::{BranchForm, BranchFormEvent},
+    flow_form::{FlowForm, FlowFormEvent},
     widgets::{card, gap_handle},
 };
 use crate::theme::{colors, ui, ui_px};
@@ -135,6 +136,8 @@ pub struct RepositoryView {
     shows_diff: bool,
     /// While someone writes the name of a new branch.
     branch_form: Option<Entity<BranchForm>>,
+    /// While someone starts something of Git Flow.
+    flow_form: Option<Entity<FlowForm>>,
     /// A menu that no right click opened.
     floating: Option<FloatingMenu>,
     /// In place of everything else, while someone solves them.
@@ -214,6 +217,7 @@ impl RepositoryView {
             diff,
             shows_diff: false,
             branch_form: None,
+            flow_form: None,
             floating: None,
             conflicts: cx.new(ConflictsView::new),
             shows_conflicts: false,
@@ -348,13 +352,50 @@ impl RepositoryView {
     /// The branch of the form was made, or there is a problem.
     pub fn branch_made(&mut self, problem: Option<String>, cx: &mut Context<Self>) {
         match problem {
-            None => self.branch_form = None,
+            None => {
+                self.branch_form = None;
+                // The one that was missing is there now, so what comes next is to start.
+                let is_done = |form: &Entity<FlowForm>| form.update(cx, |form, cx| form.done(cx));
+                if self.flow_form.as_ref().is_some_and(is_done) {
+                    self.flow_form = None;
+                }
+            }
             Some(problem) => {
                 if let Some(form) = &self.branch_form {
+                    form.update(cx, |form, cx| form.failed(problem.clone(), cx));
+                }
+                if let Some(form) = &self.flow_form {
                     form.update(cx, |form, cx| form.failed(problem, cx));
                 }
             }
         }
+        cx.notify();
+    }
+
+    fn ask_flow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let references = self.references.clone();
+        let form = cx.new(|cx| FlowForm::new(references, window, cx));
+        cx.subscribe(&form, |this, _, event, cx| {
+            let create = |name, from, switch| {
+                let from = Some(from);
+                RepositoryEvent::CreateBranch { name, from, switch }
+            };
+            match event.clone() {
+                FlowFormEvent::Start { name, from } => return cx.emit(create(name, from, true)),
+                FlowFormEvent::MakeDevelop { name, from } => {
+                    return cx.emit(create(name, from, false));
+                }
+                FlowFormEvent::Finish(branch) => {
+                    cx.emit(RepositoryEvent::Ask(Request::Finish(branch)));
+                }
+                FlowFormEvent::Names => cx.emit(RepositoryEvent::Ask(Request::FlowNames)),
+                FlowFormEvent::Close => {}
+            }
+            this.flow_form = None;
+            cx.notify();
+        })
+        .detach();
+        self.flow_form = Some(form);
         cx.notify();
     }
 
