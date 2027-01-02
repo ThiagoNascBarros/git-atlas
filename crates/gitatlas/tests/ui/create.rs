@@ -1,8 +1,11 @@
 //! Cloning and creating repositories (Atlas-029).
 
-use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt as _};
+use std::{fs, net::TcpListener};
 
-use gitatlas_core::vcs::git::{Git, testing::Sandbox};
+use gitatlas_core::vcs::git::{
+    Git,
+    testing::{self, Sandbox},
+};
 
 use crate::common::Ui;
 
@@ -63,8 +66,7 @@ fn a_clone_that_only_missed_the_files_opens() {
     let script = format!(
         "#!/bin/sh\ngit \"$@\" || exit\ncase \"$*\" in *clone*) echo '{missing}' >&2; exit 128; esac\n"
     );
-    fs::write(&program, script).unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    testing::program(&program, &script);
     let mut ui = Ui::open(tempfile::tempdir().unwrap(), Git::new(&program), 1440.);
     ui.click("Clonar repositório");
     ui.fill("clone-address", sandbox.path().to_str().unwrap());

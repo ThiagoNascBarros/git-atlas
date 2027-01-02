@@ -22,6 +22,8 @@
   that nothing else has without asking (Atlas-043)
 - Git LFS: lists what goes to it, with how many files and how much, starts and stops tracking patterns, and downloads
   and sends the content with the progress and a way to stop. Says so when the program is missing (Atlas-044)
+- What a pull with conflicts told leaves the screen when the merge ends, here or in the terminal, and a second one takes
+  the place of the first (Atlas-035)
 
 ## 0.6.0 - 2026-12-29
 

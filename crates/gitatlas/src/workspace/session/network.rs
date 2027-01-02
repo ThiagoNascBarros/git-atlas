@@ -413,7 +413,7 @@ impl RepositorySession {
                     None if notice.is_some() => {
                         SessionEvent::Problem(notice.unwrap_or_default().into())
                     }
-                    _ if pulled.conflicts > 0 => SessionEvent::Attention(text),
+                    _ if pulled.conflicts > 0 => SessionEvent::Halfway(text),
                     Some(entry) => SessionEvent::Done { text, entry: entry.id },
                     None => SessionEvent::Told(text),
                 });
