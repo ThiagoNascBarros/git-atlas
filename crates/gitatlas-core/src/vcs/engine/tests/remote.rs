@@ -1,9 +1,10 @@
 //! Fetching, pulling and pushing (Atlas-030).
 
-use std::{fs, os::unix::fs::PermissionsExt as _};
-
 use super::{super::*, Bench, bench};
-use crate::vcs::git::{Network, PullMode, testing::Sandbox};
+use crate::vcs::git::{
+    Network, PullMode,
+    testing::{Sandbox, program},
+};
 
 /// Ana's repository, a server with its `main` and Bruno's copy.
 fn together() -> (Bench, Sandbox, tempfile::TempDir) {
@@ -256,10 +257,7 @@ fn a_pull_that_a_hook_stops_says_why() {
     let (bench, bruno, _server) = together();
     bench.sandbox.commit("b.txt", "meu\n", "Meu");
     bruno_sends(&bruno, "c.txt", "do Bruno\n");
-    let hook = bench.sandbox.path().join(".git/hooks/commit-msg");
-    fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    fs::write(&hook, "#!/bin/sh\necho 'Falta o ticket.' >&2\nexit 1\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    bench.sandbox.hook(".git/hooks/commit-msg", "echo 'Falta o ticket.' >&2\nexit 1");
     let pulled = bench.engine.pull(&quiet(), "main", PullMode::Merge).unwrap();
     let entry = pulled.entry.unwrap();
     assert_eq!((pulled.conflicts, entry.can_undo), (0, false));
@@ -362,8 +360,7 @@ fn a_refused_push_can_be_forced_only_over_what_was_seen() {
 fn tells_what_the_server_said_when_it_refuses() {
     let (bench, _bruno, server) = together();
     let hook = server.path().join("hooks/pre-receive");
-    fs::write(&hook, "#!/bin/sh\necho 'A main está protegida'\nexit 1\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    program(&hook, "#!/bin/sh\necho 'A main está protegida'\nexit 1\n");
     bench.sandbox.commit("c.txt", "um\n", "Meu");
     let error = bench.engine.push(&quiet(), "main", None).unwrap_err();
     assert_eq!(error.code(), "push-refused");

@@ -1,6 +1,6 @@
 //! Going on with what stopped, or throwing it away (Atlas-035).
 
-use std::{fs, os::unix::fs::PermissionsExt as _};
+use std::fs;
 
 use gitatlas_core::vcs::git::testing::Sandbox;
 
@@ -62,9 +62,8 @@ fn what_kept_the_merge_from_ending_is_told_until_it_ends() {
     sandbox.git_stops(&["merge", "fix/abas"]);
     sandbox.write("a.txt", "os dois\n");
     sandbox.git(&["add", "a.txt"]);
-    sandbox.write(".git/hooks/commit-msg", "#!/bin/sh\necho faltou o teste >&2\nexit 1\n");
+    sandbox.hook(".git/hooks/commit-msg", "echo faltou o teste >&2\nexit 1");
     let hook = sandbox.path().join(".git/hooks/commit-msg");
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
     let mut ui = open(&sandbox);
     ui.click("Concluir merge de fix/abas");
     ui.wait_until("o aviso aparecer", |ui| ui.shows("faltou o teste"));

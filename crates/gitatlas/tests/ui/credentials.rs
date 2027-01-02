@@ -4,11 +4,10 @@ use std::{
     fs,
     io::{BufRead as _, BufReader, Write as _},
     net::{TcpListener, TcpStream},
-    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
 };
 
-use gitatlas_core::vcs::git::testing::Sandbox;
+use gitatlas_core::vcs::git::testing::{self, Sandbox};
 use tempfile::TempDir;
 
 use crate::common::Ui;
@@ -203,8 +202,7 @@ fn ssh_asks_about_the_server_and_the_key() {
     ana.git(&["push", "-q", "origin", "main:velha"]);
     let folder = tempfile::tempdir().unwrap();
     let ssh = folder.path().join("ssh");
-    fs::write(&ssh, SSH).unwrap();
-    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+    testing::program(&ssh, SSH);
     ana.git(&["config", "core.sshCommand", ssh.to_str().unwrap()]);
     ana.git(&["config", "ssh.variant", "simple"]);
     ana.git(&["fetch", "-q"]);

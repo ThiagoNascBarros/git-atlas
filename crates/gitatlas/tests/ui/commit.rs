@@ -91,10 +91,7 @@ fn the_message_stays_while_looking_at_other_things() {
     ui.click("Alterações locais");
     assert!(ui.shows("11 de 72 letras no título"));
     // Nor when it does not work.
-    sandbox.write(".git/hooks/pre-commit", "#!/bin/sh\necho faltou o teste >&2\nexit 1\n");
-    let hook = sandbox.path().join(".git/hooks/pre-commit");
-    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    std::fs::set_permissions(hook, mode).unwrap();
+    sandbox.hook(".git/hooks/pre-commit", "echo faltou o teste >&2\nexit 1");
     ui.click("Confirmar 1 arquivo");
     ui.wait_until("o aviso aparecer", |ui| ui.shows("faltou o teste"));
     assert!(ui.shows("11 de 72 letras no título"));
