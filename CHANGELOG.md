@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.0 - 2027-01-02
+
 - History and blame of a file, following it through its old names: who wrote each line next to the code, the way back to
   older revisions, and the history of only the chosen lines (Atlas-040)
 - The graph can have only some branches, or leave out branches, servers and tags, and branches can stay on top of the
