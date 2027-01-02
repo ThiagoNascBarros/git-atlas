@@ -20,7 +20,8 @@
 
 > **GitAtlas is just starting** and is not ready for daily use. Today it shows the history, makes commits with
 > staging by line, stash and undo, works with branches, merges, tags and Git Flow, clones, fetches, pulls and
-> pushes, solves conflicts, and rebases and edits old commits. Blame and file history come next.
+> pushes, solves conflicts, rebases and edits old commits, and shows who wrote each line of a file. GitHub and pull
+> requests come next.
 
 GitAtlas will show a repository's history as a graph, stage line by line, resolve conflicts, rebase
 and work with pull requests, with undo for everything local. It uses the Git installed on your
@@ -35,13 +36,13 @@ This is all you need to use GitAtlas. There is nothing to compile and no account
 
 It runs on **Ubuntu 24.04 or newer**, on 64-bit Intel or AMD computers.
 
-1. [**Download GitAtlas 0.6.0**](https://github.com/ThiagoNascBarros/git-atlas/releases/download/v0.6.0/gitatlas_0.6.0_amd64.deb) (20 MB). The file goes to your
+1. [**Download GitAtlas 0.7.0**](https://github.com/ThiagoNascBarros/git-atlas/releases/download/v0.7.0/gitatlas_0.7.0_amd64.deb) (20 MB). The file goes to your
    Downloads folder.
 2. Open the terminal with <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd>, paste this line and press <kbd>Enter</kbd>. It
    asks for your computer's password:
 
    ```bash
-   sudo apt install ~/Downloads/gitatlas_0.6.0_amd64.deb
+   sudo apt install ~/Downloads/gitatlas_0.7.0_amd64.deb
    ```
 
 3. Open **GitAtlas** from your applications menu and choose a folder that has a Git repository.
@@ -71,7 +72,7 @@ It runs on **Ubuntu 24.04 or newer**, on 64-bit Intel or AMD computers.
 | 0.4 Branches | Create, merge, drag and drop, tags, Git Flow | [Released](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.4.0) |
 | 0.5 Remotes | Clone, fetch, pull, push | [Released](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.5.0) |
 | 0.6 Conflicts and rebase | Three-way editor, interactive rebase | [Released](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.6.0) |
-| 0.7 Investigation | Blame, file history, worktrees | Planned |
+| 0.7 Investigation | Blame, file history, worktrees | [Released](https://github.com/ThiagoNascBarros/git-atlas/releases/tag/v0.7.0) |
 | 0.8 Integrations | GitHub, pull requests, GitLab | Planned |
 | 0.9 Environment | Options, shortcuts, accessibility, English interface | Planned |
 | 0.10 Quality | Performance, Flatpak, crash reports | Planned |
