@@ -1,9 +1,10 @@
 //! Programs that take the place of the ones of the system in the tests.
 #![allow(clippy::unwrap_used, reason = "only the tests use it")]
 
-use std::{fs, os::unix::fs::PermissionsExt as _, path::Path};
+use std::path::Path;
 
 use super::Computer;
+use crate::vcs::git::testing::program;
 
 /// Keeps passwords in files next to it.
 const VAULT: &str = r#"#!/bin/sh
@@ -17,17 +18,9 @@ case "$1" in
 esac
 "#;
 
-fn write(file: &Path, text: &str) {
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    // Replaced instead of written over, as the one before may be running.
-    fs::remove_file(file).ok();
-    fs::write(file, text).unwrap();
-    fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
-}
-
 /// Makes `ssh` be this shell script.
 pub fn ssh(home: &Path, script: &str) {
-    write(&home.join("programs/ssh"), &format!("#!/bin/sh\n{script}\n"));
+    program(&home.join("programs/ssh"), &format!("#!/bin/sh\n{script}\n"));
 }
 
 /// The computer whose home is this folder. No server lets it in until [`ssh`] says so.
@@ -35,7 +28,7 @@ pub fn computer(home: &Path) -> Computer {
     let programs = home.join("programs");
     let (vault, server) = (programs.join("secret-tool"), programs.join("ssh"));
     if !vault.exists() {
-        write(&vault, VAULT);
+        program(&vault, VAULT);
         ssh(home, "echo 'Permission denied (publickey).' >&2; exit 255");
     }
     Computer::new(home).with_programs(server, vault)

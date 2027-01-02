@@ -1,9 +1,12 @@
 //! Opening a repository from the start screen and the command line (Atlas-003).
 
-use std::{fs, os::unix::fs::PermissionsExt as _, path::Path};
+use std::{fs, path::Path};
 
 use crate::common::Ui;
-use gitatlas_core::vcs::git::{Git, testing::Sandbox};
+use gitatlas_core::vcs::git::{
+    Git,
+    testing::{self, Sandbox},
+};
 
 fn recents(ui: &mut Ui) -> Vec<String> {
     let workspace = ui.workspace.clone();
@@ -83,8 +86,7 @@ pub fn git_with_version(folder: &Path, version: &str) -> Git {
     let script = format!(
         "#!/bin/sh\n[ \"$1\" = version ] && echo git version {version} && exit\nexec git \"$@\"\n"
     );
-    fs::write(&program, script).unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    testing::program(&program, &script);
     Git::new(program)
 }
 

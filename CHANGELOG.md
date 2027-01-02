@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- What a pull with conflicts told leaves the screen when the merge ends, here or in the terminal, and a second one takes
+  the place of the first (Atlas-035)
+
 ## 0.6.0 - 2026-12-29
 
 - Takes a branch to the top of another, of a tag or of a commit. Before it starts, shows the commits that are made again,

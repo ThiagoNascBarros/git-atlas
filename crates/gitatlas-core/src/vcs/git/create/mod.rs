@@ -146,7 +146,10 @@ mod tests {
     use std::{net::TcpListener, thread};
 
     use super::{
-        super::{Repository, testing::Sandbox},
+        super::{
+            Repository,
+            testing::{self, Sandbox},
+        },
         *,
     };
 
@@ -210,9 +213,7 @@ mod tests {
         fs::write(&settings, filter).unwrap();
         let program = dir.path().join("git");
         let settings_of = format!("GIT_CONFIG_GLOBAL='{}'", settings.display());
-        fs::write(&program, format!("#!/bin/sh\n{settings_of} exec git \"$@\"\n")).unwrap();
-        let only_me = std::os::unix::fs::PermissionsExt::from_mode(0o700);
-        fs::set_permissions(&program, only_me).unwrap();
+        testing::program(&program, &format!("#!/bin/sh\n{settings_of} exec git \"$@\"\n"));
         let (git, folder) = (Git::new(&program), dir.path().join("x/loja"));
         let address = sandbox.path().to_str().unwrap();
         let error = git.clone_repository(&Network::silent(), address, &folder, false).unwrap_err();

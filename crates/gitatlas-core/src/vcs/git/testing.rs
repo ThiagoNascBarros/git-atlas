@@ -1,9 +1,25 @@
 //! A repository in a temporary folder, for the tests of this crate and of the interface.
 #![allow(clippy::unwrap_used, reason = "only the tests use it")]
 
-use std::{fs, path::Path};
+use std::{fs, io::Write as _, path::Path, process::Stdio};
 
 use super::{Git, Repository};
+
+/// Writes a program that the test then runs.
+///
+/// Another process does the writing. A file this one has open is inherited by what the other
+/// tests start at that moment, and the system refuses to run it: "Text file busy".
+pub fn program(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut shell = std::process::Command::new("sh")
+        .args(["-c", r#"rm -f "$1" && cat > "$1" && chmod 700 "$1""#, "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    shell.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    assert!(shell.wait().unwrap().success());
+}
 
 pub struct Sandbox {
     pub repository: Repository,
@@ -76,9 +92,7 @@ impl Sandbox {
 
     /// A program that Git runs at some moment.
     pub fn hook(&self, path: &str, script: &str) {
-        self.write(path, &format!("#!/bin/sh\n{script}\n"));
-        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
-        std::fs::set_permissions(self.path().join(path), mode).unwrap();
+        program(&self.path().join(path), &format!("#!/bin/sh\n{script}\n"));
     }
 
     /// A bare repository as `origin`, with `main` pushed.
