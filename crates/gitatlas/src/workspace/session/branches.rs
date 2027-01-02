@@ -2,12 +2,12 @@
 
 use gitatlas_core::vcs::{
     engine::{Carry, Engine, Entry, Place},
-    git::GitError,
+    git::{Bisect, BisectStage, GitError},
 };
 use gpui_kit::{AppContext as _, Context, Task};
 
 use super::{RepositorySession, SessionEvent, operations::done};
-use crate::text::count;
+use crate::{text::count, views::repository::menu::BisectStep};
 
 /// Something that goes to another commit, to try again in another way.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +18,8 @@ pub enum Trip {
         name: String,
         from: Option<String>,
     },
+    /// To the next commit to test, or out of the search.
+    Bisect(BisectStep),
 }
 
 impl Trip {
@@ -25,23 +27,42 @@ impl Trip {
         match self {
             Self::Switch(place) => engine.switch(place, carry),
             Self::Create { name, from } => engine.create_branch(name, from.as_deref(), true, carry),
+            Self::Bisect(BisectStep::Start) => engine.start_bisect(),
+            Self::Bisect(BisectStep::Mark(mark, commit)) => engine.mark(commit, *mark, carry),
+            Self::Bisect(BisectStep::End) => engine.end_bisect(carry),
         }
     }
 
-    /// Where to, as the user reads it.
-    pub fn name(&self) -> String {
+    /// Before going, when there are changes in the way.
+    pub fn question(&self) -> String {
         match self {
-            Self::Switch(place) => place.name(),
-            Self::Create { name, .. } => name.clone(),
+            Self::Switch(place) => format!("Mudar para {}?", place.name()),
+            Self::Create { name, .. } => format!("Mudar para {name}?"),
+            Self::Bisect(BisectStep::End) => "Encerrar a busca?".to_owned(),
+            Self::Bisect(_) => "Ir para o próximo teste?".to_owned(),
         }
     }
 
-    fn arrived(&self) -> String {
+    /// Where the files are different, as the user reads it.
+    pub fn place(&self) -> String {
+        match self {
+            Self::Switch(place) => format!("em {}", place.name()),
+            Self::Create { name, .. } => format!("em {name}"),
+            Self::Bisect(BisectStep::End) => "no lugar de onde você saiu".to_owned(),
+            Self::Bisect(_) => "no próximo commit a testar".to_owned(),
+        }
+    }
+
+    /// `None` when the screen tells by itself, right where a message would cover the next step.
+    fn arrived(&self) -> Option<String> {
         match self {
             Self::Switch(place @ Place::Commit(_)) => {
-                format!("Você está no commit {}, fora de uma branch.", place.name())
+                Some(format!("Você está no commit {}, fora de uma branch.", place.name()))
             }
-            _ => format!("Você está em {}.", self.name()),
+            Self::Switch(place) => Some(format!("Você está em {}.", place.name())),
+            Self::Create { name, .. } => Some(format!("Você está em {name}.")),
+            Self::Bisect(BisectStep::End) => Some("A busca terminou.".to_owned()),
+            Self::Bisect(_) => None,
         }
     }
 }
@@ -57,6 +78,15 @@ fn carried(carry: Carry, changed: usize, conflicts: usize) -> Option<String> {
         }
         (_, 1) => Some("1 arquivo alterado veio junto.".into()),
         (_, changed) => Some(format!("{changed} arquivos alterados vieram junto.")),
+    }
+}
+
+/// What someone wants to see after a step of the search: what to test, or who brought the error.
+fn where_to_look(bisect: &Bisect) -> Option<String> {
+    match &bisect.stage {
+        BisectStage::Testing { .. } => Some(bisect.head.clone()),
+        BisectStage::Found(commit) => Some(commit.hash.clone()),
+        BisectStage::Choosing | BisectStage::Unsure(_) => None,
     }
 }
 
@@ -88,7 +118,11 @@ impl RepositorySession {
         then: impl FnOnce(Option<String>, &mut gpui_kit::App) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let changed = self.view.read(cx).status().changed_files();
+        let changed = match (&trip, carry) {
+            // It may not have left the place.
+            (Trip::Bisect(_), Carry::IfItFits) => 0,
+            _ => self.view.read(cx).status().changed_files(),
+        };
         let repository = self.repository.clone();
         let going = trip.clone();
         let act = move |engine: &Engine| {
@@ -97,15 +131,25 @@ impl RepositorySession {
                 Carry::Join => repository.status()?.conflicts.len(),
                 _ => 0,
             };
-            Ok((entry, conflicts))
+            let next = match &going {
+                Trip::Bisect(_) => repository.bisect()?.and_then(|bisect| where_to_look(&bisect)),
+                _ => None,
+            };
+            Ok((entry, conflicts, next))
         };
         self.perform(
             act,
-            move |_, result, cx| match result {
-                Ok((entry, conflicts)) => {
-                    let texts = [Some(trip.arrived()), carried(carry, changed, conflicts)];
+            move |this, result, cx| match result {
+                Ok((entry, conflicts, next)) => {
+                    let texts = [trip.arrived(), carried(carry, changed, conflicts)];
                     let text: Vec<_> = texts.into_iter().flatten().collect();
-                    cx.emit(SessionEvent::Done { text: text.join(" ").into(), entry: entry.id });
+                    if !text.is_empty() {
+                        let text = text.join(" ").into();
+                        cx.emit(SessionEvent::Done { text, entry: entry.id });
+                    }
+                    if let Some(next) = next {
+                        this.show_in_graph(next, cx);
+                    }
                     then(None, cx);
                 }
                 Err(GitError::ChangesInTheWay(files)) if carry == Carry::IfItFits => {

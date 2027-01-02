@@ -37,7 +37,7 @@ fn clones_a_repository_and_opens_it() {
     fs::create_dir_all(&place).unwrap();
     fs::write(place.join("meu.txt"), "meu").unwrap();
     ui.click("Clonar");
-    let taken = format!("{} já existe e não está vazia.", place.display());
+    let taken = format!("A pasta {} já existe e não está vazia. Escolha outra.", place.display());
     ui.wait_until("recusar", |ui| ui.shows(&taken));
     assert_eq!(fs::read_to_string(place.join("meu.txt")).unwrap(), "meu");
     ui.fill("clone-folder", "~/Projetos/outra");

@@ -6,7 +6,7 @@ use super::{
     super::git::{GitError, Repository},
     Engine, Entry, Place, Runner,
     branches::Changes,
-    commit,
+    commit::commit,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

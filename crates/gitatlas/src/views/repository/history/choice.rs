@@ -18,12 +18,16 @@ use crate::{
 
 impl HistoryView {
     pub fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
-        self.anchor = match &selection {
+        self.choose_only(&selection);
+        self.open(selection, cx);
+    }
+
+    fn choose_only(&mut self, selection: &Selection) {
+        self.anchor = match selection {
             Selection::Commit(hash) => Some(hash.clone()),
             Selection::Local => None,
         };
         self.chosen = self.anchor.iter().cloned().collect();
-        self.open(selection, cx);
     }
 
     /// These commits were made again and have other hashes, so what is open is one of the new ones.
@@ -67,15 +71,22 @@ impl HistoryView {
         Some(self.rows.get(index)?.color)
     }
 
-    /// The local changes or, without any, what is checked out.
+    /// The local changes or, without any, what is checked out. Nobody chose it.
     pub fn select_first(&mut self, cx: &mut Context<Self>) {
-        if self.local.is_some() {
-            return self.select(Selection::Local, cx);
-        }
-        let is_head = |labels: &Vec<Label>| labels.iter().any(|it| it.kind == LabelKind::Current);
-        let head = self.labels.iter().find(|(_, labels)| is_head(labels));
-        if let Some(hash) = head.map(|(hash, _)| hash.clone()) {
-            self.go_to(&hash, cx);
+        let is_head = |labels: &Vec<Label>| labels.iter().any(|it| it.kind.is_checked_out());
+        let head = self.labels.iter().find(|(_, labels)| is_head(labels)).map(|(hash, _)| hash);
+        let index = match head {
+            Some(head) => self.commits.iter().position(|it| it.hash == *head),
+            // The graph may only have other branches.
+            None => Some(0),
+        };
+        let row = if self.local.is_some() { Some(0) } else { index.map(|it| it + self.before()) };
+        if let Some((row, selection)) = row.and_then(|row| Some((row, self.at(row)?))) {
+            self.choose_only(&selection);
+            self.selected = Some(selection.clone());
+            self.scroll.scroll_to_item(row, ScrollStrategy::Center);
+            cx.emit(HistoryEvent::Fall(selection));
+            cx.notify();
         }
     }
 

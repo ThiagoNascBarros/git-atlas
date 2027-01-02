@@ -68,6 +68,18 @@ fn a_narrow_window_leaves_the_references_out() {
 }
 
 #[test]
+fn the_toolbar_fits_in_any_width() {
+    for width in [900., 1000., 1119., 1120., 1200., 1419., 1420., 1440., 1559., 1560., 1920.] {
+        let (mut ui, _sandbox) = Ui::with_repository_in(width);
+        let settings = ui.bounds("Configurações").right();
+        assert!(settings <= px(width), "{width}: as configurações acabam em {settings}");
+        // Numbers beside the names take room from the search, and it still has to be of use.
+        let search = ui.bounds("Buscar commits").size.width;
+        assert!(search >= px(200.), "{width}: a busca tem {search}");
+    }
+}
+
+#[test]
 fn the_theme_follows_the_status_bar_and_is_remembered() {
     let (mut ui, sandbox) = Ui::with_repository();
     let settings = |ui: &Ui| Settings::load(&ui.dirs.settings_file()).unwrap();

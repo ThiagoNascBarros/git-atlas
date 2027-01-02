@@ -5,7 +5,8 @@ mod blocks;
 use std::{path::Path, sync::Arc};
 
 use gitatlas_core::vcs::git::{
-    Block, ChangedWords, DiffSource, FileDiff, LineAction, Lines, OnlyChange, blocks, changed_words,
+    Block, ChangeKind, ChangedWords, DiffSource, FileDiff, LineAction, Lines, OnlyChange, blocks,
+    changed_words,
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Image, ImageFormat,
@@ -40,6 +41,8 @@ const MOST_WORDS: usize = 5_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffPanelEvent {
     Close,
+    /// Show the commits that changed this file.
+    History(DiffSource),
     /// Compare again, with or without the spaces.
     IgnoreSpaces(bool),
     /// Side by side, and not one below the other.
@@ -301,6 +304,15 @@ impl DiffView {
                         cx.emit(DiffPanelEvent::Split(!split));
                     },
                 )))
+            })
+            .when(source.change().kind != ChangeKind::Untracked, |bar| {
+                let source = source.clone();
+                bar.child(
+                    icon_button("file-history", AppIcon::History, "Histórico e blame do arquivo")
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(DiffPanelEvent::History(source.clone()));
+                        })),
+                )
             })
             .child(
                 icon_button("close-diff", AppIcon::Dismiss, "Fechar diferenças")

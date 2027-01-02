@@ -16,7 +16,7 @@ use notify::{
     event::{CreateKind, ModifyKind, RenameMode},
 };
 
-use super::{GitError, Repository, check, spawn_error};
+use super::{GitError, Repository, check, spawn};
 
 /// Linux gives each user a limited number of folders to watch, shared by every program.
 const MOST_FOLDERS: usize = 10_000;
@@ -104,8 +104,11 @@ impl Watcher {
         let mut watched = Watched { system, folders: HashSet::new() };
         watched.add(own).map_err(watch_error)?;
         watched.add(common.clone()).map_err(watch_error)?;
-        for folder in folders_in(&common.join("refs")) {
-            watched.add(folder).map_err(watch_error)?;
+        // Where the branches are, and what each of the other folders has checked out.
+        for folder in ["refs", "worktrees"].map(|it| common.join(it)) {
+            for folder in folders_in(&folder) {
+                watched.add(folder).map_err(watch_error)?;
+            }
         }
         for folder in repository.folders()? {
             watched.add(folder).map_err(watch_error)?;
@@ -156,13 +159,15 @@ fn tell_apart(event: &Event, git: &[PathBuf; 2]) -> Changed {
         }
         let first = inside.iter().next().unwrap_or_default();
         match first.to_string_lossy().as_ref() {
-            "HEAD" | "refs" | "packed-refs" | "config" => changed.references = true,
+            "HEAD" | "refs" | "packed-refs" | "config" | "worktrees" => {
+                changed.references = true;
+            }
             // What a merge and the like leave while they do not end.
             "index" | "MERGE_HEAD" | "CHERRY_PICK_HEAD" | "REVERT_HEAD" | "rebase-merge"
             | "rebase-apply" | "BISECT_LOG" => changed.files = true,
             _ => continue,
         }
-        if first == "refs" && may_be_new && path.is_dir() {
+        if (first == "refs" || first == "worktrees") && may_be_new && path.is_dir() {
             changed.new_folders.push(path.clone());
         }
     }
@@ -204,16 +209,15 @@ impl Repository {
     }
 
     fn not_ignored(&self, paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, GitError> {
-        let mut child = self
-            .command()
+        let mut command = self.command();
+        command
             // This command refuses the option. The paths are absolute, so none is a pattern.
             .env("GIT_LITERAL_PATHSPECS", "0")
             .args(["check-ignore", "-z", "--stdin"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(spawn_error)?;
+            .stderr(Stdio::piped());
+        let mut child = spawn(&mut command)?;
         // Few and short: they fit in the pipe, and nobody waits for anybody.
         let input = paths.iter().take(500).flat_map(|path| {
             path.as_os_str().as_bytes().iter().copied().chain([0]).collect::<Vec<_>>()
@@ -221,11 +225,11 @@ impl Repository {
         if let Some(mut stdin) = child.stdin.take() {
             stdin.write_all(&input.collect::<Vec<_>>())?;
         }
-        let output = child.wait_with_output().map_err(spawn_error)?;
+        let output = child.wait_with_output()?;
         let ignored = match output.status.code() {
             // None of them is.
             Some(1) => Vec::new(),
-            _ => check(Ok(output))?,
+            _ => check(output, &command)?,
         };
         let ignored: HashSet<&[u8]> = ignored.split(|byte| *byte == 0).collect();
         let is_ignored = |path: &PathBuf| ignored.contains(path.as_os_str().as_bytes());
@@ -307,6 +311,25 @@ mod tests {
         sandbox.write("nova/b.txt", "dois\n");
         assert!(told(&receiver).files);
         sandbox.git(&["branch", "pasta/outro"]);
+        assert!(told(&receiver).references);
+    }
+
+    #[test]
+    fn other_folders_of_the_repository_are_news() {
+        let sandbox = sandbox();
+        let place = tempfile::tempdir().unwrap();
+        let there = place.path().join("outra");
+        let (watcher, receiver) = watch(&sandbox);
+        sandbox.git(&["worktree", "add", "-q", "--detach", there.to_str().unwrap()]);
+        let changed = told(&receiver);
+        assert!(changed.references, "{changed:?}");
+        watcher.add(changed.new_folders).unwrap();
+        told(&receiver);
+        // What is staged there says that something changed.
+        fs::write(there.join("src/a.txt"), "dois\n").unwrap();
+        sandbox.git(&["-C", there.to_str().unwrap(), "add", "."]);
+        assert!(told(&receiver).references);
+        sandbox.git(&["worktree", "remove", "--force", there.to_str().unwrap()]);
         assert!(told(&receiver).references);
     }
 }

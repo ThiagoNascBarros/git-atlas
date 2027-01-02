@@ -5,21 +5,25 @@ mod branches;
 mod commits;
 mod create;
 mod flow;
+mod large_files;
 mod merge;
 mod notice;
 mod photos;
 mod push;
 mod questions;
 mod rebase;
+mod refused;
 mod remake;
 mod remotes;
 mod saver;
 mod session;
 mod settings;
 mod start;
+mod submodules;
 mod tabs;
 mod tags;
 mod templates;
+mod worktrees;
 
 use std::cell::Cell;
 
@@ -265,7 +269,9 @@ impl Workspace {
             | RepositoryEvent::Pull
             | RepositoryEvent::PullAll
             | RepositoryEvent::Push
-            | RepositoryEvent::Cancel => {}
+            | RepositoryEvent::Cancel
+            | RepositoryEvent::StopHook
+            | RepositoryEvent::Reflog => {}
             RepositoryEvent::Theme(choice) => self.set_theme(choice, window, cx),
             RepositoryEvent::Ask(request) => self.on_request(request, window, cx),
             RepositoryEvent::CreateBranch { name, from, switch } => {

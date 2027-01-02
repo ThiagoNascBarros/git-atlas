@@ -1,17 +1,21 @@
 //! One tab for each open repository, and the session that brings them back.
 
-use std::path::PathBuf;
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use gitatlas_core::{
-    config::Session,
+    config::{GraphFilter, Session},
     vcs::{
         engine::Engine,
-        git::{Repository, Status},
+        git::{GitError, Repository, Status},
     },
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, Window,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window,
     component::{
         Icon,
         button::{Button, ButtonVariants as _},
@@ -53,6 +57,8 @@ pub(super) enum Content {
 pub(super) struct Opened {
     pub repository: Repository,
     pub status: Status,
+    /// What the user chose to see in the graph.
+    pub graph: io::Result<GraphFilter>,
 }
 
 impl Workspace {
@@ -85,6 +91,10 @@ impl Workspace {
             None => self.read_recents(cx),
             Some(index) => self.read_tab(index, window, cx),
         }
+        if let Some(session) = self.session().cloned() {
+            // What was done in the tab of another folder is news here.
+            session.update(cx, RepositorySession::look_again);
+        }
         self.focus_history(window, cx);
         self.tabs_changed(cx);
     }
@@ -95,6 +105,10 @@ impl Workspace {
         if let Some(Tab { content: Content::Ready(session), .. }) = self.active_tab()
             && self.focus_handle.is_focused(window)
         {
+            // What is over the graph has the keyboard when it opens.
+            if session.read(cx).is_graph_covered(cx) {
+                return;
+            }
             let history = session.read(cx).view().read(cx).history().clone();
             history.update(cx, |history, cx| history.focus(window, cx));
         }
@@ -107,11 +121,11 @@ impl Workspace {
             return;
         }
         tab.content = Content::Reading;
-        let (git, path) = (self.git.clone(), tab.path.clone());
-        let opened = cx.background_spawn({
+        let (git, dirs, path) = (self.git.clone(), self.dirs.clone(), tab.path.clone());
+        let opened = {
             let path = path.clone();
-            async move { super::start::open(&git, &path) }
-        });
+            self.after_saving(move || super::start::open(&git, &dirs, &path), cx)
+        };
         cx.spawn_in(window, async move |this, cx| {
             let opened = opened.await;
             this.update_in(cx, |this, window, cx| {
@@ -132,12 +146,16 @@ impl Workspace {
     }
 
     fn ready(&mut self, opened: Opened, window: &mut Window, cx: &mut Context<Self>) -> Content {
-        let Opened { repository, status } = opened;
+        let Opened { repository, status, graph } = opened;
+        let graph = graph.unwrap_or_else(|error| {
+            self.report(format!("Não foi possível ler as escolhas do grafo: {error}"), cx);
+            GraphFilter::default()
+        });
         let layout = self.layout;
         let engine = Engine::new(repository.clone(), self.dirs.journal_folder(repository.root()));
         let asker = self.asker.clone();
         let session =
-            cx.new(|cx| RepositorySession::new(engine, asker, status, layout, window, cx));
+            cx.new(|cx| RepositorySession::new(engine, asker, status, layout, graph, window, cx));
         let tools = self.settings.tools.clone();
         session.update(cx, |it, cx| it.read_tools(tools, cx));
         let view = session.read(cx).view().clone();
@@ -147,10 +165,13 @@ impl Workspace {
         session.update(cx, |it, cx| it.set_auto_fetch(every, cx));
         cx.subscribe_in(&view, window, Self::on_repository).detach();
         self.read_templates(&view, repository.root(), cx);
-        cx.subscribe_in(&session, window, |this, session, event, window, cx| {
+        let graph_file = self.dirs.graph_file(repository.root());
+        cx.subscribe_in(&session, window, move |this, session, event, window, cx| {
             let from = session.downgrade();
             this.notices.push(match event.clone() {
                 SessionEvent::Problem(problem) => Notice::Problem(problem),
+                SessionEvent::FolderGone(folder) => return this.folder_gone(folder, cx),
+                SessionEvent::FolderLeft(folder) => return this.close_tab_of(&folder, window, cx),
                 SessionEvent::CommitFailed(problem) => {
                     Notice::CommitFailed { problem, session: from.entity_id() }
                 }
@@ -168,11 +189,21 @@ impl Workspace {
                     let workspace = cx.weak_entity();
                     Notice::Rejected { branch, remote, commits, session: from, workspace }
                 }
+                SessionEvent::Graph(filter) => {
+                    let file = graph_file.clone();
+                    return this.save(move || filter.save(&file), cx);
+                }
                 SessionEvent::NoRemote => {
                     Notice::NoRemote { session: from, workspace: cx.weak_entity() }
                 }
                 SessionEvent::InTheWay { trip, files } => {
                     return Self::ask_carry(session, trip, files, window, cx);
+                }
+                SessionEvent::NotSigned { asked, problem, output } => {
+                    return Self::tell_not_signed(session, asked, &problem, output, window, cx);
+                }
+                SessionEvent::HookRefused { asked, hook, code, output } => {
+                    return Self::tell_refused(session, asked, &hook, code, output, window, cx);
                 }
             });
             cx.notify();
@@ -213,8 +244,12 @@ impl Workspace {
             Some(active) if active == index => {
                 self.tabs.len().checked_sub(1).map(|it| it.min(index))
             }
-            Some(active) if active > index => Some(active - 1),
-            active => active,
+            // What is on screen stays as it is, with the keyboard.
+            Some(active) => {
+                self.active = Some(if active > index { active - 1 } else { active });
+                return self.tabs_changed(cx);
+            }
+            None => None,
         };
         self.show(active, window, cx);
     }
@@ -224,6 +259,29 @@ impl Workspace {
         self.tabs.clear();
         self.active = None;
         cx.notify();
+    }
+
+    /// Its tab says so, in place of what was there.
+    fn folder_gone(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let tab = self.tabs.iter_mut().find(|tab| tab.path == folder);
+        let problem = GitError::FolderGone(folder).to_string();
+        match tab {
+            Some(tab) => tab.content = Content::Failed(problem.into()),
+            None => self.report(problem, cx),
+        }
+        cx.notify();
+    }
+
+    /// For a folder that is not there any more.
+    pub(super) fn close_tab_of(
+        &mut self,
+        folder: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.path == folder) {
+            self.close_tab(index, window, cx);
+        }
     }
 
     /// Goes around the tabs.
@@ -294,7 +352,16 @@ impl Workspace {
             .justify_center()
             .gap(ui(16.))
             .child(Icon::new(AppIcon::Warning).size(ui(32.)).text_color(colors(cx).warning))
-            .child(div().max_w(ui(560.)).text_center().child(problem))
+            .child(
+                div()
+                    .id("tab-problem")
+                    .role(Role::Label)
+                    .aria_label(problem.clone())
+                    .max_w(ui(560.))
+                    .text_center()
+                    .child(problem)
+                    .test_support(),
+            )
             .child(
                 h_flex()
                     .gap(ui(8.))

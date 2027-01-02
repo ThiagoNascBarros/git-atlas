@@ -1,7 +1,7 @@
 //! The panel on the right: what no commit has yet, or what the selected commit did.
 
 use gpui_kit::{
-    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     component::{
         ActiveTheme as _, Icon, StyledExt as _,
@@ -29,6 +29,8 @@ pub enum Side {
     #[default]
     Changes,
     Commit,
+    /// Only while there is one to tell about.
+    Submodule,
     Comparison,
 }
 
@@ -115,6 +117,7 @@ impl RepositoryView {
             (Side::Changes, _) => "Alterações",
             (Side::Commit, Some(details)) if details.is_stash => "Stash",
             (Side::Commit, _) => "Commit",
+            (Side::Submodule, _) => "Submódulo",
             (Side::Comparison, _) => "Comparação",
         };
         let goes_back = self.side == Side::Commit && self.comparison.read(cx).ready().is_some();
@@ -163,10 +166,14 @@ impl RepositoryView {
             .when(self.side == Side::Changes && self.read_only.is_none(), |it| {
                 it.child(self.render_changes_tools(cx))
             })
-            .child(
-                icon_button("files-as-tree", icon, label)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_as_tree(!as_tree, cx))),
-            )
+            .when(self.side != Side::Submodule, |it| {
+                let button = icon_button("files-as-tree", icon, label);
+                it.child(
+                    button.on_click(
+                        cx.listener(move |this, _, _, cx| this.set_as_tree(!as_tree, cx)),
+                    ),
+                )
+            })
             .when(self.side == Side::Comparison, |it| {
                 let close = icon_button("close-comparison", AppIcon::Dismiss, "Fechar comparação");
                 it.child(
@@ -177,7 +184,7 @@ impl RepositoryView {
             })
     }
 
-    /// Under a commit, so that what was not committed is never out of sight.
+    /// Under a commit or a submodule, so that what was not committed is never out of sight.
     fn render_pending(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let text = match self.status.changed_files() {
             0 => "Nada fora de um commit".to_owned(),
@@ -213,15 +220,19 @@ impl RepositoryView {
             )
     }
 
+    fn with_pending(&self, content: impl IntoElement, cx: &mut Context<Self>) -> Div {
+        let is_shown = self.read_only.is_none() || self.status.changed_files() > 0;
+        v_flex()
+            .size_full()
+            .child(div().flex_1().min_h_0().child(content))
+            .when(is_shown, |it| it.child(self.render_pending(cx)))
+    }
+
     pub(super) fn render_side(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let can_write = self.read_only.is_none();
         let content = match self.side {
-            Side::Commit => v_flex()
-                .size_full()
-                .child(div().flex_1().min_h_0().child(self.details.clone()))
-                .when(can_write || self.status.changed_files() > 0, |it| {
-                    it.child(self.render_pending(cx))
-                }),
+            Side::Commit => self.with_pending(self.details.clone(), cx),
+            Side::Submodule => self.with_pending(self.submodule.clone(), cx),
             Side::Comparison => v_flex().size_full().child(self.comparison.clone()),
             Side::Changes => {
                 let files = match self.status.changed_files() {

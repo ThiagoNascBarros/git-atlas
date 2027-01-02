@@ -1,7 +1,5 @@
 //! What each branch follows on a server, and how far apart the two are.
 
-use std::path::PathBuf;
-
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -156,7 +154,8 @@ impl Repository {
         let tip = self.run(["rev-parse", "--verify", &there.reference])?;
         let tip = String::from_utf8_lossy(&tip).trim().to_owned();
         let range = format!("refs/heads/{branch}..{tip}");
-        let output = self.run(["log", "-z", SHOWN, log::FORMAT, &range, "--"])?;
+        let format = format!("--format={}", log::FORMAT);
+        let output = self.run(["log", "-z", SHOWN, &format, &range, "--"])?;
         let (_, count) = self.apart(&format!("refs/heads/{branch}"), &tip)?;
         Ok(OnlyThere { tip, count, commits: log::parse_all(&output) })
     }
@@ -180,17 +179,6 @@ impl Repository {
         let remotes = String::from_utf8_lossy(&remotes);
         let origin = remotes.lines().find(|name| *name == "origin");
         origin.or_else(|| remotes.lines().next()).map(str::to_owned).ok_or(GitError::NoRemote)
-    }
-
-    /// The other folders of this repository, each with the branch it has checked out.
-    pub(crate) fn other_folders(&self) -> Result<Vec<(PathBuf, String)>, GitError> {
-        let output = self.run(["worktree", "list", "--porcelain"])?;
-        let output = String::from_utf8_lossy(&output);
-        let folders = output.split("\n\n").filter_map(|folder| {
-            let line = |name| folder.lines().find_map(|line| line.strip_prefix(name));
-            Some((PathBuf::from(line("worktree ")?), line("branch refs/heads/")?.to_owned()))
-        });
-        Ok(folders.filter(|(folder, _)| folder != self.root()).collect())
     }
 
     /// When something was last fetched, by whatever program.

@@ -3,10 +3,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use super::SigningProblem;
+
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
     #[error("O Git não foi encontrado. Instale o pacote git para usar o GitAtlas.")]
     NotFound,
+    #[error("A pasta {0} não existe mais.")]
+    FolderGone(PathBuf),
     #[error("Não foi possível executar o Git: {0}")]
     Io(#[from] io::Error),
     #[error("O Git respondeu algo inesperado: {0}")]
@@ -82,14 +86,21 @@ pub enum GitError {
         "Há uma operação pela metade neste repositório. Termine ou cancele antes de continuar."
     )]
     OperationLeft,
+    /// Among the marks of a bisect.
+    #[error(
+        "O commit bom precisa vir antes do ruim. Se uma das marcas foi engano, desfaça e marque de \
+         novo."
+    )]
+    GoodAfterBad,
+    /// The configuration asks for a signature. `output` is what Git said.
+    #[error("O commit não foi assinado. {problem}\n{output}")]
+    NotSigned { problem: SigningProblem, output: String },
     #[error("Use um endereço https://, ssh://, usuario@servidor:pasta ou uma pasta.")]
     BadAddress,
     #[error("Já existe um remoto chamado \"{0}\".")]
     RemoteExists(String),
     #[error("\"{0}\" não serve como nome de remoto. Use letras, números, - _ e . sem espaços.")]
     BadRemoteName(String),
-    #[error("{0} já existe e não está vazia.")]
-    FolderTaken(PathBuf),
     #[error("Não foi possível criar a pasta {0}: {1}")]
     FolderNotMade(PathBuf, String),
     /// Every commit came. The folder stays.
@@ -131,6 +142,78 @@ pub enum GitError {
     Diverged(String),
     #[error("\"{0}\" está aberta em outra pasta: {1}. Puxe por lá.")]
     BranchElsewhere(String, PathBuf),
+    #[error("\"{0}\" está aberta em outra pasta: {1}. Uma branch só pode estar aberta em uma.")]
+    BranchOpen(String, PathBuf),
+    #[error("A pasta {0} já existe e não está vazia. Escolha outra.")]
+    FolderTaken(PathBuf),
+    #[error("Esta pasta não pode ser removida por aqui: é a aberta agora ou a principal.")]
+    WorktreeStays,
+    #[error("{0} não é mais uma worktree deste repositório.")]
+    WorktreeGone(PathBuf),
+    #[error("A worktree está travada{}. Destrave com git worktree unlock antes.", reason(.0))]
+    WorktreeLocked(String),
+    /// Going back would delete it.
+    #[error(
+        "Desfazer apagaria {0}, que tem arquivos ou commits só dela. Confira e remova essa pasta \
+         pelo painel primeiro."
+    )]
+    FolderFirst(PathBuf),
+    /// Since the user saw what would be lost.
+    #[error("A pasta mudou enquanto você olhava. Confira de novo o que vai se perder.")]
+    WorktreeChanged,
+    #[error("\"{0}\" não serve. Escolha uma pasta dentro do projeto, como vendor/temas.")]
+    OutsideTheProject(PathBuf),
+    #[error(
+        "Este repositório não tem a branch {0}. Confira o nome, ou deixe em branco para usar a \
+         principal."
+    )]
+    SubmoduleBranchMissing(String),
+    #[error(
+        "Este repositório ainda não tem commits, então não há o que trazer. Faça o primeiro commit \
+         nele e tente de novo."
+    )]
+    RepositoryEmpty,
+    #[error("O Git ignora {0} neste projeto. Escolha outra pasta ou mude o .gitignore.")]
+    PathIgnored(PathBuf),
+    #[error("{0} não é mais um submódulo deste projeto.")]
+    SubmoduleGone(PathBuf),
+    #[error(
+        "Um submódulo tem alterações que seriam perdidas. Abra o submódulo em uma aba, faça o \
+         commit ou guarde as alterações, e tente de novo."
+    )]
+    SubmoduleChanged,
+    #[error(
+        "{0} tem commits que nenhuma branch tem. Abra o submódulo em uma aba e crie uma branch \
+         antes de sair deles."
+    )]
+    SubmoduleLonely(PathBuf),
+    #[error(
+        "{0} é um submódulo, e descartar não muda o commit dele. No painel da esquerda, use \
+         \"Atualizar para o commit do projeto\"."
+    )]
+    SubmoduleStays(PathBuf),
+    #[error(
+        "O Git LFS não está instalado neste computador, e este repositório precisa dele. Instale o \
+         pacote git-lfs e tente de novo."
+    )]
+    LfsMissing,
+    #[error("{0} já é rastreado pelo Git LFS.")]
+    AlreadyTracked(String),
+    #[error(
+        "{0} não serve, porque o Git não aceita \"!\" no começo. Escreva só o que vai para o Git \
+         LFS, como *.psd."
+    )]
+    PatternNegated(String),
+    #[error(
+        "O repositório já tem um hook {0} próprio, e o Git LFS precisa dele para enviar os \
+         arquivos. Acrescente a esse hook a linha: git lfs {0} \"$@\""
+    )]
+    HookInTheWay(String),
+    #[error(
+        "O servidor não tem o conteúdo de algum arquivo grande. Peça a quem fez o commit para \
+         enviar os arquivos grandes."
+    )]
+    ContentMissing,
     /// Nothing was changed.
     #[error(
         "Os seus commits batem com os do servidor em {} ({}). Nada mudou. Puxe com merge para \
@@ -146,6 +229,8 @@ pub enum GitError {
     /// By a rule of the server, with what it said.
     #[error("O servidor recusou o envio.\n{0}")]
     PushRefused(String),
+    #[error("O hook {hook} terminou com o código {code}.\n{output}")]
+    HookRefused { hook: String, code: i32, output: String },
     #[error("Há arquivos preparados. Faça o commit ou retire-os antes de continuar.")]
     StagedLeft,
     #[error("A branch atual já está como ficaria: não há nada para mudar.")]
@@ -259,6 +344,10 @@ fn names(files: &[PathBuf]) -> String {
     names.join(", ") + if files.len() > 3 { "..." } else { "." }
 }
 
+fn reason(reason: &str) -> String {
+    if reason.is_empty() { String::new() } else { format!(" ({reason})") }
+}
+
 impl GitError {
     pub(super) fn folder_not_made(folder: &Path, error: &io::Error) -> Self {
         let reason = match error.kind() {
@@ -288,6 +377,7 @@ impl GitError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotFound => "git-missing",
+            Self::FolderGone(_) => "folder-gone",
             Self::Io(_) => "system-error",
             Self::Unexpected(_) => "unexpected-answer",
             Self::NotYours(_) => "not-yours",
@@ -315,12 +405,13 @@ impl GitError {
             Self::NoCommits => "no-commits",
             Self::BranchInUse(_) => "branch-in-use",
             Self::OperationLeft => "operation-left",
+            Self::GoodAfterBad => "good-after-bad",
+            Self::NotSigned { .. } => "not-signed",
             Self::BadAddress => "bad-address",
             Self::RemoteExists(_) => "remote-exists",
             Self::BadRemoteName(_) => "bad-remote-name",
             Self::FolderNotMade(..) => "folder-not-made",
             Self::FilesMissing(_) => "files-missing",
-            Self::FolderTaken(_) => "folder-taken",
             Self::Cancelled => "cancelled",
             Self::TimedOut => "timed-out",
             Self::Unreachable => "unreachable",
@@ -334,10 +425,31 @@ impl GitError {
             Self::NoUpstream(_) => "no-upstream",
             Self::Diverged(_) => "diverged",
             Self::BranchElsewhere(..) => "branch-elsewhere",
+            Self::BranchOpen(..) => "branch-open",
+            Self::FolderTaken(_) => "folder-taken",
+            Self::WorktreeStays => "worktree-stays",
+            Self::WorktreeGone(_) => "worktree-gone",
+            Self::WorktreeLocked(_) => "worktree-locked",
+            Self::FolderFirst(_) => "folder-first",
+            Self::WorktreeChanged => "worktree-changed",
+            Self::OutsideTheProject(_) => "outside-the-project",
+            Self::SubmoduleBranchMissing(_) => "submodule-branch-missing",
+            Self::RepositoryEmpty => "repository-empty",
+            Self::PathIgnored(_) => "path-ignored",
+            Self::SubmoduleGone(_) => "submodule-gone",
+            Self::SubmoduleChanged => "submodule-changed",
+            Self::SubmoduleLonely(_) => "submodule-lonely",
+            Self::SubmoduleStays(_) => "submodule-stays",
+            Self::PatternNegated(_) => "pattern-negated",
+            Self::LfsMissing => "lfs-missing",
+            Self::AlreadyTracked(_) => "already-tracked",
+            Self::HookInTheWay(_) => "hook-in-the-way",
+            Self::ContentMissing => "content-missing",
             Self::RebaseConflicts(_) => "rebase-conflicts",
             Self::PushRejected => "push-rejected",
             Self::LeaseBroken => "lease-broken",
             Self::PushRefused(_) => "push-refused",
+            Self::HookRefused { .. } => "hook-refused",
             Self::StagedLeft => "staged-left",
             Self::NothingToCopy => "nothing-to-copy",
             Self::NothingToMerge(_) => "nothing-to-merge",

@@ -13,6 +13,13 @@ pub fn count(number: usize, one: &str, many: &str) -> String {
     }
 }
 
+/// How far something is from where it should be, as in `3 à frente, 1 atrás`.
+pub fn apart(ahead: usize, behind: usize) -> String {
+    let part = |number: usize, side| (number > 0).then(|| format!("{number} {side}"));
+    let parts = [part(ahead, "à frente"), part(behind, "atrás")];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
 /// `12 bytes`, `3,4 MB`.
 pub fn size(bytes: u64) -> String {
     if bytes < 1000 {
@@ -98,7 +105,11 @@ pub fn progress_text(progress: &Progress) -> String {
 /// What is checked out. During a rebase, the branch that will be.
 pub fn branch(status: &Status) -> String {
     let rebased = || status.operation.as_ref()?.branch.clone();
-    status.branch.clone().or_else(rebased).unwrap_or_else(|| "fora de uma branch".into())
+    let outside = || match &status.bisect {
+        Some(bisect) => format!("bisect em {}", &bisect.head[..7]),
+        None => "fora de uma branch".into(),
+    };
+    status.branch.clone().or_else(rebased).unwrap_or_else(outside)
 }
 
 /// What most needs attention in a repository, in a few words.

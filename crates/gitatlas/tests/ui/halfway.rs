@@ -65,12 +65,13 @@ fn what_kept_the_merge_from_ending_is_told_until_it_ends() {
     sandbox.hook(".git/hooks/commit-msg", "echo faltou o teste >&2\nexit 1");
     let hook = sandbox.path().join(".git/hooks/commit-msg");
     let mut ui = open(&sandbox);
+    let told = "O hook commit-msg terminou com o código 1.\nfaltou o teste";
     ui.click("Concluir merge de fix/abas");
-    ui.wait_until("o aviso aparecer", |ui| ui.shows("faltou o teste"));
+    ui.wait_until("o aviso aparecer", |ui| ui.shows(told));
     fs::remove_file(hook).unwrap();
     ui.click("Concluir merge de fix/abas");
     ui.wait_until("concluir", |ui| ui.shows("O merge foi concluído."));
-    ui.wait_until("o aviso sair", |ui| !ui.shows("faltou o teste"));
+    ui.wait_until("o aviso sair", |ui| !ui.shows(told));
 }
 
 #[test]

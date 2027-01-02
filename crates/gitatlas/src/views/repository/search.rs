@@ -72,6 +72,10 @@ pub struct SearchView {
 impl EventEmitter<SearchEvent> for SearchView {}
 
 impl SearchView {
+    pub fn text(&self, cx: &App) -> SharedString {
+        self.input.as_ref().map(|input| input.read(cx).value()).unwrap_or_default()
+    }
+
     pub fn status(&self) -> Option<&SearchStatus> {
         self.status.as_ref()
     }

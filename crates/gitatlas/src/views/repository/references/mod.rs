@@ -2,11 +2,14 @@
 
 mod rows;
 
-use std::ops::Range;
+use std::{ops::Range, path::PathBuf};
 
-use gitatlas_core::{config::ClosedGroups, vcs::git::References};
+use gitatlas_core::{
+    config::ClosedGroups,
+    vcs::git::{References, Submodule, Worktree},
+};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
     Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled,
     TestSupportExt as _, UniformListScrollHandle, Window,
@@ -20,13 +23,14 @@ use gpui_kit::{
     },
     div, point,
     prelude::FluentBuilder as _,
-    px, uniform_list,
+    px, relative, uniform_list,
 };
 
-use self::rows::{Group, Item, Key, Row, Sign, rows};
+use self::rows::{Folders, Group, Item, Key, Row, Sign, moved, rows};
 use super::{
     drag::with_drag,
     menu::{self, Around, Menu, Request, Shortcut, Target},
+    seen::Seen,
 };
 use crate::{
     assets::AppIcon,
@@ -40,6 +44,8 @@ const ROW: f32 = 32.;
 pub enum ReferencesEvent {
     /// Show a commit, by its hash.
     GoTo(String),
+    /// Tell more about this submodule.
+    Submodule(PathBuf),
     Ask(Request),
     /// The user opened or closed a group.
     Closed(ClosedGroups),
@@ -47,6 +53,7 @@ pub enum ReferencesEvent {
 
 pub struct ReferencesView {
     references: References,
+    folders: Folders,
     closed: ClosedGroups,
     rows: Vec<Row>,
     around: Around,
@@ -65,8 +72,9 @@ impl ReferencesView {
     pub fn new(closed: ClosedGroups, cx: &mut Context<Self>) -> Self {
         Self {
             references: References::default(),
+            folders: Folders::default(),
             closed,
-            rows: rows(&References::default(), closed, ""),
+            rows: rows(&References::default(), &Folders::default(), closed, "", &Seen::default()),
             around: Around::default(),
             selected: None,
             has_menu: false,
@@ -85,10 +93,32 @@ impl ReferencesView {
         &self.references
     }
 
-    pub fn set(&mut self, references: References, cx: &mut Context<Self>) {
-        if references != self.references {
+    pub fn worktrees(&self) -> &[Worktree] {
+        &self.folders.worktrees
+    }
+
+    pub fn set_worktrees(&mut self, worktrees: Vec<Worktree>, cx: &mut Context<Self>) {
+        if worktrees != self.folders.worktrees {
+            self.folders.worktrees = worktrees;
+            self.update_rows(cx);
+        }
+    }
+
+    pub fn submodules(&self) -> &[Submodule] {
+        &self.folders.submodules
+    }
+
+    pub fn set_submodules(&mut self, submodules: Vec<Submodule>, cx: &mut Context<Self>) {
+        if submodules != self.folders.submodules {
+            self.folders.submodules = submodules;
+            self.update_rows(cx);
+        }
+    }
+
+    pub fn set(&mut self, references: References, seen: Seen, cx: &mut Context<Self>) {
+        if references != self.references || seen != self.around.seen {
             self.around.set_references(&references);
-            self.references = references;
+            (self.references, self.around.seen) = (references, seen);
             self.update_rows(cx);
         }
     }
@@ -102,7 +132,8 @@ impl ReferencesView {
 
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         let query = self.query.as_ref().map(|query| query.read(cx).value());
-        self.rows = rows(&self.references, self.closed, &query.unwrap_or_default());
+        let query = query.unwrap_or_default();
+        self.rows = rows(&self.references, &self.folders, self.closed, &query, &self.around.seen);
         cx.notify();
     }
 
@@ -116,7 +147,14 @@ impl ReferencesView {
         let Some(row) = self.rows.get(at) else { return };
         self.selected = Some(row.key());
         if let Row::Item(_, item) = row {
-            cx.emit(ReferencesEvent::GoTo(item.hash.clone()));
+            match &item.target {
+                Target::Submodule { path, .. } => {
+                    cx.emit(ReferencesEvent::Submodule(path.clone()));
+                }
+                // Another folder may have no commit yet.
+                _ if item.hash.is_empty() => {}
+                _ => cx.emit(ReferencesEvent::GoTo(item.hash.clone())),
+            }
         }
         self.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
         cx.notify();
@@ -133,10 +171,9 @@ impl ReferencesView {
 
     /// Whether the shortcut does something with the selected row.
     fn on_shortcut(&mut self, shortcut: Shortcut, cx: &mut Context<Self>) -> bool {
-        let Some(Row::Item(_, item)) = self.selected_row().map(|at| &self.rows[at]) else {
-            return false;
-        };
-        let request = menu::request_for(shortcut, &item.target, &self.around, cx);
+        let target = self.selected_row().and_then(|at| target(&self.rows[at]));
+        let Some(target) = target else { return false };
+        let request = menu::request_for(shortcut, &target, &self.around, cx);
         let is_done = request.is_some();
         if let Some(request) = request {
             cx.emit(ReferencesEvent::Ask(request));
@@ -147,8 +184,8 @@ impl ReferencesView {
     /// The menu of the selected row, under it, as a right click would show.
     fn open_menu(&mut self, cx: &mut Context<Self>) {
         let Some(at) = self.selected_row() else { return };
-        let Row::Item(_, item) = &self.rows[at] else { return };
-        let groups = menu::items(&item.target, &self.around);
+        let Some(target) = target(&self.rows[at]) else { return };
+        let groups = menu::items(&target, &self.around);
         if groups.is_empty() {
             return;
         }
@@ -192,9 +229,9 @@ impl ReferencesView {
 
     fn render_row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let row = match self.rows.get(at) {
-            Some(row @ Row::Title { group, name, count, is_open }) => {
+            Some(row @ Row::Title { group, name, count, is_open, is_hidden }) => {
                 let is_selected = self.is_selected(row);
-                self.render_title(at, *group, name, *count, *is_open, is_selected, cx)
+                self.render_title(at, *group, name, *count, *is_open, *is_hidden, is_selected, cx)
             }
             Some(row @ Row::Item(group, item)) => {
                 self.render_item(at, *group, item, self.is_selected(row), cx)
@@ -212,15 +249,17 @@ impl ReferencesView {
         name: &str,
         count: usize,
         is_open: bool,
+        is_hidden: bool,
         is_selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = colors(cx);
         let chevron = if is_open { AppIcon::ChevronDown } else { AppIcon::ChevronRight };
+        let out = if is_hidden { ", fora do grafo" } else { "" };
         let row = h_flex()
             .id(("reference", at))
             .role(Role::TreeItem)
-            .aria_label(format!("{name}, {count}"))
+            .aria_label(format!("{name}, {count}{out}"))
             .aria_expanded(is_open)
             .size_full()
             .px(ui(8.))
@@ -229,6 +268,7 @@ impl ReferencesView {
             .cursor_pointer()
             .hover(|row| row.bg(colors.hover))
             .when(is_selected, |row| row.bg(colors.selected))
+            .when(is_hidden, |row| row.text_color(colors.secondary))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _, window, cx| {
@@ -244,11 +284,12 @@ impl ReferencesView {
             .child(Icon::new(group.icon()).size(ui(16.)))
             .child(div().font_semibold().child(name.to_owned()))
             .child(div().flex_1().text_color(colors.secondary).child(count.to_string()))
+            .when(is_hidden, |row| row.child(aside("fora do grafo", cx)))
             .child(Icon::new(chevron).size(ui(14.)).text_color(colors.secondary))
             .test_support();
-        match group {
-            Group::Remote => self.with_menu(row, &Target::Server(name.to_owned()), cx),
-            _ => row.into_any_element(),
+        match group.target(name) {
+            Some(target) => self.with_menu(row, &target, cx),
+            None => row.into_any_element(),
         }
     }
 
@@ -295,10 +336,15 @@ impl ReferencesView {
         let (folder, name) = item.parts();
         let (folder, name) = (SharedString::from(folder.to_owned()), name.to_owned());
         let icon = match group {
-            Group::Local if item.is_current => AppIcon::Checkmark,
+            Group::Local | Group::Worktrees if item.is_current => AppIcon::Checkmark,
             Group::Local => AppIcon::Branch,
+            Group::Worktrees => AppIcon::Folder,
             _ => group.icon(),
         };
+        let changed = (item.changed > 0).then(|| {
+            let icon = sign_icon(AppIcon::Edit);
+            h_flex().gap(ui(2.)).child(icon).child(item.changed.to_string())
+        });
         let about = item.about();
         let row = h_flex()
             .id(("reference", at))
@@ -350,16 +396,29 @@ impl ReferencesView {
                             .max_w_full()
                             .truncate()
                             .when(item.is_current, |name| name.font_semibold())
+                            .when(item.is_hidden, |name| name.text_color(colors.secondary))
                             .child(name),
                     ),
             )
             .child(
                 h_flex()
                     .flex_none()
+                    .max_w(relative(0.5))
                     .gap(ui(6.))
                     .text_size(ui(12.))
                     .text_color(if item.is_current { colors.info_text } else { colors.secondary })
-                    .children(signs(item.sign)),
+                    .children(
+                        item.branch.clone().map(|it| div().flex_1().min_w_0().truncate().child(it)),
+                    )
+                    .children(changed)
+                    .when(item.is_pinned, |signs| signs.child(sign_icon(AppIcon::Pin)))
+                    .when(item.is_alone, |signs| {
+                        signs.child(sign_icon(AppIcon::Filter).text_color(colors.accent))
+                    })
+                    .map(|it| match item.is_hidden {
+                        true => it.child("fora do grafo"),
+                        false => it.children(signs(item.sign, cx)),
+                    }),
             );
         let row = match self.around.is_read_only {
             true => row,
@@ -390,21 +449,43 @@ impl ReferencesView {
     }
 }
 
-/// How far a branch is from its server.
-fn signs(sign: Sign) -> Vec<AnyElement> {
-    let icon = |icon: AppIcon| Icon::new(icon).size(ui(12.));
+/// Something small at the end of a row.
+fn aside(text: &'static str, cx: &App) -> Div {
+    div().flex_none().text_size(ui(12.)).text_color(colors(cx).secondary).child(text)
+}
+
+fn sign_icon(icon: AppIcon) -> Icon {
+    Icon::new(icon).size(ui(12.))
+}
+
+/// How far a branch is from its server, or a submodule from the project.
+fn signs(sign: Sign, cx: &App) -> Vec<AnyElement> {
+    let icon = sign_icon;
     let distance = |arrow: AppIcon, number: usize| {
         let sign = || h_flex().gap(ui(2.)).child(icon(arrow)).child(number.to_string());
         (number > 0).then(|| sign().into_any_element())
     };
     match sign {
         Sign::None => Vec::new(),
-        Sign::Same => vec![icon(AppIcon::Checkmark).into_any_element()],
+        Sign::Moved(distance) => {
+            let sign = h_flex().gap(ui(4.)).text_color(colors(cx).warning);
+            let sign = sign.child(icon(AppIcon::ArrowSwap)).child(moved(distance));
+            vec![sign.into_any_element()]
+        }
+        Sign::Same | Sign::InPlace => vec![icon(AppIcon::Checkmark).into_any_element()],
         Sign::Note(note) => vec![div().child(note).into_any_element()],
         Sign::Apart { ahead, behind } => {
             let signs = [distance(AppIcon::ArrowUp, ahead), distance(AppIcon::ArrowDown, behind)];
             signs.into_iter().flatten().collect()
         }
+    }
+}
+
+/// What the menu of a row is about.
+fn target(row: &Row) -> Option<Target> {
+    match row {
+        Row::Item(_, item) => Some(item.target.clone()),
+        Row::Title { group, name, .. } => group.target(name),
     }
 }
 

@@ -3,15 +3,21 @@
 use std::path::{Path, PathBuf};
 
 use gitatlas_core::{
-    config::RecentStore,
-    vcs::git::{Git, GitError, GitVersion, Repository},
+    config::{AppDirs, GraphFilter, RecentStore},
+    vcs::git::{Git, GitError, GitVersion, Repository, Status},
 };
 use gpui_kit::{AppContext as _, Context, Entity, SharedString, Window};
 
 use super::{Workspace, tabs::Opened};
 use crate::views::start::{Situation, StartEvent, StartView};
 
-pub(super) fn open(git: &Git, path: &Path) -> Result<Opened, String> {
+pub(super) fn open(git: &Git, dirs: &AppDirs, path: &Path) -> Result<Opened, String> {
+    let (repository, status) = read(git, path)?;
+    let graph = GraphFilter::load(&dirs.graph_file(repository.root()));
+    Ok(Opened { repository, status, graph })
+}
+
+fn read(git: &Git, path: &Path) -> Result<(Repository, Status), String> {
     let name = path.display();
     if !path.exists() {
         return Err(format!("{name} não existe."));
@@ -20,7 +26,7 @@ pub(super) fn open(git: &Git, path: &Path) -> Result<Opened, String> {
     let folder = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
     match Repository::find(git, folder) {
         Ok(Some(repository)) => match repository.status() {
-            Ok(status) => Ok(Opened { repository, status }),
+            Ok(status) => Ok((repository, status)),
             Err(error) => Err(error.to_string()),
         },
         Ok(None) => Err(format!("{name} não é um repositório Git.")),
@@ -88,8 +94,8 @@ impl Workspace {
 
     /// Opens the repository a folder is in.
     pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let git = self.git.clone();
-        let opened = cx.background_spawn(async move { open(&git, &path) });
+        let (git, dirs) = (self.git.clone(), self.dirs.clone());
+        let opened = self.after_saving(move || open(&git, &dirs, &path), cx);
         self.opening = cx.spawn_in(window, async move |this, cx| {
             let opened = opened.await;
             this.update_in(cx, |this, window, cx| match opened {
@@ -123,8 +129,8 @@ impl Workspace {
             for path in paths {
                 let (git, folder) = (git.clone(), path.clone());
                 let situation = cx.background_spawn(async move {
-                    match open(&git, &folder) {
-                        Ok(opened) => Situation::of(&opened.status),
+                    match read(&git, &folder) {
+                        Ok((_, status)) => Situation::of(&status),
                         Err(_) => Situation::missing(),
                     }
                 });

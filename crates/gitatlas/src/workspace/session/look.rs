@@ -2,7 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use gitatlas_core::vcs::git::{Changed, GitError, PullMode, References, Repository, Stash, Status};
+use gitatlas_core::{
+    config::GraphFilter,
+    vcs::git::{Changed, GitError, PullMode, References, Repository, Stash, Status, Tips},
+};
 use jiff::Timestamp;
 
 use super::network::read_server;
@@ -11,21 +14,27 @@ use super::network::read_server;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct HistoryOf {
     pub head: Option<String>,
-    pub tips: BTreeSet<String>,
+    pub tips: Tips,
+    /// Where the tips are now.
+    pub commits: BTreeSet<String>,
     pub has_local_changes: bool,
     pub stashes: Vec<Stash>,
 }
 
 impl HistoryOf {
-    pub fn new(references: &References, has_local_changes: bool) -> Self {
+    pub fn new(references: &References, filter: &GraphFilter, has_local_changes: bool) -> Self {
+        let filter = filter.existing(references);
         let local = references.local.iter().map(|branch| &branch.hash);
         let remote = references.remote.iter().map(|branch| &branch.hash);
-        let tips = local.chain(remote).chain(references.tags.iter().map(|tag| &tag.hash));
+        let commits = local.chain(remote).chain(references.tags.iter().map(|tag| &tag.hash));
+        // Without what is checked out, there is nowhere to put its changes.
+        let has_head = filter.has_head(references);
         Self {
-            head: references.head.clone(),
-            tips: tips.cloned().collect(),
-            has_local_changes,
-            stashes: references.stashes.clone(),
+            head: references.head.clone().filter(|_| has_head),
+            tips: filter.tips(references),
+            commits: commits.cloned().collect(),
+            has_local_changes: has_local_changes && has_head,
+            stashes: if filter.has_stashes() { references.stashes.clone() } else { Vec::new() },
         }
     }
 }

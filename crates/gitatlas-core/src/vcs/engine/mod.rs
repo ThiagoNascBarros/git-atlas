@@ -1,13 +1,16 @@
 //! Everything that writes in a repository goes through here: one write at a time, with a journal of
 //! the exact commands and with what it takes to go back.
 
+mod bisect;
 mod branches;
+mod commit;
 mod commits;
 mod conflicts;
 mod copies;
 mod flow;
 mod ignore;
 mod journal;
+mod lfs;
 mod merge;
 mod operation;
 mod rebase;
@@ -19,11 +22,14 @@ mod runner;
 mod settings;
 mod stash;
 mod state;
+mod submodules;
 mod tags;
 #[cfg(test)]
 mod tests;
+mod worktrees;
 
 use std::{
+    ffi::OsStr,
     fs::{self, File},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock, PoisonError},
@@ -42,6 +48,7 @@ use super::git::{
 
 pub use self::{
     branches::{Carry, Place},
+    commit::NewCommit,
     commits::{Reset, ResetPreview},
     ignore::{IGNORE_FILE, Ignore},
     journal::{Entry, EntryKind, Failure},
@@ -51,6 +58,8 @@ pub use self::{
     remote::{Pulled, Sent},
     runner::{Command, Runner},
     state::Direction,
+    submodules::NewSubmodule,
+    worktrees::NewWorktree,
 };
 
 /// What something does to the files.
@@ -127,7 +136,9 @@ impl Engine {
                     (result.and(Err(error)), after)
                 }
             };
-            let delta = before.delta(&after, how != How::InPlace);
+            let mut delta = before.delta(&after, how != How::InPlace);
+            delta.add_worktree(runner.worktree.take());
+            delta.add_inner(runner.inner.take());
             let kind = EntryKind::Do;
             let mut entry = Entry {
                 id: journal.next_id(),
@@ -176,7 +187,12 @@ impl Engine {
     }
 
     /// Runs what talks to a server. Others may write meanwhile, and there is nothing to undo.
-    fn online(&self, network: &Network, label: &str, arguments: &[&str]) -> Result<(), GitError> {
+    fn online(
+        &self,
+        network: &Network,
+        label: &str,
+        arguments: &[impl AsRef<OsStr>],
+    ) -> Result<(), GitError> {
         self.online_with(network, label, &[arguments], |results| results.into_iter().collect())
     }
 
@@ -186,37 +202,35 @@ impl Engine {
         &self,
         network: &Network,
         label: &str,
-        each: &[&[&str]],
+        each: &[&[impl AsRef<OsStr>]],
         join: impl FnOnce(Vec<Result<(), GitError>>) -> Result<(), GitError>,
     ) -> Result<(), GitError> {
         self.check_can_write()?;
-        let run = |arguments: &&[&str]| {
-            let mut git = self.repository.command();
-            git.args(*arguments);
-            (Command::from(&git), network.run(&git))
-        };
+        let run = |arguments: &&[_]| self.talk(network, arguments);
         let (commands, results): (Vec<_>, Vec<_>) = each.iter().map(run).unzip();
         let result = join(results);
-        let error = result.as_ref().err().map(Failure::from);
         self.alone(|journal, copies| {
-            let entry = Entry {
-                id: journal.next_id(),
-                time: Timestamp::now(),
-                kind: EntryKind::Do,
-                label: label.to_owned(),
-                commands,
-                can_undo: false,
-                since: None,
-                is_halfway: self.repository.operation()?.is_some(),
-                notice: None,
-                error,
-                before: String::new(),
-                after: String::new(),
-                delta: Default::default(),
-            };
+            let label = label.to_owned();
+            let (id, stopped) = (journal.next_id(), self.repository.operation()?.is_some());
+            let entry = Entry::without_way_back(id, label, commands, stopped, &result);
             Ok(journal.add(entry, copies)?)
         })?;
         result
+    }
+
+    /// Only runs it. The journal is for who asked.
+    fn talk(
+        &self,
+        network: &Network,
+        arguments: &[impl AsRef<OsStr>],
+    ) -> (Command, Result<(), GitError>) {
+        let mut git = self.repository.command();
+        git.args(arguments);
+        if arguments.first().is_some_and(|it| it.as_ref() == "lfs") {
+            // It finds its files with patterns.
+            git.env("GIT_LITERAL_PATHSPECS", "0");
+        }
+        (Command::from(&git), network.run(&git))
     }
 
     /// What `undo` would take back.
@@ -264,6 +278,11 @@ impl Engine {
             {
                 return Err(GitError::ChangedOutside(target.label));
             }
+            let leaves = self.check_worktree(&target.delta, direction)?;
+            self.check_inner(&target.delta, direction)?;
+            for branch in target.delta.branches(direction).filter(|it| Some(*it) != leaves) {
+                self.check_not_open(branch)?;
+            }
             let mut runner = Runner::new(&self.repository);
             let result = target.delta.apply(direction, &mut runner, copies);
             let entry = Entry {
@@ -287,6 +306,21 @@ impl Engine {
             journal.add(entry.clone(), copies)?;
             result.map(|()| Some(entry))
         })
+    }
+
+    /// The folder of the user that went away when this was undone or done again.
+    pub fn folder_left(&self, entry: &Entry) -> Result<Option<PathBuf>, GitError> {
+        let (id, direction) = match entry.kind {
+            EntryKind::Do => return Ok(None),
+            EntryKind::Undo(id) => (id, Direction::Back),
+            EntryKind::Redo(id) => (id, Direction::Forward),
+        };
+        let entries = self.entries()?;
+        let Some(entry) = entries.iter().find(|it| it.id == id) else { return Ok(None) };
+        // The one of a submodule is written from the folder of the project.
+        let inner = entry.delta.inner(direction).filter(|(_, _, leaves)| *leaves);
+        let folder = entry.delta.folder_left(direction).or(inner.map(|(path, ..)| path));
+        Ok(folder.map(|folder| self.repository.root().join(folder)))
     }
 
     /// Everything that was done, from the oldest to the newest.
@@ -361,6 +395,10 @@ impl Engine {
                 _ => known.push(change.path.clone()),
             }
         }
+        let root = self.repository().root();
+        if let Some(inner) = known.iter().find(|path| root.join(path).join(".git").exists()) {
+            return Err(GitError::SubmoduleStays(inner.clone()));
+        }
         let files = [known.as_slice(), &new].concat();
         let paths: Vec<_> = changes.iter().map(|change| change.path.clone()).collect();
         self.perform(about("Descartar", &paths), &files, |runner| {
@@ -416,39 +454,6 @@ impl Engine {
             runner.run_with(arguments, &cut).map(|_| ())
         })
     }
-
-    /// Commits what is staged. `amend` replaces the last commit.
-    pub fn commit(&self, message: &str, amend: bool) -> Result<Entry, GitError> {
-        let title = message.lines().next().unwrap_or_default();
-        let label = match amend {
-            false => format!("Commit: {title}"),
-            true => format!("Corrigir commit: {title}"),
-        };
-        self.perform(label, &[], |runner| commit(runner, message, amend))
-    }
-}
-
-fn commit(runner: &mut Runner<'_>, message: &str, amend: bool) -> Result<(), GitError> {
-    let repository = runner.repository();
-    if !repository.run(["ls-files", "--unmerged"])?.is_empty() {
-        return Err(GitError::ConflictsLeft);
-    }
-    let mut arguments = vec!["commit", "-q", "-F", "-"];
-    if amend {
-        arguments.push("--amend");
-    }
-    let error = match runner.run_with(arguments, message.as_bytes()) {
-        Ok(_) => return Ok(()),
-        Err(error) => error,
-    };
-    // Git answers in the language of the system, so the reason comes from asking again.
-    if repository.run(["var", "GIT_COMMITTER_IDENT"]).is_err() {
-        return Err(GitError::IdentityMissing);
-    }
-    if !amend && repository.run(["diff", "--cached", "--quiet"]).is_ok() {
-        return Err(GitError::NothingToCommit);
-    }
-    Err(error)
 }
 
 /// What was done to the files, such as `Preparar a.txt` or `Preparar 3 arquivos`.

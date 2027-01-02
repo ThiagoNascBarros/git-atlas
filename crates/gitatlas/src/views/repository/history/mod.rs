@@ -9,7 +9,9 @@ use std::{
     ops::Range,
 };
 
-use gitatlas_core::vcs::git::{Commit, GraphRow, HistoryPage, Person, References, SearchQuery};
+use gitatlas_core::vcs::git::{
+    Bisect, Commit, GraphRow, HistoryPage, Person, References, SearchQuery,
+};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ElementId, EventEmitter, FocusHandle, HighlightStyle,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
@@ -33,6 +35,7 @@ use self::{
 use super::{
     drag::with_drag,
     menu::{self, Around, Request, Shortcut, Target},
+    seen::Seen,
 };
 use crate::{
     text::ago,
@@ -58,6 +61,8 @@ pub enum Selection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HistoryEvent {
     Select(Selection),
+    /// Nobody chose it: what was selected is gone.
+    Fall(Selection),
     Ask(Request),
 }
 
@@ -146,9 +151,16 @@ impl HistoryView {
     }
 
     /// Updates the names beside the commits, which stay the same.
-    pub fn set_references(&mut self, references: &References, cx: &mut Context<Self>) {
-        self.labels = labels(references);
+    pub fn set_references(
+        &mut self,
+        references: &References,
+        seen: Seen,
+        bisect: Option<&Bisect>,
+        cx: &mut Context<Self>,
+    ) {
+        self.labels = labels(references, &seen, bisect);
         self.around.set_references(references);
+        self.around.seen = seen;
         cx.notify();
     }
 
