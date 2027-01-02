@@ -1,40 +1,44 @@
 //! A repository: what can be done, its references, its history and its changes.
 
 pub mod arrange;
+mod bisect;
 pub mod commit_box;
 pub mod comparison;
 pub mod conflicts;
 pub mod details;
 pub mod diff;
 mod drag;
+pub mod file;
 pub mod files;
 mod floating;
 pub mod history;
+mod hook;
 pub mod menu;
 mod operation_bar;
+mod panels;
 pub mod references;
+pub mod reflog;
+mod seal;
 pub mod search;
+pub mod seen;
 mod server;
 mod side;
 pub mod split;
 mod status_bar;
+pub mod submodule;
 mod toolbar;
+mod tools;
 
 use gitatlas_core::{
     config::{Layout, ThemeChoice},
     tools::Toolbox,
-    vcs::git::{GitVersion, PullMode, Status},
+    vcs::git::{GitVersion, PullMode, References, Status},
 };
 use gpui_kit::{
     AnyView, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Pixels, Render, Styled as _, Window,
-    component::{
-        resizable::{ResizablePanel, ResizableState, h_resizable, resizable_panel, v_resizable},
-        v_flex,
-    },
-    div,
-    prelude::FluentBuilder as _,
-    px,
+    KeyDownEvent, ParentElement as _, Render, Styled as _, Window,
+    component::{resizable::ResizableState, v_flex},
+    div, px,
 };
 
 pub use self::server::{Work, WorkKind, server_of};
@@ -43,25 +47,27 @@ use self::{
     commit_box::{CommitBox, CommitEvent},
     comparison::ComparisonView,
     conflicts::{ConflictsEvent, ConflictsView},
-    details::DetailsView,
+    details::{DetailsEvent, DetailsView},
     diff::DiffView,
+    file::FileView,
     files::{FilesEvent, FilesView, Section, SectionKind},
     floating::FloatingMenu,
     history::{HistoryEvent, HistoryView},
+    hook::RunningHook,
     menu::{Origin, Request},
     references::{ReferencesEvent, ReferencesView},
+    reflog::{ReflogEvent, ReflogView},
     search::SearchView,
+    seen::Seen,
     server::Server,
+    submodule::{SubmoduleEvent, SubmoduleView},
 };
 use super::{
     branch_form::{BranchForm, BranchFormEvent},
     flow_form::{FlowForm, FlowFormEvent},
-    widgets::{card, gap_handle},
 };
-use crate::theme::{colors, ui, ui_px};
+use crate::theme::ui;
 
-/// Below this width the references leave room for the rest, and buttons are only icons.
-const NARROW: f32 = 1120.;
 /// Half of the gap between two panels: each one has its half.
 const HALF_GAP: f32 = 3.;
 
@@ -98,6 +104,8 @@ pub enum RepositoryEvent {
     Stash,
     /// Show what was done.
     Journal,
+    /// Show where the references have been.
+    Reflog,
     EditIgnore,
     /// Choose the other programs that GitAtlas opens.
     Tools,
@@ -113,6 +121,8 @@ pub enum RepositoryEvent {
     Push,
     /// Stop what is talking to the server.
     Cancel,
+    /// Stop the hook that a commit waits for, and the commit with it.
+    StopHook,
     /// Something asked from a menu, for who has the window and the repository.
     Ask(Request),
     /// Make this branch. [`RepositoryView::branch_made`] tells how it went.
@@ -140,6 +150,7 @@ pub enum RepositoryEvent {
 pub struct RepositoryView {
     name: String,
     status: Status,
+    seen: Seen,
     references: Entity<ReferencesView>,
     history: Entity<HistoryView>,
     search: Entity<SearchView>,
@@ -148,10 +159,15 @@ pub struct RepositoryView {
     files: Entity<FilesView>,
     commit_box: Entity<CommitBox>,
     details: Entity<DetailsView>,
+    submodule: Entity<SubmoduleView>,
     comparison: Entity<ComparisonView>,
     /// There is only a panel for it while a file is open.
     diff: Entity<DiffView>,
     shows_diff: bool,
+    /// In the place of the graph, while there is one open.
+    file: Entity<FileView>,
+    /// There too.
+    reflog: Entity<ReflogView>,
     /// While someone writes the name of a new branch.
     branch_form: Option<Entity<BranchForm>>,
     /// While someone starts something of Git Flow.
@@ -173,6 +189,7 @@ pub struct RepositoryView {
     /// The version of a Git that is too old to write with.
     read_only: Option<GitVersion>,
     server: Server,
+    hook: Option<RunningHook>,
     layout: Layout,
     columns: Entity<ResizableState>,
     rows: Entity<ResizableState>,
@@ -194,6 +211,16 @@ impl RepositoryView {
             }
         })
         .detach();
+        let file = cx.new(FileView::new);
+        cx.observe(&file, |_, _, cx| cx.notify()).detach();
+        let reflog = cx.new(ReflogView::new);
+        cx.observe(&reflog, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&reflog, |_, _, event, cx| {
+            if let ReflogEvent::Ask(request) = event {
+                cx.emit(RepositoryEvent::Ask(request.clone()));
+            }
+        })
+        .detach();
         let references = cx.new(|cx| ReferencesView::new(layout.closed_groups, cx));
         cx.subscribe(&references, |this, _, event, cx| match event {
             ReferencesEvent::Closed(closed) => {
@@ -202,7 +229,7 @@ impl RepositoryView {
             ReferencesEvent::Ask(request) => {
                 cx.emit(RepositoryEvent::Ask(request.clone()));
             }
-            ReferencesEvent::GoTo(_) => {}
+            ReferencesEvent::GoTo(_) | ReferencesEvent::Submodule(_) => {}
         })
         .detach();
         let history = cx.new(HistoryView::new);
@@ -226,6 +253,18 @@ impl RepositoryView {
             }
         })
         .detach();
+        let details = cx.new(|cx| DetailsView::new(as_tree, cx));
+        cx.subscribe(&details, |_, _, event, cx| {
+            if let DetailsEvent::Ask(request) = event {
+                cx.emit(RepositoryEvent::Ask(request.clone()));
+            }
+        })
+        .detach();
+        let submodule = cx.new(|_| SubmoduleView::default());
+        cx.subscribe(&submodule, |_, _, SubmoduleEvent(request), cx| {
+            cx.emit(RepositoryEvent::Ask(request.clone()));
+        })
+        .detach();
         let conflicts = cx.new(ConflictsView::new);
         cx.subscribe(&conflicts, |_, _, event, cx| {
             if *event == ConflictsEvent::Tools {
@@ -236,16 +275,20 @@ impl RepositoryView {
         let mut this = Self {
             name,
             status: Status::default(),
+            seen: Seen::default(),
             references,
             history,
             search: cx.new(|_| SearchView::default()),
             side: Side::default(),
             files,
             commit_box,
-            details: cx.new(|cx| DetailsView::new(as_tree, cx)),
+            details,
+            submodule,
             comparison: cx.new(|cx| ComparisonView::new(as_tree, cx)),
             diff,
             shows_diff: false,
+            file,
+            reflog,
             branch_form: None,
             conflicts,
             flow_form: None,
@@ -257,6 +300,7 @@ impl RepositoryView {
             next_undo: None,
             next_redo: None,
             read_only: None,
+            hook: None,
             server: Server::default(),
             layout,
             columns: cx.new(|_| ResizableState::default()),
@@ -280,8 +324,12 @@ impl RepositoryView {
         let sections = sections.collect();
         self.files.update(cx, |files, cx| files.set(sections, cx));
         self.commit_box.update(cx, |it, cx| it.set_status(status.clone(), cx));
+        let is_other_search = self.status.bisect != status.bisect;
         self.conflicts.update(cx, |it, cx| it.set_status(&status, cx));
         self.status = status;
+        if is_other_search {
+            self.bisect_changed(cx);
+        }
         cx.notify();
     }
 
@@ -316,6 +364,10 @@ impl RepositoryView {
         &self.details
     }
 
+    pub fn submodule(&self) -> &Entity<SubmoduleView> {
+        &self.submodule
+    }
+
     pub fn comparison(&self) -> &Entity<ComparisonView> {
         &self.comparison
     }
@@ -326,6 +378,14 @@ impl RepositoryView {
 
     pub fn diff(&self) -> &Entity<DiffView> {
         &self.diff
+    }
+
+    pub fn file(&self) -> &Entity<FileView> {
+        &self.file
+    }
+
+    pub fn reflog(&self) -> &Entity<ReflogView> {
+        &self.reflog
     }
 
     pub fn conflicts(&self) -> &Entity<ConflictsView> {
@@ -361,6 +421,21 @@ impl RepositoryView {
         &self.references
     }
 
+    /// The branches and tags, and what the graph has of them.
+    pub fn set_references(&mut self, references: References, seen: Seen, cx: &mut Context<Self>) {
+        self.history.update(cx, |it, cx| {
+            it.set_references(&references, seen.clone(), self.status.bisect.as_ref(), cx);
+        });
+        self.reflog.update(cx, |it, cx| it.set_references(&references, cx));
+        self.references.update(cx, |it, cx| it.set(references, seen.clone(), cx));
+        self.seen = seen;
+        cx.notify();
+    }
+
+    pub fn seen(&self) -> &Seen {
+        &self.seen
+    }
+
     pub fn history(&self) -> &Entity<HistoryView> {
         &self.history
     }
@@ -372,6 +447,8 @@ impl RepositoryView {
         self.details.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         self.conflicts.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         self.references.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
+        self.submodule.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
+        self.reflog.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         self.history.update(cx, |it, cx| it.set_read_only(version.is_some(), cx));
         cx.notify();
     }
@@ -449,33 +526,6 @@ impl RepositoryView {
         cx.notify();
     }
 
-    pub fn layout(&self) -> Layout {
-        self.layout
-    }
-
-    /// The sizes another tab left. Every repository shares them.
-    pub fn set_layout(&mut self, layout: Layout, cx: &mut Context<Self>) {
-        if layout != self.layout {
-            let as_tree = layout.files_as_tree;
-            if as_tree != self.layout.files_as_tree {
-                let of_commit = self.details.read(cx).files().clone();
-                let compared = self.comparison.read(cx).files().clone();
-                for files in [&self.files, &of_commit, &compared] {
-                    files.update(cx, |files, cx| files.set_as_tree(as_tree, cx));
-                }
-            }
-            if layout.diff_split != self.layout.diff_split {
-                self.diff.update(cx, |diff, cx| diff.set_split(layout.diff_split, cx));
-            }
-            self.references.update(cx, |it, cx| it.set_closed(layout.closed_groups, cx));
-            self.layout = layout;
-            // Forgets the sizes of now, so that the new ones are used.
-            self.columns = cx.new(|_| ResizableState::default());
-            self.rows = cx.new(|_| ResizableState::default());
-            cx.notify();
-        }
-    }
-
     pub fn set_ways_back(
         &mut self,
         undo: Option<String>,
@@ -488,14 +538,6 @@ impl RepositoryView {
         }
     }
 
-    /// A choice made in this repository that goes for all of them.
-    pub fn change_layout(&mut self, change: impl FnOnce(&mut Layout), cx: &mut Context<Self>) {
-        let mut layout = self.layout;
-        change(&mut layout);
-        self.set_layout(layout, cx);
-        cx.emit(RepositoryEvent::Layout(layout));
-    }
-
     /// F8 and Shift+F8, as in Olaria.
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
@@ -505,82 +547,6 @@ impl RepositoryView {
             cx.stop_propagation();
         }
     }
-
-    fn is_narrow(window: &Window, cx: &gpui_kit::App) -> bool {
-        window.viewport_size().width < ui_px(NARROW, cx)
-    }
-
-    /// Keeps what the last drag left.
-    fn resized(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let scale = f32::from(ui_px(1., cx));
-        let size = |state: &Entity<ResizableState>, index: usize| {
-            let size = state.read(cx).sizes().get(index)?;
-            Some((f32::from(*size) / scale - HALF_GAP).round())
-        };
-        let mut layout = self.layout;
-        if !Self::is_narrow(window, cx) {
-            layout.references = size(&self.columns, 0).unwrap_or(layout.references);
-        }
-        layout.changes = size(&self.columns, 2).unwrap_or(layout.changes);
-        if self.shows_diff {
-            layout.diff = size(&self.rows, 1).unwrap_or(layout.diff);
-        }
-        if layout != self.layout {
-            self.layout = layout;
-            cx.emit(RepositoryEvent::Layout(layout));
-        }
-    }
-
-    fn render_panels(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let gap = ui(HALF_GAP);
-        let narrow = Self::is_narrow(window, cx);
-        let this = cx.weak_entity();
-        let resized =
-            move |_: &Entity<ResizableState>, window: &mut Window, cx: &mut gpui_kit::App| {
-                this.update(cx, |this, cx| this.resized(window, cx)).ok();
-            };
-        let references =
-            sized(self.layout.references, Layout::REFERENCES, cx).visible(!narrow).child(
-                div()
-                    .size_full()
-                    .pr(gap)
-                    .child(card("references", "Referências", cx).child(self.references.clone())),
-            );
-        let is_open = self.shows_diff;
-        let graph =
-            resizable_panel().child(div().size_full().when(is_open, |it| it.pb(gap)).child(
-                card("graph", "Histórico", cx).bg(colors(cx).editor).child(self.history.clone()),
-            ));
-        let diff = sized(self.layout.diff, Layout::DIFF, cx).child(
-            div()
-                .size_full()
-                .pt(gap)
-                .child(card("diff", "Diferenças", cx).child(self.diff.clone())),
-        );
-        let center = v_resizable("center")
-            .with_state(&self.rows)
-            .with_handle_appearance(gap_handle())
-            .on_resize(resized.clone())
-            .child(graph)
-            .when(is_open, |it| it.child(diff));
-        let center = resizable_panel()
-            .child(div().size_full().when(!narrow, |it| it.pl(gap)).pr(gap).child(center));
-        let changes = sized(self.layout.changes, Layout::CHANGES, cx)
-            .child(div().size_full().pl(gap).child(self.render_side(cx)));
-        h_resizable("columns")
-            .with_state(&self.columns)
-            .with_handle_appearance(gap_handle())
-            .on_resize(resized)
-            .child(references)
-            .child(center)
-            .child(changes)
-    }
-}
-
-/// A panel that keeps the size the user gave it.
-fn sized(size: f32, (least, most): (f32, f32), cx: &gpui_kit::App) -> ResizablePanel {
-    let outer = |size: f32| -> Pixels { ui_px(size + HALF_GAP, cx) };
-    resizable_panel().size(outer(size)).size_range(outer(least)..outer(most)).fixed()
 }
 
 impl Render for RepositoryView {
@@ -588,16 +554,16 @@ impl Render for RepositoryView {
         if std::mem::take(&mut self.gives_keyboard) && !self.shows_conflicts {
             self.history.update(cx, |it, cx| it.focus(window, cx));
         }
-        let narrow = Self::is_narrow(window, cx);
         let content = match &self.over {
             _ if self.shows_conflicts => self.conflicts.clone().into_any_element(),
             Some(over) => over.clone().into_any_element(),
             None => self.render_panels(window, cx).into_any_element(),
         };
         v_flex()
+            .relative()
             .size_full()
             .on_key_down(cx.listener(Self::on_key))
-            .child(self.render_toolbar(narrow, cx))
+            .child(self.render_toolbar(window, cx))
             .child(
                 v_flex()
                     .flex_1()
@@ -609,6 +575,7 @@ impl Render for RepositoryView {
                     .child(div().flex_1().min_h_0().child(content)),
             )
             .child(self.render_status_bar(cx))
+            .children(self.render_hook(cx))
             .children(self.floating.as_ref().map(FloatingMenu::render))
     }
 }

@@ -25,6 +25,8 @@ impl RepositoryView {
         let colors = colors(cx);
         let status = &self.status;
         let current = self.references.read(cx).references().current();
+        let from = status.bisect.as_ref().filter(|_| current.is_none());
+        let from = from.map(|it| format!("Saiu de {}", it.from_name()));
         let server = current.map(|branch| match &branch.upstream {
             None => "Só neste computador".to_owned(),
             Some(upstream) if branch.upstream_gone => format!("{upstream} foi apagada no remoto"),
@@ -35,6 +37,7 @@ impl RepositoryView {
                 format!("{} para enviar, {} para puxar de {upstream}", branch.ahead, branch.behind)
             }
         });
+        let server = server.or(from);
         let changed = match status.changed_files() {
             0 => "Nenhum arquivo alterado".to_owned(),
             changed => count(changed, "arquivo alterado", "arquivos alterados"),

@@ -1,7 +1,5 @@
 //! Making a commit and sending it in one go (Atlas-079).
 
-use std::os::unix::fs::PermissionsExt as _;
-
 use gitatlas_core::vcs::git::testing::Sandbox;
 use tempfile::TempDir;
 
@@ -73,9 +71,7 @@ fn without_sending_it_stays_here() {
 fn nothing_goes_when_there_is_no_commit() {
     let (mut ui, sandbox, _server) = open(|sandbox, _| {
         sandbox.commit("b.txt", "um\n", "Falta enviar");
-        sandbox.write(".git/hooks/pre-commit", "#!/bin/sh\necho faltou o teste >&2\nexit 1\n");
-        let hook = sandbox.path().join(".git/hooks/pre-commit");
-        std::fs::set_permissions(hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        sandbox.hook(".git/hooks/pre-commit", "echo faltou o teste >&2\nexit 1");
         sandbox.write("a.txt", "três\n");
         sandbox.git(&["add", "a.txt"]);
     });
@@ -85,9 +81,9 @@ fn nothing_goes_when_there_is_no_commit() {
     ui.wait_until("o aviso aparecer", |ui| ui.shows("faltou o teste"));
     assert!(ui.shows("Enviar main, 1 commit"));
     assert_eq!(tip(&sandbox, "origin/main"), before);
-    // What went wrong leaves the screen once it is solved.
+    // Trying again, once it is solved, still sends.
     std::fs::remove_file(sandbox.path().join(".git/hooks/pre-commit")).unwrap();
-    ui.click(SEND);
+    ui.click("Tentar de novo");
     ui.wait_until("ir", |ui| ui.shows("main foi enviada para origin."));
     ui.wait_until("o aviso sair", |ui| !ui.shows("faltou o teste"));
 }

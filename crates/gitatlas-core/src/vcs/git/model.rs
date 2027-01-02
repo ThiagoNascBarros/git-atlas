@@ -50,6 +50,8 @@ pub struct Status {
     pub conflicts: Vec<Change>,
     /// A merge or the like that stopped halfway.
     pub operation: Option<super::Operation>,
+    /// A search for the commit that brought an error.
+    pub bisect: Option<super::Bisect>,
 }
 
 impl Status {

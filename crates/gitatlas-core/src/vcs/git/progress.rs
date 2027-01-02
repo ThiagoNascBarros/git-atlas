@@ -10,8 +10,11 @@ pub struct Progress {
     pub detail: String,
 }
 
+/// How Git LFS ends the names of its stages.
+const LARGE: &str = "LFS objects";
+
 /// Git's stages in English, as it writes them with `LC_ALL=C`, and how they show.
-const STAGES: [(&str, &str); 11] = [
+const STAGES: [(&str, &str); 13] = [
     ("Enumerating objects", "Enumerando objetos"),
     ("Counting objects", "Contando objetos"),
     ("Compressing objects", "Comprimindo objetos"),
@@ -23,6 +26,8 @@ const STAGES: [(&str, &str); 11] = [
     ("Checking out files", "Gravando arquivos"),
     ("Checking connectivity", "Conferindo os objetos"),
     ("Filtering content", "Baixando arquivos grandes"),
+    ("Downloading LFS objects", "Baixando arquivos grandes"),
+    ("Uploading LFS objects", "Enviando arquivos grandes"),
 ];
 
 impl Progress {
@@ -37,10 +42,24 @@ impl Progress {
             None => (None, rest),
         };
         // ` (9/20), 1.20 MiB | 800.00 KiB/s, done.`: only the sizes say something new.
+        if name.ends_with(LARGE) {
+            return Some(Self { stage, percent, detail: large(rest).unwrap_or_default() });
+        }
         let detail = rest.split(", ").find(|part| part.contains("iB") || part.contains(" bytes"));
         let detail = detail.unwrap_or_default().trim().replace('.', ",");
         Some(Self { stage, percent, detail })
     }
+}
+
+/// `(2/5), 126 MB | 3.1 MB/s`, from Git LFS: here the number of files says more than the speed.
+fn large(rest: &str) -> Option<String> {
+    let (files, rest) = rest.trim().strip_prefix('(')?.split_once(')')?;
+    let (done, all) = files.split_once('/')?;
+    let size = rest.trim_start_matches(", ").split(" | ").next()?.trim().replace('.', ",");
+    Some(match size.as_str() {
+        "" | "0 B" => format!("{done} de {all}"),
+        _ => format!("{done} de {all}, {size}"),
+    })
 }
 
 /// Cuts what Git writes into lines. A `\r` also ends one: Git writes over the same line.
@@ -99,6 +118,11 @@ mod tests {
             parse("remote: Counting objects:   5% (1/20)"),
             ("Contando objetos", Some(5), String::new())
         );
+        assert_eq!(
+            parse("Downloading LFS objects:  42% (2/5), 126.5 MB | 3.1 MB/s"),
+            ("Baixando arquivos grandes", Some(42), "2 de 5, 126,5 MB".into())
+        );
+        assert_eq!(parse("Uploading LFS objects:   0% (0/1), 0 B | 0 B/s").2, "0 de 1");
         assert_eq!(parse("Resolving deltas: 100% (5/5), done.").1, Some(100));
         assert_eq!(Progress::parse("Cloning into 'loja'..."), None);
         assert_eq!(Progress::parse("fatal: Authentication failed for 'https://x'"), None);

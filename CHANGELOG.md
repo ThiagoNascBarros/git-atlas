@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## 0.7.0 - 2027-01-02
+
+- History and blame of a file, following it through its old names: who wrote each line next to the code, the way back to
+  older revisions, and the history of only the chosen lines (Atlas-040)
+- The graph can have only some branches, or leave out branches, servers and tags, and branches can stay on top of the
+  list. Each repository keeps its choice (Atlas-041)
+- Signed commits show whether the signature matches and whose key it is. When Git cannot sign, the reason comes with
+  what to do about it, and that commit can go without a signature (Atlas-045)
+- Shows what a hook says while a commit waits for it, with a way to stop it. When a hook says no, all of its answer shows,
+  and going without hooks is a choice for that commit only (Atlas-046)
+- The reflog of what is checked out and of each branch, in plain words, marking the commits that no branch has any more
+  and making a branch from any of them (Atlas-047)
+- Looks for the commit that brought an error, one test at a time: marks good and bad ones in the graph, says how many
+  tests are left, points at the culprit and goes back to the branch. Each step can be undone (Atlas-048)
+- Works in more than one folder of the same repository: lists the worktrees with their branch and how many files changed,
+  makes one for a branch that exists or for a new one, opens it in a tab and, before removing it, shows what would be
+  lost. Nothing moves or deletes a branch that another folder has open (Atlas-042)
+- Submodules in the panel, with how far each one is from the commit that the project uses and which commits make the
+  difference. Adds, starts, updates and removes them, opens them in a tab, and never leaves behind changes or commits
+  that nothing else has without asking (Atlas-043)
+- Git LFS: lists what goes to it, with how many files and how much, starts and stops tracking patterns, and downloads
+  and sends the content with the progress and a way to stop. Says so when the program is missing (Atlas-044)
+- What a pull with conflicts told leaves the screen when the merge ends, here or in the terminal, and a second one takes
+  the place of the first (Atlas-035)
+
 ## 0.6.0 - 2026-12-29
 
 - Takes a branch to the top of another, of a tag or of a commit. Before it starts, shows the commits that are made again,

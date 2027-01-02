@@ -2,7 +2,7 @@
 
 use std::{ffi::OsString, fs, path::Path};
 
-use super::{Change, ChangeKind, GitError, Repository, check, spawn_error};
+use super::{Change, ChangeKind, GitError, Repository, check, output};
 
 /// Above this, only what is around each change is read.
 const WHOLE_FILE: u64 = 1024 * 1024;
@@ -189,11 +189,12 @@ impl Repository {
         arguments.extend(change.original.clone().map(Into::into));
         arguments.push(change.path.clone().into());
         if is_untracked {
-            let output = self.command().args(arguments).output().map_err(spawn_error)?;
+            let mut command = self.reader();
+            let output = output(command.args(arguments))?;
             // With `--no-index`, exiting with 1 only means that the files differ.
             return match output.status.code() {
                 Some(1) => Ok(output.stdout),
-                _ => check(Ok(output)),
+                _ => check(output, &command),
             };
         }
         self.run(arguments)

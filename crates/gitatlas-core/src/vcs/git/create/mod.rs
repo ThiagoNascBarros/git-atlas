@@ -8,7 +8,7 @@ use std::{
 };
 
 pub use self::files::{Ignore, License};
-use super::{Git, GitError, Network, check, check_address};
+use super::{Git, GitError, Network, check_address, run};
 
 /// How much of the history comes when not all of it is wanted.
 const RECENT: &str = "--depth=50";
@@ -63,13 +63,13 @@ impl Git {
     fn create(&self, parent: &Path, new: &NewRepository) -> Result<(), GitError> {
         let mut valid = self.command(parent);
         valid.args(["check-ref-format", "--branch", &new.branch]);
-        if check(valid.output()).is_err() {
+        if run(&mut valid).is_err() {
             return Err(GitError::BadBranchName(new.branch.clone()));
         }
         // By hand: `--initial-branch` is newer than the oldest Git that works here.
-        check(self.command(&new.folder).args(["init", "-q"]).output())?;
+        run(self.command(&new.folder).args(["init", "-q"]))?;
         let head = format!("refs/heads/{}", new.branch);
-        check(self.command(&new.folder).args(["symbolic-ref", "HEAD", &head]).output())?;
+        run(self.command(&new.folder).args(["symbolic-ref", "HEAD", &head]))?;
         let mut names = Vec::new();
         if let Some(ignore) = new.ignore {
             fs::write(new.folder.join(".gitignore"), ignore.text())?;
@@ -81,7 +81,7 @@ impl Git {
             names.push("LICENSE");
         }
         if !names.is_empty() {
-            check(self.command(&new.folder).args(["add", "--"]).args(names).output())?;
+            run(self.command(&new.folder).args(["add", "--"]).args(names))?;
         }
         Ok(())
     }
@@ -92,7 +92,7 @@ impl Git {
     }
 
     fn setting(&self, folder: &Path, name: &str) -> Option<String> {
-        let value = check(self.command(folder).args(["config", "--get", name]).output()).ok()?;
+        let value = run(self.command(folder).args(["config", "--get", name])).ok()?;
         let value = String::from_utf8_lossy(&value).trim().to_owned();
         (!value.is_empty()).then_some(value)
     }
@@ -146,7 +146,10 @@ mod tests {
     use std::{net::TcpListener, thread};
 
     use super::{
-        super::{Repository, testing::Sandbox},
+        super::{
+            Repository,
+            testing::{self, Sandbox},
+        },
         *,
     };
 
@@ -210,9 +213,7 @@ mod tests {
         fs::write(&settings, filter).unwrap();
         let program = dir.path().join("git");
         let settings_of = format!("GIT_CONFIG_GLOBAL='{}'", settings.display());
-        fs::write(&program, format!("#!/bin/sh\n{settings_of} exec git \"$@\"\n")).unwrap();
-        let only_me = std::os::unix::fs::PermissionsExt::from_mode(0o700);
-        fs::set_permissions(&program, only_me).unwrap();
+        testing::program(&program, &format!("#!/bin/sh\n{settings_of} exec git \"$@\"\n"));
         let (git, folder) = (Git::new(&program), dir.path().join("x/loja"));
         let address = sandbox.path().to_str().unwrap();
         let error = git.clone_repository(&Network::silent(), address, &folder, false).unwrap_err();

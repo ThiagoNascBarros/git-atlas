@@ -3,17 +3,23 @@ use std::{fs, os::unix::fs::PermissionsExt as _, path::Path, thread};
 use super::*;
 use crate::vcs::git::testing::Sandbox;
 
+mod bisect;
 mod branches;
 mod commits;
 mod conflicts;
 mod flow;
+mod hooks;
+mod lfs;
 mod merge;
 mod operation;
 mod rebase;
 mod remake;
 mod remote;
 mod remotes;
+mod signing;
+mod submodules;
 mod tags;
+mod worktrees;
 
 struct Bench {
     sandbox: Sandbox,
@@ -22,7 +28,10 @@ struct Bench {
 }
 
 fn bench() -> Bench {
-    let sandbox = Sandbox::new();
+    bench_of(Sandbox::new())
+}
+
+fn bench_of(sandbox: Sandbox) -> Bench {
     let folder = tempfile::tempdir().unwrap();
     let engine = Engine::new(sandbox.repository.clone(), folder.path().join("motor"));
     Bench { sandbox, engine, _folder: folder }

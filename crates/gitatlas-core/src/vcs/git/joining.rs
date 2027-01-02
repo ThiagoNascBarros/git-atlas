@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{GitError, GitVersion, Repository, message, show::parse_paths, spawn_error};
+use super::{GitError, GitVersion, Repository, message, output, show::parse_paths};
 
 /// The first one that joins without touching the files.
 const CAN_TELL: GitVersion = GitVersion::new(2, 38, 0);
@@ -68,7 +68,7 @@ impl Repository {
             .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", quoted(&self.root().join(objects)))
             .args(["merge-tree", "--write-tree", "-z", "--name-only", "--no-messages"])
             .args([one, other]);
-        let output = command.output().map_err(spawn_error)?;
+        let output = output(&mut command)?;
         // The first one is the tree with all of it.
         match output.status.code() {
             Some(0) => Ok(Some(Vec::new())),

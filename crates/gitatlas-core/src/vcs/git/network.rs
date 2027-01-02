@@ -14,8 +14,9 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use super::{
     Askpass, GitError,
     askpass::ask_nothing,
+    lacks_lfs,
     progress::{Lines, Progress},
-    spawn_error,
+    spawn,
 };
 
 /// How long the programs have to clean up after being asked to stop.
@@ -24,7 +25,7 @@ const GRACE: Duration = Duration::from_secs(3);
 const SILENCE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reason {
+pub(super) enum Reason {
     Cancelled,
     Silent,
 }
@@ -34,14 +35,14 @@ enum Reason {
 pub struct Cancel(Arc<Mutex<Running>>);
 
 #[derive(Debug, Default)]
-struct Running {
-    stopped: Option<Reason>,
+pub(super) struct Running {
+    pub stopped: Option<Reason>,
     /// The group with Git and what it started.
-    group: Option<Pid>,
+    pub group: Option<Pid>,
 }
 
 impl Cancel {
-    fn with<R>(&self, act: impl FnOnce(&mut Running) -> R) -> R {
+    pub(super) fn with<R>(&self, act: impl FnOnce(&mut Running) -> R) -> R {
         act(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
@@ -123,6 +124,8 @@ impl Network {
         }
         // The progress and the reasons for a failure are recognized by their text.
         detached.env("LC_ALL", "C.UTF-8").env_remove("LANGUAGE").stdin(Stdio::null());
+        // Git LFS only tells it to terminals.
+        detached.env("GIT_LFS_FORCE_PROGRESS", "1");
         detached.current_dir(program.get_current_dir().unwrap_or(Path::new("/")));
         match &self.askpass {
             Some(askpass) => askpass.apply(&mut detached),
@@ -134,7 +137,7 @@ impl Network {
             if running.stopped.is_some() {
                 return Err(GitError::Cancelled);
             }
-            let child = detached.spawn().map_err(spawn_error)?;
+            let child = spawn(&mut detached)?;
             running.group = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
             Ok(child)
         })?;
@@ -190,6 +193,10 @@ pub(crate) fn explain(said: &[String]) -> GitError {
         GitError::FilesMissing(answer(said))
     } else if has("REMOTE HOST IDENTIFICATION HAS CHANGED") {
         GitError::ServerChanged
+    } else if lacks_lfs(&text) {
+        GitError::LfsMissing
+    } else if any(&["remote missing object", "Object does not exist on the server"]) {
+        GitError::ContentMissing
     } else if has("Host key verification failed") {
         GitError::ServerUnknown
     } else if has("(stale info)") {
@@ -204,6 +211,7 @@ pub(crate) fn explain(said: &[String]) -> GitError {
         "could not read Password",
         "Permission denied",
         "The requested URL returned error: 403",
+        "Authentication required",
     ]) {
         GitError::AccessDenied
     } else if any(&[
@@ -241,6 +249,8 @@ fn answer(said: &[String]) -> String {
             "To ",
             "Cloning into",
             "error: failed to push",
+            "Errors logged to",
+            "Use `git",
             "Delta compression",
             "done.",
             "warning: Clone succeeded",
@@ -280,6 +290,12 @@ mod tests {
             ),
             ("fatal: '/x' does not appear to be a git repository", "repository-missing"),
             ("Host key verification failed.", "server-unknown"),
+            ("git: 'lfs' is not a git command. See 'git --help'.", "lfs-missing"),
+            ("git-lfs filter-process: 1: git-lfs: not found", "lfs-missing"),
+            (
+                "[404] Object does not exist on the server or you don't have permissions",
+                "content-missing",
+            ),
             (" ! [rejected] main -> main (fetch first)", "push-rejected"),
             (" ! [rejected] main -> main (stale info)", "lease-broken"),
             (" ! [remote rejected] main -> main (protected)", "push-refused"),

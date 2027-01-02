@@ -79,3 +79,50 @@ fn add_change(status: &mut Status, states: &[u8], path: PathBuf, original: Optio
         status.changes.push(Change { path, original, kind });
     }
 }
+
+/// A name that Git wrote between quotes, as it does with quotes, tabs and the like. Any other comes
+/// back as it is.
+pub(super) fn unquote(name: &[u8]) -> Vec<u8> {
+    let Some(inner) = name.strip_prefix(b"\"").and_then(|rest| rest.strip_suffix(b"\"")) else {
+        return name.to_vec();
+    };
+    let (mut plain, mut bytes) = (Vec::new(), inner.iter().copied().peekable());
+    while let Some(byte) = bytes.next() {
+        if byte != b'\\' {
+            plain.push(byte);
+            continue;
+        }
+        plain.push(match bytes.next() {
+            Some(b'a') => 7,
+            Some(b'b') => 8,
+            Some(b't') => b'\t',
+            Some(b'n') => b'\n',
+            Some(b'v') => 11,
+            Some(b'f') => 12,
+            Some(b'r') => b'\r',
+            Some(first @ b'0'..=b'7') => {
+                let mut value = first - b'0';
+                for _ in 0..2 {
+                    if let Some(digit) = bytes.next_if(|it| (b'0'..=b'7').contains(it)) {
+                        value = value.wrapping_mul(8).wrapping_add(digit - b'0');
+                    }
+                }
+                value
+            }
+            Some(other) => other,
+            None => break,
+        });
+    }
+    plain
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unquote;
+
+    #[test]
+    fn names_between_quotes_are_read_as_they_are() {
+        assert_eq!(unquote(b"a \\b.txt"), b"a \\b.txt");
+        assert_eq!(unquote(br#""diz \"oi\"\t\303\247.txt""#), "diz \"oi\"\tç.txt".as_bytes());
+    }
+}

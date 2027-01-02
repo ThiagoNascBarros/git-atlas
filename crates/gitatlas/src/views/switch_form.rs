@@ -32,8 +32,8 @@ pub enum SwitchFormEvent {
 }
 
 pub struct SwitchForm {
-    /// Where to.
-    name: String,
+    /// Where to, as in `em main`.
+    place: String,
     files: Vec<PathBuf>,
     carry: Carry,
 }
@@ -41,8 +41,8 @@ pub struct SwitchForm {
 impl EventEmitter<SwitchFormEvent> for SwitchForm {}
 
 impl SwitchForm {
-    pub fn new(name: String, files: Vec<PathBuf>) -> Self {
-        Self { name, files, carry: Carry::PutAway }
+    pub fn new(place: String, files: Vec<PathBuf>) -> Self {
+        Self { place, files, carry: Carry::PutAway }
     }
 
     pub fn submit(&self, cx: &mut Context<Self>) {
@@ -99,7 +99,7 @@ impl Render for SwitchForm {
         let submit = if self.carry == Carry::Join { "Levar e mudar" } else { "Guardar e mudar" };
         v_flex()
             .gap(ui(12.))
-            .child(div().child(format!("{files} em {}:", self.name)))
+            .child(div().child(format!("{files} {}:", self.place)))
             .child(file_list(&self.files, cx))
             .child(ways("O que fazer com elas", choices, self.carry, cx, |this, carry, _| {
                 this.carry = carry;

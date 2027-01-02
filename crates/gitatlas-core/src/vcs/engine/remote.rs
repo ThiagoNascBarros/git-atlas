@@ -295,8 +295,7 @@ impl Engine {
             (0, _) => {}
             _ => return Err(GitError::Diverged(branch.to_owned())),
         }
-        let mut folders = repository.other_folders()?.into_iter();
-        if let Some((folder, _)) = folders.find(|(_, it)| it == branch) {
+        if let Some(folder) = repository.branch_elsewhere(branch)? {
             return Err(GitError::BranchElsewhere(branch.to_owned(), folder));
         }
         let (name, to) = (branch.to_owned(), following.reference.clone());

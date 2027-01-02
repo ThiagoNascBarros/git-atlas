@@ -14,7 +14,6 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 use super::{RepositorySession, SessionEvent, paths, report};
 use crate::views::repository::{
     StashAction,
-    commit_box::{CommitBox, CommitEvent},
     files::{FilesEvent, FilesView},
 };
 
@@ -136,6 +135,11 @@ impl RepositorySession {
                 let text = "O Git deixou de rastrear, e o que está na pasta ficou.".to_owned();
                 self.operate_and(move |engine| engine.untrack(&files), done(text), cx);
             }
+            FilesEvent::Look(tab, kind, change) => {
+                if let Some(source) = self.source_of(*kind, change.clone(), cx) {
+                    self.look_at_file(&source, *tab, cx);
+                }
+            }
             FilesEvent::Resolve(path) => self.open_conflict(path.clone(), cx),
             FilesEvent::TakeSide(files, side) => {
                 self.take_side(files.iter().map(|it| it.path.clone()).collect(), *side, cx);
@@ -191,7 +195,13 @@ impl RepositorySession {
     }
 
     /// Without asking, as it can come back.
-    fn discard(&mut self, files: Vec<Change>, cx: &mut Context<Self>) {
+    fn discard(&mut self, mut files: Vec<Change>, cx: &mut Context<Self>) {
+        let submodules = self.view.read(cx).references().read(cx).submodules();
+        let is_file = |file: &Change| submodules.iter().all(|it| it.path != file.path);
+        // A submodule is not a file, and stays. Alone, the engine tells what to do instead.
+        if files.iter().any(is_file) {
+            files.retain(is_file);
+        }
         let text = match files.as_slice() {
             [file] => format!("{} foi descartado.", file_name(file)),
             files => format!("{} arquivos foram descartados.", files.len()),
@@ -287,21 +297,24 @@ impl RepositorySession {
     pub fn go(&mut self, direction: Direction, cx: &mut Context<Self>) {
         let engine = self.engine.clone();
         let done = cx.background_spawn(async move {
-            match direction {
+            let done = match direction {
                 Direction::Back => engine.undo(),
                 Direction::Forward => engine.redo(),
-            }
+            };
+            let Some(entry) = done? else { return Ok((None, None)) };
+            let folder = engine.folder_left(&entry)?;
+            Ok::<_, GitError>((entry.notice, folder))
         });
         cx.spawn(async move |this, cx| {
             let done = done.await;
             this.update(cx, |this, cx| {
                 match done {
                     Err(error) => report(&error, cx),
-                    Ok(entry) => {
-                        let notice = entry.and_then(|entry| entry.notice);
+                    Ok((notice, folder)) => {
                         notice.into_iter().for_each(|it| {
                             cx.emit(SessionEvent::Attention(it.into()));
                         });
+                        folder.into_iter().for_each(|it| cx.emit(SessionEvent::FolderLeft(it)));
                     }
                 }
                 this.refresh(Changed::everything(), cx).detach();
@@ -329,51 +342,6 @@ impl RepositorySession {
             let (undo, redo) = ways.await;
             view.update(cx, |view, cx| view.set_ways_back(undo, redo, cx));
         })
-    }
-
-    pub(super) fn on_commit_event(
-        &mut self,
-        commit_box: Entity<CommitBox>,
-        event: &CommitEvent,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            CommitEvent::Commit { message, amend, send } => {
-                let (message, amend) = (message.clone(), *amend);
-                let status = self.view.read(cx).status();
-                let operation = &status.operation;
-                if !amend && operation.as_ref().is_some_and(|it| !it.is_paused) {
-                    return self.end_step(message, cx);
-                }
-                let send_to = status.branch.clone().filter(|_| *send);
-                self.perform(
-                    move |engine| engine.commit(&message, amend),
-                    move |this, done, cx| {
-                        cx.emit(match &done {
-                            Ok(_) => SessionEvent::CommitSolved,
-                            Err(error) => SessionEvent::CommitFailed(error.to_string().into()),
-                        });
-                        commit_box.update(cx, |it, cx| it.finished(done.is_ok(), cx));
-                        if let Some(branch) = send_to.filter(|_| done.is_ok()) {
-                            this.push_when_free(branch, cx);
-                        }
-                    },
-                    cx,
-                );
-            }
-            // For who has the window.
-            CommitEvent::Templates => {}
-            CommitEvent::ReadLast => {
-                let repository = self.repository.clone();
-                let last = cx.background_spawn(async move { repository.last_message() });
-                cx.spawn(async move |_, cx| {
-                    if let Ok(last) = last.await {
-                        commit_box.update(cx, |it, cx| it.set_last(&last, cx));
-                    }
-                })
-                .detach();
-            }
-        }
     }
 
     /// The configuration may have changed since the last time.

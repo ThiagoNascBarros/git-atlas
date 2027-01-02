@@ -248,9 +248,7 @@ fn a_refused_step_changes_nothing() {
     bench.stops("Mesclar x", &["merge", "x"]);
     bench.solve("os dois\n");
     let hook = bench.sandbox.path().join(".git/hooks/commit-msg");
-    fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    fs::write(&hook, "#!/bin/sh\necho Não pode >&2\nexit 1\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    bench.sandbox.hook(".git/hooks/commit-msg", "echo Não pode >&2\nexit 1");
     let before = bench.everything();
     let error = bench.engine.continue_operation(None).unwrap_err();
     assert!(error.to_string().contains("Não pode"), "{error}");

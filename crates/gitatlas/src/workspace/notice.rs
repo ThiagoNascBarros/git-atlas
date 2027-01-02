@@ -33,6 +33,12 @@ pub enum Notice {
     Told(SharedString),
     /// Something that was done and now waits for the user.
     Attention(SharedString),
+    /// The same, for an operation that stopped. There is one for each repository, and it leaves when
+    /// the operation ends.
+    Halfway {
+        text: SharedString,
+        session: EntityId,
+    },
     /// Something that was done, with a button to take it back.
     Done {
         text: SharedString,
@@ -57,10 +63,18 @@ pub enum Notice {
 /// Tells the message of a failed commit from the others.
 struct CommitProblem;
 
+/// The same for an operation that stopped.
+struct Stopped;
+
 impl Notice {
     /// The commit of this repository has no problem any more.
     pub fn take_back_commit(session: EntityId, window: &mut Window, cx: &mut App) {
         window.remove_notification1::<CommitProblem>(("commit", session), cx);
+    }
+
+    /// Nothing is halfway in this repository any more.
+    pub fn take_back_halfway(session: EntityId, window: &mut Window, cx: &mut App) {
+        window.remove_notification1::<Stopped>(("halfway", session), cx);
     }
 
     pub fn toast(self) -> Notification {
@@ -71,6 +85,9 @@ impl Notice {
                 .autohide(false),
             Self::Told(text) => toast(NotificationType::Success, text),
             Self::Attention(text) => toast(NotificationType::Warning, text).autohide(false),
+            Self::Halfway { text, session } => toast(NotificationType::Warning, text)
+                .id1::<Stopped>(("halfway", session))
+                .autohide(false),
             Self::Done { text, entry, session } => toast(NotificationType::Success, text)
                 .action(move |_, _, cx| {
                     let session = session.clone();

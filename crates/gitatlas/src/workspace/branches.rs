@@ -118,6 +118,27 @@ impl Workspace {
                     self.ask_stash(window, cx);
                 }
             }
+            Request::Graph(change) => {
+                session.update(cx, |it, cx| it.change_graph(change, cx));
+            }
+            Request::CreateWorktree(branch) => self.ask_worktree(&session, branch, window, cx),
+            Request::RemoveWorktree(path) => self.ask_leave(session, path, window, cx),
+            Request::AddSubmodule => self.ask_submodule(&session, window, cx),
+            Request::UpdateSubmodules(paths) => {
+                session.update(cx, |it, cx| it.update_submodules(paths, cx));
+            }
+            Request::UseSubmodule(path) => session.update(cx, |it, cx| it.use_submodule(path, cx)),
+            Request::RemoveSubmodule(path) => {
+                self.ask_remove_submodule(session, path, window, cx);
+            }
+            Request::OpenSubmodule(path) => {
+                let folder = session.read(cx).root().join(path);
+                self.open(folder, window, cx);
+            }
+            Request::LargeFiles => self.ask_large_files(session, window, cx),
+            Request::OpenTab(path) => self.open(path, window, cx),
+            Request::OpenFolder(path) => cx.open_with_system(&path),
+            Request::Bisect(step) => session.update(cx, |it, cx| it.on_bisect(step, cx)),
             Request::Copied(text) => {
                 window.push_notification(toast(NotificationType::Success, text), cx);
             }
@@ -282,8 +303,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let title = format!("Mudar para {}?", trip.name());
-        let form = cx.new(|_| SwitchForm::new(trip.name(), files));
+        let title = trip.question();
+        let form = cx.new(|_| SwitchForm::new(trip.place(), files));
         let session = session.clone();
         cx.subscribe_in(&form, window, move |_, _, event, window, cx| {
             if let SwitchFormEvent::Go(carry) = *event {

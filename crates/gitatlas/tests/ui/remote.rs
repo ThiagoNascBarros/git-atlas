@@ -119,6 +119,28 @@ fn how_to_pull_is_a_choice_that_stays() {
 }
 
 #[test]
+fn a_pull_that_stopped_is_told_until_it_ends() {
+    let World { mut ui, ana, bruno: _bruno, _server } = open(|ana, bruno| {
+        send(bruno, "a.txt", "Do Bruno");
+        ana.commit("a.txt", "meu\n", "Meu");
+        ana.git(&["config", "pull.rebase", "false"]);
+    });
+    let told = "main recebeu 1 commit. 1 arquivo tem conflito e espera você.";
+    ui.click("Puxar main");
+    ui.wait_until("parar no conflito", |ui| ui.shows(told) && ui.shows("Abortar merge"));
+    ui.shot("puxar-conflito");
+    ui.click("Abortar merge");
+    ui.click("Confirmar abortar");
+    ui.wait_until("o aviso sair", |ui| !ui.shows(told));
+    // Also when it ends somewhere else.
+    ui.click("Puxar main, 1 commit");
+    ui.wait_until("parar de novo", |ui| ui.shows(told) && ui.shows("Abortar merge"));
+    ana.write("a.txt", "os dois\n");
+    ana.git(&["commit", "-q", "-a", "--no-edit"]);
+    ui.wait_until("o aviso sair de novo", |ui| !ui.shows(told));
+}
+
+#[test]
 fn a_new_branch_is_sent_and_followed() {
     let World { mut ui, ana, bruno: _bruno, _server } = open(|ana, _| {
         ana.git(&["switch", "-q", "-c", "feature/nova"]);

@@ -14,7 +14,7 @@ use gpui_kit::{
     component::menu::{PopupMenu, PopupMenuItem},
 };
 
-use super::{FilesEvent, FilesView, SectionKind, file_name};
+use super::{FileTab, FilesEvent, FilesView, SectionKind, file_name};
 use crate::assets::AppIcon;
 
 pub(super) struct Item {
@@ -44,7 +44,7 @@ pub(super) fn items(
     if let [file] = files {
         first.extend(outside(kind, file, tools, can_write));
     }
-    let mut groups = vec![first];
+    let mut groups = vec![first, look(kind, files)];
     if can_write && is_conflicted {
         let take = |side| FilesEvent::TakeSide(files.to_vec(), side);
         groups.push(vec![
@@ -61,6 +61,19 @@ pub(super) fn items(
     }
     groups.retain(|group| !group.is_empty());
     groups
+}
+
+/// What there is to see of a file. One that Git does not know has nothing to tell.
+fn look(kind: SectionKind, files: &[Change]) -> Vec<Item> {
+    let [file] = files else { return Vec::new() };
+    if file.kind == ChangeKind::Untracked {
+        return Vec::new();
+    }
+    let look = |icon, label, tab| item(icon, label, FilesEvent::Look(tab, kind, file.clone()));
+    vec![
+        look(AppIcon::History, "Histórico do arquivo", FileTab::History),
+        look(AppIcon::Person, "Blame do arquivo", FileTab::Blame),
+    ]
 }
 
 /// The other programs of the user.

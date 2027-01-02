@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     super::git::{GitError, OperationKind},
-    Engine, Entry, How, commit,
+    Engine, Entry, How,
+    commit::commit,
     copies::Copies,
     journal::Journal,
     state::{Delta, State},

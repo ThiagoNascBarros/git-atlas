@@ -31,6 +31,9 @@ pub enum WorkKind {
     Fetch,
     Pull,
     Push,
+    Submodules,
+    /// The content of Git LFS.
+    Large,
 }
 
 /// What is running now, that talks to a server.
@@ -40,17 +43,22 @@ pub struct Work {
     /// As in `Enviando para origin`.
     pub what: SharedString,
     pub percent: Option<u8>,
+    /// How much went, for what tells it.
+    pub detail: String,
 }
 
 impl Work {
     pub fn new(kind: WorkKind, what: impl Into<SharedString>) -> Self {
-        Self { kind, what: what.into(), percent: None }
+        Self { kind, what: what.into(), percent: None, detail: String::new() }
     }
 
     /// Only the longest step has a number: the others would make it go back to zero.
     pub fn advance(&mut self, progress: &Progress) {
-        if matches!(progress.stage, "Recebendo objetos" | "Enviando objetos") {
+        let is_large =
+            matches!(progress.stage, "Baixando arquivos grandes" | "Enviando arquivos grandes");
+        if is_large || matches!(progress.stage, "Recebendo objetos" | "Enviando objetos") {
             self.percent = progress.percent;
+            self.detail.clone_from(&progress.detail);
         }
     }
 
@@ -101,6 +109,11 @@ impl RepositoryView {
             work.advance(progress);
             cx.notify();
         }
+    }
+
+    /// What is talking to a server.
+    pub fn work(&self) -> Option<&Work> {
+        self.server.work.as_ref()
     }
 
     pub fn set_auto_fetch_problem(&mut self, problem: Option<String>, cx: &mut Context<Self>) {

@@ -1,10 +1,10 @@
 //! What the selected commit is: its message, who made it, where it came from and its files.
 
-use gitatlas_core::vcs::git::{CommitDetails, Message, Person, Trailers};
+use gitatlas_core::vcs::git::{Commit, CommitDetails, Message, Person, Signature, Trailers};
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    AnyElement, AppContext as _, ClipboardItem, Context, Entity, EventEmitter,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -21,6 +21,8 @@ use jiff::{Timestamp, tz::TimeZone};
 use super::{
     StashAction,
     files::{FilesView, Section, SectionKind},
+    menu::{Origin, Request},
+    seal::seal,
 };
 use crate::{
     assets::AppIcon,
@@ -41,10 +43,17 @@ pub enum DetailsEvent {
     GoTo(String),
     /// Do this with the stash on screen, by its hash.
     Stash(StashAction, String),
+    Ask(Request),
 }
 
 pub struct DetailsView {
     details: Option<CommitDetails>,
+    /// Checking takes longer, so it comes later.
+    signature: Option<Signature>,
+    /// The hash of a commit that no branch has.
+    lost: Option<String>,
+    /// The hash of the one that is checked out for someone to test.
+    tested: Option<String>,
     files: Entity<FilesView>,
     is_read_only: bool,
     /// The details that few people need. It stays as it was from one commit to the next.
@@ -57,6 +66,9 @@ impl DetailsView {
     pub fn new(as_tree: bool, cx: &mut Context<Self>) -> Self {
         Self {
             details: None,
+            signature: None,
+            lost: None,
+            tested: None,
             files: cx.new(|cx| FilesView::new(as_tree, cx)),
             is_read_only: false,
             shows_more: false,
@@ -84,8 +96,72 @@ impl DetailsView {
             it.unselect(cx);
             it.set(files.into_iter().collect(), cx);
         });
+        let hash = |details: &CommitDetails| details.commit.hash.clone();
+        if self.details.as_ref().map(hash) != details.as_ref().map(hash) {
+            self.signature = None;
+        }
         self.details = details;
         cx.notify();
+    }
+
+    /// The one of the commit on screen.
+    pub fn set_signature(&mut self, signature: Option<Signature>, cx: &mut Context<Self>) {
+        self.signature = signature;
+        cx.notify();
+    }
+
+    /// The commit with this hash is one that no branch has, if it is the one on screen.
+    pub fn set_lost(&mut self, lost: Option<String>, cx: &mut Context<Self>) {
+        self.lost = lost;
+        cx.notify();
+    }
+
+    pub fn set_tested(&mut self, tested: Option<String>, cx: &mut Context<Self>) {
+        self.tested = tested;
+        cx.notify();
+    }
+
+    fn render_tested(&self, commit: &Commit, cx: &mut Context<Self>) -> Option<AnyElement> {
+        const TESTED: &str = "Os arquivos estão como neste commit. Teste e diga se o erro aparece.";
+        self.tested.as_ref().filter(|hash| **hash == commit.hash)?;
+        let note = div().id("tested-commit").aria_label(TESTED);
+        let note = note.text_color(colors(cx).secondary).child(TESTED).test_support();
+        Some(note.into_any_element())
+    }
+
+    fn render_lost(&self, commit: &Commit, cx: &mut Context<Self>) -> Option<AnyElement> {
+        const LOST: &str =
+            "Nenhuma branch tem este commit. O Git o apaga depois de algumas semanas.";
+        self.lost.as_ref().filter(|hash| **hash == commit.hash)?;
+        let from = Origin {
+            revision: commit.hash.clone(),
+            name: format!("commit {}", commit.short_hash()),
+        };
+        let button = Button::new("branch-from-lost")
+            .primary()
+            .small()
+            .w_full()
+            .icon(Icon::new(AppIcon::Branch).size(ui(14.)))
+            .label("Criar branch daqui")
+            .accessibility_label("Criar branch daqui")
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(DetailsEvent::Ask(Request::CreateBranch(Some(from.clone()))));
+            }));
+        let warning = Icon::new(AppIcon::Warning).flex_none().size(ui(16.));
+        let notice = v_flex()
+            .gap(ui(8.))
+            .child(
+                h_flex()
+                    .id("lost-commit")
+                    .aria_label(LOST)
+                    .items_start()
+                    .gap(ui(6.))
+                    .child(warning.text_color(colors(cx).warning))
+                    .child(div().flex_1().min_w_0().child(LOST))
+                    .test_support(),
+            )
+            .when(!self.is_read_only, |notice| notice.child(button));
+        Some(notice.into_any_element())
     }
 
     pub fn copy_hash(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -268,7 +344,10 @@ impl DetailsView {
             .p(ui(12.))
             .gap(ui(12.))
             .child(self.render_authors(details, &coauthors, cx))
+            .children(self.signature.as_ref().map(|signature| seal(signature, cx)))
             .child(self.render_message(details, &message, cx))
+            .children(self.render_lost(&details.commit, cx))
+            .children(self.render_tested(&details.commit, cx))
             .children(self.render_stash_actions(details, cx))
             .child(
                 h_flex().child(

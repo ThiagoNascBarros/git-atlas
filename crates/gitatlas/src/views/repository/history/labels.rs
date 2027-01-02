@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use gitatlas_core::vcs::git::References;
+use gitatlas_core::vcs::git::{Bisect, BisectStage, Mark, References};
 use gpui_kit::{
     App, ElementId, Hsla, InteractiveElement as _, ParentElement as _, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _,
@@ -10,7 +10,7 @@ use gpui_kit::{
     div, px,
 };
 
-use super::super::menu::Target;
+use super::super::{menu::Target, seen::Seen};
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
@@ -18,6 +18,12 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LabelKind {
+    /// What a search for an error knows of the commit comes first.
+    Culprit,
+    Bad,
+    Good,
+    Skipped,
+    Testing,
     Current,
     Local,
     Remote,
@@ -35,11 +41,20 @@ pub struct Label {
     pub target: Target,
 }
 
-/// The names that point to each commit, with what is checked out first.
-pub fn labels(references: &References) -> HashMap<String, Vec<Label>> {
+/// The names that point to each commit, with what is checked out first. The ones that are out of the
+/// graph would only be noise.
+pub fn labels(
+    references: &References,
+    seen: &Seen,
+    bisect: Option<&Bisect>,
+) -> HashMap<String, Vec<Label>> {
     let mut labels: HashMap<String, Vec<Label>> = HashMap::new();
     let mut add = |hash: &str, text: String, kind, also_on, target| {
         let label = Label { text: text.into(), kind, also_on, target };
+        let name = label.target.reference().filter(|_| kind != LabelKind::Current);
+        if name.is_some_and(|name| !seen.has_label(&name)) {
+            return;
+        }
         labels.entry(hash.to_owned()).or_default().push(label);
     };
     // The ones on the server that show in the label of the local one.
@@ -53,8 +68,27 @@ pub fn labels(references: &References) -> HashMap<String, Vec<Label>> {
         let target = Target::branch(branch);
         add(&branch.hash, branch.name.clone(), kind, twin.map(|it| it.remote.clone()), target);
     }
+    let culprit = bisect.and_then(Bisect::found).map(|commit| commit.hash.as_str());
+    for (hash, mark) in bisect.map(|bisect| bisect.marks.as_slice()).unwrap_or_default() {
+        let (text, kind) = match mark {
+            _ if culprit == Some(hash) => continue,
+            Mark::Bad => ("ruim", LabelKind::Bad),
+            Mark::Good => ("bom", LabelKind::Good),
+            Mark::Skipped => ("pulado", LabelKind::Skipped),
+        };
+        add(hash, text.into(), kind, None, Target::Commit(hash.clone()));
+    }
+    if let Some(hash) = culprit {
+        let target = Target::Commit(hash.to_owned());
+        add(hash, "trouxe o erro".into(), LabelKind::Culprit, None, target);
+    }
     if let Some(head) = references.head.as_ref().filter(|_| references.current().is_none()) {
-        add(head, "HEAD".into(), LabelKind::Current, None, Target::Commit(head.clone()));
+        let is_test = bisect.is_some_and(|it| matches!(it.stage, BisectStage::Testing { .. }));
+        let (text, kind) = match is_test {
+            true => ("testando", LabelKind::Testing),
+            false => ("HEAD", LabelKind::Current),
+        };
+        add(head, text.into(), kind, None, Target::Commit(head.clone()));
     }
     for branch in references.remote.iter().filter(|it| !joined.contains(it)) {
         let target = Target::Remote { remote: branch.remote.clone(), name: branch.name.clone() };
@@ -72,12 +106,23 @@ pub fn labels(references: &References) -> HashMap<String, Vec<Label>> {
     labels
 }
 
+impl LabelKind {
+    pub fn is_checked_out(self) -> bool {
+        matches!(self, Self::Current | Self::Testing)
+    }
+}
+
 impl Label {
     fn icons(&self) -> Vec<AppIcon> {
         let mut icons = match self.kind {
             // Out of any branch.
             LabelKind::Current if matches!(self.target, Target::Commit(_)) => vec![AppIcon::Pin],
             LabelKind::Current | LabelKind::Local => vec![AppIcon::Desktop],
+            LabelKind::Culprit => vec![AppIcon::Bug],
+            LabelKind::Bad => vec![AppIcon::Error],
+            LabelKind::Good => vec![AppIcon::Checkmark],
+            LabelKind::Skipped => vec![AppIcon::Subtract],
+            LabelKind::Testing => vec![AppIcon::Beaker],
             LabelKind::Remote => vec![AppIcon::Globe],
             LabelKind::Tag => vec![AppIcon::Tag],
             LabelKind::Stash => vec![AppIcon::Archive],
@@ -90,6 +135,11 @@ impl Label {
     fn about(&self) -> String {
         let text = &self.text;
         match (self.kind, &self.also_on) {
+            (LabelKind::Culprit, _) => "Este commit trouxe o erro".into(),
+            (LabelKind::Bad, _) => "Marcado como ruim: o erro já está aqui".into(),
+            (LabelKind::Good, _) => "Marcado como bom: aqui ainda funcionava".into(),
+            (LabelKind::Skipped, _) => "Pulado: não deu para testar".into(),
+            (LabelKind::Testing, _) => "Você está testando este commit".into(),
             (LabelKind::Current, None) if matches!(self.target, Target::Commit(_)) => {
                 "Você está neste commit, fora de uma branch".into()
             }
@@ -139,7 +189,7 @@ pub fn render_label(
     };
     match label.kind {
         LabelKind::Local => chip.bg(lane).border_color(lane).text_color(colors.on_fill),
-        LabelKind::Current => {
+        LabelKind::Current | LabelKind::Testing => {
             // A second outline, apart from the first, says that it is the one checked out.
             let ring = div()
                 .absolute()
@@ -155,6 +205,12 @@ pub fn render_label(
                 .child(ring)
         }
         LabelKind::Remote | LabelKind::Stash => chip.border_color(lane),
+        LabelKind::Culprit => {
+            chip.bg(colors.danger).border_color(colors.danger).text_color(colors.on_fill)
+        }
+        LabelKind::Bad => chip.border_color(colors.border).text_color(colors.danger),
+        LabelKind::Good => chip.border_color(colors.border).text_color(colors.success),
+        LabelKind::Skipped => chip.border_color(colors.border).text_color(colors.secondary),
         LabelKind::Tag => chip.bg(colors.raised).border_color(colors.border),
     }
 }
@@ -179,13 +235,14 @@ mod tests {
             name: name.into(),
             hash: hash.into(),
         };
-        let labels = labels(&References {
+        let references = References {
             local: vec![local("a", "1", false), local("b", "1", true)],
             remote: vec![remote("a", "1"), remote("b", "2")],
             tags: vec![Tag { name: "v1".into(), hash: "2".into() }],
             head: Some("1".into()),
             ..References::default()
-        });
+        };
+        let labels = labels(&references, &Seen::default(), None);
         let about = |hash: &str| labels[hash].iter().map(Label::about).collect::<Vec<_>>();
         let first = ["b, branch atual, neste computador", "a, neste computador e em origin"];
         assert_eq!(about("1"), first);
@@ -195,7 +252,7 @@ mod tests {
     #[test]
     fn out_of_a_branch_the_commit_is_marked() {
         let references = References { head: Some("1".into()), ..References::default() };
-        let label = &labels(&references)["1"][0];
+        let label = &labels(&references, &Seen::default(), None)["1"][0];
         assert_eq!(label.about(), "Você está neste commit, fora de uma branch");
     }
 }

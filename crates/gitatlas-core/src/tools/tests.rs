@@ -1,7 +1,10 @@
-use std::{fs, os::unix::fs::PermissionsExt as _};
+use std::fs;
 
 use super::*;
-use crate::vcs::git::{Change, ChangeKind, DiffSource, GitError, testing::Sandbox};
+use crate::vcs::git::{
+    Change, ChangeKind, DiffSource, GitError,
+    testing::{self, Sandbox},
+};
 
 /// A merge that stopped in `src/a.txt`.
 fn stopped() -> Sandbox {
@@ -22,8 +25,7 @@ fn custom(command: &str) -> Tool {
 /// A program that writes its arguments in `out` of the folder it runs in.
 fn program(sandbox: &Sandbox) -> PathBuf {
     let path = sandbox.path().join(".git/programa");
-    fs::write(&path, "#!/bin/sh\nfor it in \"$@\"; do echo \"$it\"; done > out\n").unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    testing::program(&path, "#!/bin/sh\nfor it in \"$@\"; do echo \"$it\"; done > out\n");
     path
 }
 

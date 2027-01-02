@@ -38,6 +38,7 @@ use self::{
     rows::{Row, rows},
     selection::Selection,
 };
+use super::file::FileTab;
 use crate::{
     assets::AppIcon,
     theme::{colors, ui},
@@ -101,6 +102,8 @@ pub enum FilesEvent {
     TakeSide(Vec<Change>, MergeSide),
     /// Show the whole `.gitignore`.
     EditIgnore,
+    /// Show the commits that changed this file, or who wrote each of its lines.
+    Look(FileTab, SectionKind, Change),
     /// Solve the conflicts of this file in the program for that.
     Merge(PathBuf),
     /// Compare its versions in the program for that.
@@ -542,7 +545,7 @@ fn move_icon(kind: SectionKind) -> AppIcon {
 }
 
 /// The letter of a change is short, so its name goes to who listens to the screen.
-pub(super) fn kind_name(kind: ChangeKind) -> &'static str {
+pub fn kind_name(kind: ChangeKind) -> &'static str {
     match kind {
         ChangeKind::Modified => "Modificado",
         ChangeKind::Added | ChangeKind::Untracked => "Novo",
@@ -552,7 +555,7 @@ pub(super) fn kind_name(kind: ChangeKind) -> &'static str {
     }
 }
 
-pub(super) fn kind_color(kind: ChangeKind, cx: &App) -> Hsla {
+pub fn kind_color(kind: ChangeKind, cx: &App) -> Hsla {
     let colors = colors(cx);
     match kind {
         ChangeKind::Modified => colors.warning,
